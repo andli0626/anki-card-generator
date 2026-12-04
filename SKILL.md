@@ -1,0 +1,559 @@
+---
+name: anki-card-generator
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化）。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。
+---
+
+# Anki 卡片生成
+
+按用户本机 Anki 的真实格式出卡，先小样验证再批量，交付可直接双击导入的 `.apkg`。
+
+## 目录约定
+
+```bash
+SKILL_DIR=~/.agents/skills/anki-card-generator      # 符号链接，指向全局安装目录
+REPO=~/Nutstore\ Files/我的待办/anki笔记              # 本机牌组仓库
+OUT=<用户项目目录>/anki                              # 一次任务的产物落点
+```
+
+两条轨道，先判断再动手：
+
+| 轨道 | 何时用 | 产物 |
+|---|---|---|
+| **A. 文档拆点（默认）** | 给一篇文档/一个文件夹，要笔记 + 新卡 | 摄取报告 + 分批任务包 + cards.json + 康奈尔笔记 + Obsidian 双链 + apkg + 总表 |
+| B. 仓库续写 | 代码精讲、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
+
+脚本一律用 `python3` 执行，依赖由脚本自行准备，不要手写 `PYTHONPATH` 或改系统 Python。
+
+## 轨道 A：文档 → 笔记 → 卡片（六步，不可跳步）
+
+用户给的是「文档」或「文件夹」时走这里。整套流程用几个脚本做确定性部分，语义拆点由你按分批任务包写。
+
+### A0. 网页 / 公众号链接（脚本，可选但优先）
+
+用户给的是 URL（公众号、知乎、博客、在线文档网页）时，**不要直接把 web_fetch 的文字存成 md**：公众号图片是 `data-src` 懒加载 + Referer 防盗链，纯文本抓取会丢掉全部配图，后面「按需配图」自然无图可配。
+
+```bash
+python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --name "<短名>"
+```
+
+产出 `<标题>.md` + `media/NN.jpg`：正文按 `01…` / `（一）…` 自动转成 `##` / `###`，图片按出现顺序落盘并写成 `![](media/NN.jpg)`。随后把 `$OUT/source` 整个目录交给 A1，图片就会被正常抽取成「可配图」。
+
+- 抓取失败（返回验证页/空正文）时再退回 `web_fetch` + 手工补图；`fetch_web.py` 会打印 `images: N`，N=0 说明正文区没抓到，先检查链接是否为图文页。
+- 装饰图（头像、二维码、公众号尾部 banner）也在 media 里，拆点时按 A3 的「不看图说不清」原则挑，不要全挂。
+
+### A1. 摄取（脚本）
+
+```bash
+python3 $SKILL_DIR/scripts/ingest_source.py --in <文档或文件夹> --out $OUT
+```
+
+产出 `ingest/manifest.json`（每个文件的格式、字数、抽取方式、失败原因）、`ingest/chunks.json`（带 `id/heading/line_start/line_end` 的知识块）、`ingest/report.md`（人读清单）。
+
+- 支持 `.md .txt .html .docx .doc .rtf .pdf .pptx .csv .xlsx`；docx/doc 走 `textutil`，PDF 需先装 `pypdf`（脚本会给命令）。
+- 文件夹递归、按文件名自然排序、自动跳过 `.git/node_modules/figs` 之类噪声目录。
+- 切块优先级：标题栈 → 代码块/表格独立成块 → 段落；短引导句自动并入其后的表格，纯元信息表（时间/作者/备注）直接丢弃。
+- 报告里 `failed`/`skipped` 非空要当场处置，别把坏块带进拆点。
+- 网页正文先走 A0 的 `fetch_web.py` 落成本地 md，再喂 A1；直接把网页文字粘成 md 会丢图。
+- **图片会一起抽出来**：md/html 里引用的本地图、docx/pptx/pdf 的内嵌图，都落到 `ingest/media/`（命名 `文档key-原名`、按内容哈希去重），清单在 `manifest.json` 每个文件的 `media` 字段。
+
+### A2. 分批（脚本）
+
+```bash
+python3 $SKILL_DIR/scripts/plan_cards.py split \
+  --chunks $OUT/ingest/chunks.json --out $OUT/plan \
+  --topic "<主题>" --per-1k 3-6 --max-cards 20 --budget-chars 12000
+```
+
+产出 `plan/part-01.md`（可直接照做的任务包：方法论摘要、本批题型配比、密度上限、输出 JSON 骨架、带 chunk_id 的原文、**本批可用配图清单**）、`part-01.json`（机器可读，含 `media` 列表）、`split-index.json`。
+
+`part-XX.md` 就是你写卡的唯一依据：**只许用里面给出的原文**，不得引入外部知识。
+
+### A3. 写 atoms（你来做，按批）
+
+把 `atoms/part-01.json` 写回同目录，遵守 `references/note-methods.md` 的三条支柱：
+
+- **原子化**：一张卡一个命题，20 秒能答完；禁止一卡三问。
+- **线索化**：正面是能回答的问句（不是话题名）；背面 2–4 条可勾选判据。
+- **可判据化**：数字、术语、命令必须能在原文找到；禁止「注意规范」「详见原文」。
+- 一张卡综合了两个小节时，atoms 里写 `"chunks": ["…-0004","…-0005"]`，让 grounding 同时查这两块；只写 `chunk_id` 会把另一块的数字误判为「原文找不到」。
+
+七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
+
+**按需配图**（不是每张都配）：
+
+- 只有「不看图就说不清」的卡才配：界面/布局、架构流程、状态变化、对比示意、报错截图、趋势图。
+- 定义、命令、阈值、观点这类纯文字能讲清的，不配图；配图卡控制在 20% 以内（`check_cards.py` 超 30% 会警告）。
+- 图片只能来自 `part-XX.md` 的「本批可用配图」或原文已有图片，不生成装饰图、不找网图。
+- atoms 里写 `"image": "<绝对路径>"`（任务包已给出绝对路径）+ `"image_caption": "这张图要看什么"`；图注不要写「图片」「示意图」这类空话。
+- 同一张图最多挂 2 张卡，且问法必须不同；一张图配五张卡就是图册，不是记忆卡。
+- **敏感图先筛**：儿童/学生正脸、身份证件、聊天记录里的手机号、家庭住址、成绩单，一律不挂卡；要用就裁到只剩界面/流程部分，或改用不含个人信息的架构图、示意图。
+- 预览与出包同一套渲染：`build_preview.py` 会把 `image` 一起收进 HTML（`media` 字段会显示实际图片数），预览里看不到图就说明 `cards.json` 的 `image` 路径不对。
+
+### A4. 合并成笔记 + cards.json（脚本）
+
+```bash
+python3 $SKILL_DIR/scripts/plan_cards.py merge \
+  --chunks $OUT/ingest/chunks.json --atoms $OUT/plan/atoms/part-*.json \
+  --out $OUT --deck "<牌组名>" --deck-id <稳定id> \
+  --category "<默认分类>" --style classic \
+  --type-mix "qa:65,cloze:25,judge:5,mcq:5" --notes both
+```
+
+产出：
+
+| 文件 | 内容 |
+|---|---|
+| `gen/cards.json` | 出包用数据；`source` 已拼成「文件 §章节」，`category` 已归一 |
+| `notes/康奈尔/<文档>.md` | 康奈尔三栏表（线索＝正面、笔记＝判据、总结＝一句话、行尾 K 编号） |
+| `obsidian/source-<文档>.md` | 资料摘要页，卡按章节分组，`来源：[[…]]` 可回溯 |
+| `obsidian/<概念>.md` | 概念页，frontmatter 带 `tags/type/source/created/category`，`> [!summary]` + 判据 + 关联 |
+| `obsidian/index.snippet.md` / `log.snippet.md` | 贴进 vault 的索引与日志片段 |
+| `plan/type-mix-report.json`、`plan/coverage.json` | 题型实际比例、章节覆盖率（哪些块没出卡） |
+
+- `--vault <vault路径/主题>` 时直接写进 Obsidian vault（先读该 vault 的 `index.md` 口径再落笔）。
+- `concept` 填了才建概念页；`links` 里的目标必须真实存在或本次新建，别造空链。
+- 覆盖率报告里 `uncovered` 是「这一节没出卡」，要么补卡要么在交付说明里写清为什么不值得出。
+
+### A5. 硬校验（脚本，不过不许出包）
+
+```bash
+python3 $SKILL_DIR/scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
+```
+
+查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。`problems` 非空即退出码 1，修完再跑。
+
+### A6. 出包 + 预览 + 交付（脚本）
+
+```bash
+python3 $SKILL_DIR/scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg --style classic
+python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/gen/cards.json --out $OUT/卡片总表 --style all
+```
+
+- `build_apkg.py` 按 `type` 路由模型：qa/judge/mcq/code/img 走两字段问答模型，cloze 走 CLOZE 模型；再把 `category/date/source` 渲成背面底部 `div.meta` 信息条。
+- 任意题型都能带 `image`：渲染成 `.figure`（图 + 图注），自动进包、改名为包内哈希名；模板自带点击放大脚本（点图全屏、再点或 Esc 还原）。
+- `--style` 选显示样式；`build_preview.py --style all` 额外产出 5 个 `卡片总表-style-<key>.html`，先让用户挑样式再定稿。预览会渲染 `image`（`.figure` + 图注），并把图片复制到 HTML 同目录，`media` 数应等于配图卡数。
+- 交付四件：`<牌组>.apkg`（双击导入）、`<牌组>.tsv`（并进既有类型时用）、`卡片总表.html`（先看再导）、`卡片总表.md`（归档）；轨道 A 额外给康奈尔笔记与 Obsidian 目录。
+- 首次合作先出 3–5 张让用户确认口径（题型配比、样式、文案风格），确认后再跑全量。
+
+### A7. 直接导入本机 Anki（可选，需用户同意）
+
+用户说「直接导进 Anki / 别让我手点」时走这里，脚本是 `scripts/anki_import.py`（走 AnkiConnect，127.0.0.1:8765）。
+
+```bash
+python3 $SKILL_DIR/scripts/anki_import.py --ping          # 探测：Anki 是否在跑、插件是否就绪
+python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
+  --deck "<牌组名>" --expect <张数>                       # 导入并校验张数
+```
+
+三种探测结果对应三种动作：
+
+| `--ping` 结果 | 动作 |
+|---|---|
+| `ok: true` | 直接 `--import` |
+| `addon_installed: false` | **先问用户**要不要装 AnkiConnect（一次安装、长期可用）；同意后 `--install-addon --launch`，不同意就只交付 apkg |
+| 插件已装但连不上 | Anki 没开或装了没重启：`open -a Anki`，等 5–10 秒再 ping；仍失败就让用户完整退出 Anki 再打开 |
+
+硬规则：
+
+- **牌组名必须用 `::` 分层**（`主题::子牌组`），不要用 `>`、`/`、`-`，否则 Anki 里不是层级而是普通字符。
+- `--expect` 与实际不符时退出码 4：先查是不是牌组名不一致导致进错牌组，或重复导入了两套。
+- 稳定 guid = 牌组名 + 正面文本：同一 `deck_id` 重复导入是**更新字段**，不会翻倍；改了牌组名会被当成新卡，改名要在 Anki 里改牌组（`createDeck` + `changeDeck` + `deleteDecks`），别重出包。
+- 装插件是对用户环境的**持久改动**，必须显式征得同意；未同意只交付 apkg + 一句「双击导入」。
+- 导入不写用户的 `collection.anki2` 本体，也不用关 Anki；导完提醒一句「要上 AnkiWeb 就点同步」。
+
+## 题型配比与显示样式
+
+### 题型
+
+| 题型 | `type` | 模型 | 默认占比 | 什么时候用 |
+|---|---|---|---|---|
+| 问答 | `qa` | 两字段 | **65%** | 主力。定义、机制、因果、流程、对比、坑 |
+| 填空 | `cloze` | CLOZE | 25% | 原文有精确术语/数字/命令，挖 1 空最省事 |
+| 判断 | `judge` | 两字段 | 5% | 常见误解，正面一句陈述，背面「答案：正确/错误」+ 错在哪 |
+| 选择 | `mcq` | 两字段 | 5% | 易混概念，需 3 个真实干扰项，背面逐项写错因 |
+
+- 比例是**上限指引**，内容不支持就少出，绝不凑数；凑不出 3 个真实干扰项的选择题降级成问答。
+- 首次合作可以问用户偏好（「问答为主 65/25/5/5，还是要更多填空？」），用户没表态就用默认。
+- 实际比例写进 `type-mix-report.json`，交付时把偏差说清楚（样本小于 20 张时偏差属正常）。
+
+### 显示样式（5 套内置）
+
+| key | 风格 | 适合 |
+|---|---|---|
+| `classic` | 清爽学术，深蓝标题 + 浅灰判据块 | 默认，通用 |
+| `paper` | 暖纸底 + 左侧竖线 + 衬线 | 阅读型、人文类 |
+| `cornell` | 康奈尔三区（线索/笔记/总结） | 教学、课堂笔记 |
+| `code` | 深色 `#0d1117` + 荧光绿代码 | 技术、代码精讲 |
+| `dark` | 深灰大字距 | 夜间、手机刷卡 |
+
+手机端排版固定三条口径：题型提示缩小并**与题干左对齐单独一行**，不挤占题干；题干加粗放大、答案行距加大；分类/生成时间/来源压成浅灰虚线信息条，退到视觉末位。所有样式共用同一条信息条：
+
+```html
+<div class="meta"><span class="cat">分类：…</span><span class="date">生成：YYYY-MM-DD HH:MM</span><span class="src">来源：…</span></div>
+```
+
+三要素必填且顺序固定：**分类 → 生成日期（到分钟）→ 来源（文件 §章节）**。这是用户固定要求，`check_cards.py` 会拦缺失。
+
+## 轨道 B：已有牌组续写 / 代码精讲（第 6–12 节）
+
+下面是原有五步流程，适用于「按我现有牌组风格续写」「代码精讲成套出卡」。
+
+
+### 1. 先读库，别猜格式
+
+```bash
+python3 $SKILL_DIR/scripts/anki_profile.py                 # 人读摘要
+python3 $SKILL_DIR/scripts/anki_profile.py --json-out $OUT/anki-profile.json
+```
+
+看四件事：**主用笔记类型与字段名**、**牌组命名风格（单层还是嵌套）**、**标签用不用**、**是否富文本**。
+读不到库就退化为「正面/背面 两字段 + 单层牌组 + 富文本答案」，并在交付时说明是默认格式。
+
+只有用户明确要求"按我现有的某个类型出卡"时，才沿用该类型的 id 与字段；否则新建独立类型，避免覆盖既有模板。
+
+### 2. 定卡片规格
+
+| 项 | 取法 |
+|---|---|
+| 牌组 | 简单模式：用户指定优先，否则沿用同族命名、单层；仓库模式：`<主题>·代码精讲::01…06` 六个子牌组，见第 7 节 |
+| 笔记类型 | 简单模式：已有「正面/背面」类型 → 沿用 id，否则新建；仓库模式：问答 + 填空两模型，字段固定见第 7 节 |
+| 字段 | 简单模式两字段；仓库模式 `Category/Front/Back/Source/Chapter`、`Category/Text/Extra/Source/Chapter`，不混装 |
+| 标签 | 库里基本不用标签 → 只保留 `主题 + 域 + 等级` 三类，不堆砌 |
+| 出处 | 每张卡背面末尾标来源章节，便于回查与修订 |
+
+### 3. 先出小样（首次合作必做）
+
+写 `$OUT/test.json`（结构见下），出包并汇报，**首次合作等用户确认格式与文案口径再批量**；已确认过的连续系列（如已交付过 PC/M8.4/M8.2 三套代码精讲）可直接按同一模板批量，但第一套仍要抽检 3 张：
+
+```bash
+python3 $SKILL_DIR/scripts/build_apkg.py --cards $OUT/test.json --out $OUT/测试-3张.apkg
+python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/test.json --out $OUT/测试预览
+```
+
+脚本会打印校验 JSON（notes 数、字段数、牌组是否唯一）。数不对就修数据重出，别带着问题给用户。仓库模式的小样直接走 `build_codewalk.py --check`（见第 7 节）。
+
+### 4. 批量（每批 15–20 张）
+
+- 按域/章节分批，一批一个 `cards.json`，便于局部返工；
+- 每批出包后核对 `notes == cards`、`field_mismatch == 0`；简单模式 `deck` 只有目标牌组，仓库模式见第 7 节；
+- 跨批合并时保持**同一牌组名、同一类型 id**，Anki 才会归到同一处；
+- 全文不要重复卡：同一 `front` 已有卡就改写角度，不要换个说法再来一遍。
+
+### 5. 交付
+
+给用户四件东西，并写清导入步骤：
+
+1. `<牌组>.apkg`：双击导入（首选）
+2. `<牌组>.tsv`：想并进既有「问答题」类型时用（三列：正面/背面/标签）
+3. `卡片总表.html`：先在浏览器里看内容、搜索、翻面，避免导进去再删
+4. `卡片总表.md`：纯文本归档，便于评审与版本比对
+
+仓库模式不只给四件东西，还要落到固定目录并跑索引/体检，见第 10 节。
+
+导入步骤（写进交付说明）：双击 apkg → 确认牌组名与笔记类型 → 导入。全程不写用户的 `collection.anki2`。
+
+## cards.json 结构
+
+```json
+{
+  "title": "全栈交付 · 卡片总表",
+  "deck": "全栈交付",
+  "deck_id": 1800000000003,
+  "model": {"name": "全栈交付·问答", "id": 1800000000001, "fields": ["正面", "背面"]},
+  "cards": [
+    {"front": "为什么 controller 不放业务逻辑？", "back": "<b>①</b> 职责边界…<br><b>②</b> 事务…", "source": "02 §2.2", "tags": ["后端", "L2"], "group": "后端与数据"}
+  ]
+}
+```
+
+- `group` 可选，用于预览分组；不给就取第一个标签。
+- `deck_id` / `model.id` 必须稳定：同 id 重复导入是更新，不会长出新类型或新牌组。
+- 已有牌组续写：复用上次的 `deck` 与 `deck_id`，否则会分裂成两个同名不同 id 的牌组。
+
+### 图片与音频写法
+
+优先用顶层 `image` 字段（任意题型都支持），比在 HTML 里手写 `<img>` 更稳：会自动包 `.figure`、带图注、支持点击放大。
+
+```json
+{"type": "qa", "front": "这套框架从下到上分几层？",
+ "back": "<ul><li>核心层</li><li>基础 UI 层</li></ul>",
+ "image": "img/框架分层.png", "image_caption": "框架分层示意图"}
+```
+
+字段里也可以直接用 HTML 或 Markdown 引用本地文件，`build_apkg.py` 同样会自动收集进包：
+
+```json
+{"front": "这个界面的主按钮在哪？", "back": "<img src=\"img/界面截图.png\">"}
+{"front": "听写这一句", "back": "<img src='img/带 空格 的图.png'>[sound:audio/第3句.mp3]"}
+{"front": "看图说结论", "back": "![](img/图表.png)"}
+```
+
+- 相对路径按 `cards.json` 所在目录解析；绝对路径也能用，但出包时会被改名，字段里不会留本地路径。
+- 重命名规则：`哈希前缀-原名`（空格转 `_`、非法字符转 `_`），避免不同目录同名图互相覆盖；同一个文件多次引用只打包一份。
+- 外链（`http(s)://`、`data:`）不打包，交给 Anki 联网取；本地找不到的文件会进 `media.missing`，导入后缺图。
+- 也支持顶层 `"media": ["img/a.png"]` 额外打包没被字段直接引用的音频/图片。
+- 别在字段里写 `<img src="/Users/...">` 就交付：旧脚本不改写路径，这就是「导入后图片不显示」的根因。
+
+## 卡片写法（决定这批卡能不能背下来）
+
+- **一卡一问**：正面只问一件事，别出现"是什么、为什么、怎么做"三连问。
+- **答案是判据不是散文**：2–4 个要点、带小标题、能当 checklist 用；禁止"整体良好""注意规范"这类不可判定的表述。
+- **反差与误区优先**：能答出"不这么做会怎样""为什么不是另一种做法"的卡，比定义卡记得牢。
+- **出处必标**：章节号写进 `source`，文档改版后按出处回改重出，别凭记忆改文案。
+- **不虚构成数字**：工时、阈值、权重等数字必须来自原文；没有就不写。
+
+## 硬校验（不过不许交付）
+
+以下校验脚本适合**简单模式**（单牌组、单模型）；仓库模式直接跑 `scripts/validate_codewalk.py`（见第 7 节）。
+
+```bash
+python3 - <<'PY'
+import json, sqlite3, zipfile, tempfile, os, re
+p = os.environ["APKG"]
+d = tempfile.mkdtemp()
+with zipfile.ZipFile(p) as z:
+    names = set(z.namelist()); z.extractall(d)
+c = sqlite3.connect(os.path.join(d, "collection.anki2")); cur = c.cursor()
+decks = json.loads(cur.execute("select decks from col").fetchone()[0])
+models = json.loads(cur.execute("select models from col").fetchone()[0])
+n = cur.execute("select count(*) from notes").fetchone()[0]
+m = list(models.values())[0]
+flds = [f for (f,) in cur.execute("select flds from notes")]
+bad = sum(1 for f in flds if len(f.split("\x1f")) != len(m["flds"]))
+absref = sum(1 for f in flds if re.search(r'(?is)<img[^>]*src\s*=\s*("[\/~]|\'[\/~])', f))
+media = {}
+if os.path.exists(os.path.join(d, "media")):
+    media = json.loads(open(os.path.join(d, "media"), encoding="utf-8").read() or "{}")
+media_ok = all(k in names for k in media) and all(v in " ".join(flds) for v in media.values())
+print({"decks": [v["name"] for v in decks.values()], "notes": n, "fields": [f["name"] for f in m["flds"]],
+       "bad": bad, "media": len(media), "media_ok": media_ok, "abs_path_refs": absref})
+assert len(decks) == 1 and bad == 0 and absref == 0 and (not media or media_ok)  # 仓库模式去掉 len(decks)==1
+PY
+```
+
+- 简单模式牌组只有目标那一个；仓库模式是同一前缀下的 6 个子牌组，用 `validate_codewalk.py --prefix` 校验，不能套 `len(decks)==1`。
+- 包内不能残留 `Default`（id=1），否则会撞用户重命名过的默认牌组 → `build_apkg.py` / `build_codewalk.py` 已自动剔除，别手搓包绕过它。
+- 笔记类型 id 与字段要和既有的一致，否则导入会新建一个同名类型。
+- 有图/音频时，校验 JSON 必须满足 `media.count > 0`、`media.in_package == true`、`absent_local_path == 0`；`media.missing` 非空说明有引用找不到文件，导入后必然缺图，先补文件再重出。
+
+## 故障处置
+
+| 现象 | 原因 | 处置 |
+|---|---|---|
+| `no such collation sequence: unicase` | 新版库 `decks` 表用了自定义排序 | 连接后 `create_collation("unicase", ...)`，`anki_profile.py` 已内置 |
+| `User site-packages are disabled` | 该机禁 `pip --user` | 用 `--target`（脚本已自动） |
+| 导入后多出一个 `Default` 牌组 | genanki 固定写入 id=1 | 出包后删该 deck 再压包（`build_apkg.py` 已做） |
+| 导入后类型重复 | 模型 id 与既有不同 | 复用既有 `model.id` 与 `fields` |
+| 导入后卡片进了别的牌组 | `deck_id` 变了 | 沿用上次的 `deck_id` |
+| 导入后图片不显示 / 显示「缺失媒体文件」 | ① 图片没进包（`media` 为空或重打包时漏掉数字序号文件）② 字段里留了本地路径，Anki 只认 `collection.media` 里的文件名 ③ CSS 里 `img` 没设宽度，图撑破卡片 | 用现在的 `build_apkg.py`：自动收集、改名、写入 `media`、重打包全量条目；校验看 `media.in_package` 与 `absent_local_path`；CSS 已内置 `img{max-width:100%}` |
+| 图片显示成破图但 `media.count` 正常 | 两个源文件同名被覆盖，或引用名与包内名不一致 | 脚本已用「哈希前缀-原名」防重名；手改过 `front/back` 就别再手写文件名，重跑脚本 |
+| 图片点不动 / 放不大 | ① 模型模板里没有放大脚本（旧包导入的模型）② 字段里手写了 `<img>` 且被 CSS 裁掉 | 用 `build_apkg.py` 重出包并重导（同 deck+front 只更新字段）；脚本在 `qfmt/afmt` 末尾注入点击放大逻辑，点图全屏、再点/按 Esc 还原 |
+| 配图太多、卡片变图册 | 把原文里的图全挂上了 | 只保留「不看图说不清」的卡，配图卡 ≤20%；`check_cards.py` 的 `image_too_many` 会提示 |
+| 同内容出现两张 | 更换了 `front` 文案 | 稳定 guid 依赖 `front`，改写文案即视为新卡 |
+| `ingest` 报 `low_text` | 扫描件/图片型 PDF，抽不出正文 | 先 OCR（`verified-image-ocr` / mediakit），再喂 md |
+| 切块把整节吞进表格 | 段落紧贴表格行，没有空行 | 源文件表格前后留空行；脚本已做「短引导句并入表格」的兜底 |
+| PDF 抽取失败 | 该机没装 `pypdf` | 按脚本提示 `pip install --target <Caches>/pypdf pypdf` |
+| `plan_cards.py merge` 提示 chunk 不存在 | atoms 里的 `chunk_id` 写错/串批 | 只用 `part-XX.md` 列出的 id，重新 merge |
+| 公众号/网页抓下来全是字、没有图 | 图片是 `data-src` 懒加载 + Referer 防盗链，`web_fetch` 只返回正文 | 先跑 A0 `fetch_web.py --url`，再拿产出的 md + media 走 ingest |
+| 预览 HTML 里没有图，Anki 里却有 | `build_preview.py` 旧版只渲染 front/back，没读 `image` 字段 | 已修：预览会拼 `.figure` 并收集 `image`；`media` 输出应等于配图卡数 |
+| 导入报 `Close the affected editor before this API write` | Anki 里有编辑/浏览器窗口占着集合 | 先关掉浏览窗口（⌘W）或退出编辑器，再 `importPackage` |
+| 来源只显示「（一）信息处理」，看不出是哪一章 | 旧版只取标题栈最后一级 | 已修：`source` 取最后两级（`01 痛点 > （一）信息处理`），重跑 merge 即可 |
+| 题型比例和 `--type-mix` 差很多但没提示 | 旧版只报偏差，不告警 | 已修：`type_mix_off` 在偏差 >12pp 时提示，补拆/删减对应题型 |
+| `check_cards.py` 退出码 1 | 有硬问题（结构/原子性/grounding…） | 看 `problems` 逐条改 atoms，别绕过校验出包 |
+| 卡片背面只有一句散文 | 拆点没做判据化 | 按 `references/note-methods.md` 补 2–4 条可勾选判据 |
+| `anki_import.py --ping` 退出码 2 | Anki 没开 / 插件没装 / 装了没重启 | 先 `open -a Anki` 等 5–10 秒；确认 `addons21/2055492159/__init__.py` 在；刚装完必须完整退出 Anki 再打开（`open -a` 连点两次只会开两个窗口，不会加载新插件） |
+| 导入后牌组不在「F10 开发」下面 | 牌组名用了 `>` 或 `-` | 牌组名统一 `::`；已导入的用 `createDeck` + `changeDeck` 迁移卡片，再 `deleteDecks` 删旧牌组，别重新出包 |
+| 导入后卡片翻倍 | 牌组名变了，guid（牌组名+正面）跟着变 | 改名前先迁移牌组再删旧包；同名的重复导入只会更新字段 |
+| 装插件后「工具 → 插件」里多一条 | AnkiConnect 已生效 | 不需要就删掉该插件并重启；已导入的卡不受影响 |
+
+
+## 6. 仓库模式：目录、命名与备份
+
+适用：要长期维护、按技术栈成套出卡、并入本机 `~/我的待办/anki笔记`。
+
+```text
+anki笔记/
+├── 00-源料/                 # 原始文档，只读
+├── 10-牌组/                 # 成品，按 00~07 分类
+│   └── <分类>/<牌组>/
+│       ├── <牌组>.apkg
+│       ├── 卡片总表.md / .html
+│       ├── figs/            # 手绘图解、截图
+│       ├── gen/             # 构建脚本与 deck.json（存量牌组放在 _过程/）
+│       ├── _过程/           # 批次 spec、测试包、旧版、构建脚本
+│       ├── README.md        # 索引脚本生成，勿手改
+│       └── 使用说明.md      # 可选，人工补充，索引脚本不覆盖
+├── 20-脚本/                 # make_index.py / check_decks.py 等
+├── 30-文档/                 # 规范、迁移日志
+└── 90-备份/                 # 结构变更前的 tar.gz
+```
+
+分类只有八类，新牌组必须落进其中之一：`00-在建与归档`、`01-语言与前端基础`、`02-公司框架与平台`、`03-客户端与小程序`、`04-AI与智能体`、`05-全栈与后端`、`06-业务与解决方案`、`07-管理与角色`。
+
+命名硬规则：
+- **目录名 = apkg 文件名 = 牌组名前缀**（`鸿蒙开发-代码精讲/鸿蒙开发-代码精讲.apkg`，包内 `鸿蒙开发·代码精讲::01 …`）。
+- 不加 `anki-` 前缀；平台名统一 `APP-安卓` / `APP-苹果`；在建牌组加 `-在建` 后缀。
+- 中文名用全角间隔号 `·` 连接主题与卡型，子牌组用 `::01`、`::02` 两位序号。
+
+动目录结构（改名、移动、合并、拆包）前先备份：
+
+```bash
+cd "$REPO" && tar -czf "90-备份/10-牌组-整理前-$(date +%Y%m%d-%H%M).tar.gz" 10-牌组
+```
+
+## 7. 多子牌组 + 多笔记类型
+
+代码精讲固定 6 个子牌组，最后一个是改错题；每套 45–65 条笔记：
+
+```text
+<主题>·代码精讲::01 基础与工程
+<主题>·代码精讲::02 核心语法
+<主题>·代码精讲::03 组件与状态
+<主题>·代码精讲::04 布局与交互
+<主题>·代码精讲::05 路由、请求与数据
+<主题>·代码精讲::06 改错题：……
+```
+
+两个模型，字段不许混：
+- 问答/看图：`Category`、`Front`、`Back`、`Source`、`Chapter`
+- 填空：`Category`、`Text`、`Extra`、`Source`、`Chapter`（`model_type=CLOZE`）
+- `Category` = **笔记的分类**：可填仓库一级分类（`01-语言与前端基础`），也可填更细的知识分类（`HTML`、`CSS`、`JS`、`ArkTS`、`ArkUI`、`EUI 组件`）。卡面顶部渲染成橙色标签；`deck.json` 顶层给默认值，单卡可用 `category` 覆盖，同一套牌组保持同一口径。
+- `Chapter` 存子牌组名（含序号），旁边渲染成蓝色标签。
+- `Source` 末尾**必须**追加 `　｜　笔记生成：YYYY-MM-DD HH:MM`（本地时间），这是用户的固定要求；总表页头和每张卡也要能看到。
+- 两个标签都必须非空；校验器会拦空的 `Category` 和缺时间的 `Source`。
+
+用 `deck.json` 一次出多牌组（`scripts/build_codewalk.py`）：
+
+```json
+{
+  "subject": "鸿蒙开发·代码精讲",
+  "category": "ArkTS/ArkUI",
+  "tag": "鸿蒙 HarmonyOS ArkTS",
+  "parent": "鸿蒙开发·代码精讲",
+  "out": "dist/鸿蒙开发-代码精讲.apkg",
+  "media_dir": ".",
+  "qa_model_id": 1796404011007,
+  "cloze_model_id": 1796404011008,
+  "decks": {
+    "O1": {"id": 1796297951774, "name": "鸿蒙开发·代码精讲::01 工程与配置"},
+    "O6": {"id": 1796297951779, "name": "鸿蒙开发·代码精讲::06 改错题：状态、路由与权限"}
+  },
+  "cards": [
+    {"deck": "O1", "type": "qa", "category": "ArkTS",
+     "front": "<pre class=\"code\"><code>@Entry @Component\nstruct Index {}</code></pre><div class=\"ask\">@Entry 与 @Component 各自管什么？</div>",
+     "back": "<ul><li>@Entry 标记页面入口</li><li>@Component 标记可复用组件</li></ul><p class=\"tip\">换写法：去掉 @Entry 后只能被引用，不能独立成页。</p>",
+     "source": "03-移动端/鸿蒙/01-工程结构.md §1.2"},
+    {"deck": "O2", "type": "cloze", "category": "状态管理",
+     "text": "@State 修饰的变量变化会触发 {{c1::UI 刷新}}。",
+     "extra": "仅组件内部可改；跨组件用 @Link/@Provide。",
+     "source": "03-移动端/鸿蒙/02-状态管理.md §2.1"},
+    {"deck": "O6", "type": "img", "category": "ArkUI 布局",
+     "front": "看图找错：为什么列表不刷新？",
+     "image": "figs/hm_pits.png", "back": "<ul><li>数组元素直接赋值，引用没变</li></ul>",
+     "source": "03-移动端/鸿蒙/06-改错题.md"}
+  ]
+}
+```
+
+```bash
+python3 $SKILL_DIR/scripts/build_codewalk.py --spec gen/deck.json --check
+python3 $SKILL_DIR/scripts/validate_codewalk.py dist/鸿蒙开发-代码精讲.apkg --prefix "鸿蒙开发·代码精讲"
+```
+
+`build_codewalk.py` 会：建多个子牌组、按 `type` 选模型、写入 `Category` 与 `Chapter` 双标签、收集 `figs/` 媒体、在每条 `Source` 末尾追加生成时间、剔除 `Default`、可选导出 `卡片总表.md/.html`；`--check` 出包后立即硬校验。
+
+## 8. 代码精讲卡怎么写
+
+卡面顶部固定两枚标签：橙色 `Category`（这条卡属于 HTML/CSS/JS 还是 ArkTS/ArkUI…）+ 蓝色 `Chapter`（第几章）；正文才是代码与问题。
+
+问答卡正面 = 真实代码块 + 一句问题，背面 = 判据 + 换写法：
+
+```html
+<pre class="code"><code>const { data } = await request.get('/api/user')
+if (!data) return</code></pre>
+<div class="ask">这段请求代码少判了什么，会导致什么？</div>
+```
+
+背面 2–4 条，每条能被勾选：
+
+```html
+<ul>
+  <li>少判 <code>code !== 0</code>：接口 200 但业务失败时仍往下走</li>
+  <li>少判空数组：<code>data.list</code> 为 undefined 时渲染报错</li>
+</ul>
+<p class="tip">换写法：把判错收口到请求拦截器，页面只处理成功分支。</p>
+```
+
+硬要求：
+- 代码必须来自真实文档/源码，截 5–20 行，保留能看出问题的上下文；不写伪代码、不写整文件。
+- 一卡只问一个点：这段为什么错 / 这行删了会怎样 / 这两个写法的差别。
+- 答案要落到具体行/具体字段，禁止“注意规范”“整体良好”。
+- 每套配 2 张手绘图解：`<主题>_map.png`（语法地图）、`<主题>_pits.png`（六个坑），用看图卡挂进去。
+- `image` 写 `figs/x.png` 即可；出包时脚本把字段 src 改成 `<8位hash>-x.png` 并 stage 同名文件，Anki 只认包内文件名，不要手写 hash。
+- 含泛型、自定义标签的代码一律转义：`Record&lt;string, Object&gt;`、`&lt;em-cell&gt;`；直接写 `<em-cell>` 会被 genanki 判为非法 HTML。
+- 填空题一句只挖 1 个空，`Extra` 写判断依据，不重复原文。
+
+## 9. ID 分配（不得冲突）
+
+出包前先查已用段位，新牌组顺延，禁止复用：
+
+| 用途 | 已用区间 | 下一个 |
+|---|---|---|
+| 代码精讲子牌组 | `1796297951687`–`1796297951779` | `1796297951780` 起，连续 6 个 |
+| 代码精讲问答/填空模型 | `1796404010001`–`1796404011008` | `1796404011009` 起，每套 2 个 |
+| F10 主体系列模型 | `1796404001001`–`1796404009002` | 不复用 |
+| 其他历史牌组 | 按同族前缀各自段位（如 `18000000000xx`、`17965000000xx`） | 扫描同前缀最大值 +1，不跨族取全局 max |
+
+规则：
+- 子牌组 id 与模型 id 都必须是稳定正整数，同一套内唯一；重复导入靠 id 归并。
+- 模型名带主题：`<主题>·代码精讲（<框架>）·问答` / `·填空`，避免导入后出现一堆同名类型。
+- 续写既有牌组：复用原 deck id / model id，只加笔记，不新建。
+
+## 10. 分类整理、索引与体检
+
+结构变更后固定三步：
+
+```bash
+cd "$REPO"
+python3 20-脚本/make_index.py       # 递归扫 10-牌组，重写根 README 与各牌组 README
+python3 20-脚本/check_decks.py      # 递归体检：apkg/总表/figs/README、Default、字段、断标签
+python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码精讲"
+```
+
+`check_decks.py` 支持传完整相对路径或末级目录名；退出码非 0 就是有问题牌组，修完再交付。`normalize_decks.py` 保存分类迁移映射，只用于追溯，不重复执行。
+
+索引口径：只把**含顶层 apkg 的目录**算成品牌组；`_过程/`、`gen/` 里的测试包不计入统计。README 自动生成，人工说明写 `使用说明.md`。
+
+## 11. 本仓库已知坑（出包前逐条排）
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| genanki 固定写 `Default` | 导入后多一个默认牌组 | 出包后解包删 id=1，再压回；`build_codewalk.py` 已内置 |
+| 未转义标签 | `invalid html: <em-cell>` 警告，卡面错乱 | 代码统一 `html.escape` 或 `&lt; … &gt;` |
+| 断裂标签 | `</li></b>`、`<b>…</li>`、`</b></code>` 导致整段残留加粗 | 出包前正则拦截，`validate_codewalk.py` 已查 |
+| 媒体被改名 | apkg 内图片是 `0`、`1` 数字名 | 校验读 `media` JSON 映射，不能拿原名比 zip 条目 |
+| md 导出吞代码 | 泛型 `<T>`、`<string>` 被当标签剥掉 | 先保护 `<pre class="code">` 再剥标签，最后还原为围栏代码块 |
+| md 表格错行 | 表头下缺分隔行 | 每张表补 `| --- |` |
+| `| head -1` | BrokenPipe，后面的 html 没生成 | 不接 `head`；需要截断用 Python 读前 N 行 |
+| 字符串拼接 | `C("""…""")` 后直接跟字符串报语法错 | 显式写 `+` |
+| 生成时间 | 用户要求每张卡可追溯 | `Source` 末尾统一追加本地 `YYYY-MM-DD HH:MM`，批量同一分钟 |
+
+## 12. 新增一套代码精讲牌组：照做清单
+
+1. 读源料：`00-源料/<技术栈>/`，确认版本（M8.2 / M8.4 / 鸿蒙 API 版本），不同版本必须分开建牌组。
+2. 定 6 个子牌组名，写 `deck.json`（放 `gen/`；存量项目的构建脚本在 `_过程/`），分配 id（第 11 节）。
+3. 写 3 张样卡（qa / cloze / img 各 1），`build_codewalk.py --check` 通过后给用户抽检。
+4. 按子牌组批量写卡，每批 15–20 张，随时 `validate_codewalk.py`。
+5. 画 2 张图解（语法地图 + 六个坑），放 `figs/`，挂成看图卡。
+6. 出正式包到 `10-牌组/<分类>/<牌组>/`，生成总表 md/html。
+7. 视需要写 `使用说明.md`（版本差异、更新方式）；构建脚本与 spec 放 `gen/` 或 `_过程/`，不要散在根目录。
+8. 跑 `make_index.py` + `check_decks.py`，0 问题再交付。
+
+## 细节参考
+
+- 笔记方法、七类知识点问法、题型规则、原子性自检、正反例：`references/note-methods.md`
+- 支持的格式矩阵、分块规则、文件夹遍历、出处生成、失败处置：`references/ingest-formats.md`
+- 五套样式对照、信息条规格、新增样式的步骤：`styles/README.md`
+- 包结构、schema、字段分隔符、媒体映射：`references/anki-format.md`
+- 仓库分类、完整 ID 台账、模型字段、CSS、历史坑与校验矩阵：`references/repo-mode.md`
+- 只在需要排查包结构、跨平台路径或整理仓库时读对应文件。
