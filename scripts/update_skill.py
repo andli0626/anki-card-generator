@@ -272,28 +272,36 @@ def git_clean(dest):
 
 
 def git_update(dest, tag, dry_run=False):
-    """干净仓库走增量更新：fetch 指定 tag 后 checkout。返回 (ok, 说明)。"""
+    """干净仓库走增量更新：fetch tag 后 fast-forward 到该 tag。
+
+    用 --ff-only 而不是 checkout -B：只前进、不覆盖本地分支指针，
+    分支有分叉时直接放弃改走 Release 资产，不会把用户自己的提交藏起来。
+    """
     def run(*args):
         return subprocess.run(["git", "-C", str(dest)] + list(args),
                               capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=180)
 
     if dry_run:
-        return True, "会执行 git fetch --tags && git checkout %s" % tag
+        return True, "会执行 git fetch --tags && git merge --ff-only %s" % tag
     r = run("fetch", "--tags", "--prune", "origin")
     if r.returncode != 0:
         return False, "git fetch 失败：%s" % r.stderr.strip()
-    r = run("checkout", "-B", "main", tag) if run("rev-parse", "--verify", tag).returncode == 0 \
-        else run("checkout", tag)
+    if run("rev-parse", "--verify", "refs/tags/" + tag).returncode != 0:
+        return False, "远端没有 tag %s" % tag
+    r = run("merge", "--ff-only", tag)
     if r.returncode != 0:
-        return False, "git checkout 失败：%s" % r.stderr.strip()
-    return True, "已切到 %s（git 增量更新）" % tag
+        return False, "当前分支无法快进到 %s（有本地提交或分叉）" % tag
+    return True, "已快进到 %s（git 增量更新）" % tag
 
 
 def cmd_rollback(dest, dry_run=False):
     bak_root = Path(dest) / ".update-backup"
     latest = bak_root / "latest.txt"
     if not latest.exists():
+        if (Path(dest) / ".git").exists():
+            raise SystemExit("这次是用 git 更新的，没有文件快照。回滚请用：\n"
+                             "  git -C \"%s\" checkout --detach <上一个 tag>" % dest)
         raise SystemExit("没有可回滚的快照（%s 不存在）" % bak_root)
     target = bak_root / latest.read_text(encoding="utf-8").strip()
     if not target.is_dir():
@@ -302,7 +310,8 @@ def cmd_rollback(dest, dry_run=False):
     if dry_run:
         log("[dry-run] 会用该快照覆盖 %s" % dest)
         return 0
-    sync_tree(target, dest, reset_config=False)
+    # 回滚同样不删目标里多出来的文件，避免把回滚变成又一次误删
+    sync_tree(target, dest, reset_config=False, keep_extra=True)
     log("已回滚。当前 VERSION = %s" % read_version(dest))
     return 0
 

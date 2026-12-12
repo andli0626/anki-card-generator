@@ -22,7 +22,8 @@ python3 ~/.agents/skills/anki-card-generator/scripts/update_skill.py --dir ~/.ag
 1. 读本地 `VERSION`，请求 `api.github.com/repos/<repo>/releases/latest` 拿最新正式版。
 2. 比语义化版本号（`1.0.0` ＞ `0.9.9`；`v1.0.0` 与 `1.0.0` 等价）。
 3. 选更新方式：
-   - 技能目录是**干净的 git 仓库** → `git fetch --tags` + `git checkout <tag>`，增量、最省流量。
+   - 技能目录是**干净的 git 仓库** → `git fetch --tags` + `git merge --ff-only <tag>`，增量、最省流量；
+     只快进、不动你的分支指针，分叉或本地有提交就自动改走资产包。
    - 否则（拷贝安装、软链装的运行副本、工作区有改动）→ 下载 Release 里的 `anki-card-generator-vX.Y.Z.zip` 覆盖。
 4. 覆盖前把当前目录完整备份到 `<技能目录>/.update-backup/<时间戳>-before/`。
 5. 校验包内 `VERSION` 与 Release tag 一致、包里有 `SKILL.md`，不通过就中止，一个文件都不改。
