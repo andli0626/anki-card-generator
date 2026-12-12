@@ -57,22 +57,34 @@ NOTE_FONT = 11
 EDGE_FONT = 12
 
 
+ASCII_TOKEN = r"[A-Za-z0-9_\.\-\+\[\]\(\)/:<>=]+"
+
+
 def wrap(text, limit=14):
-    """按字数折行（中文），保留已有 <br/>。"""
+    """按字数折行（中文），保留已有 <br/>。
+
+    ASCII 单词/标识符不切开：InputStreamReader、RuntimeException 这类长名字
+    整体换到下一行，宁可某行超一点，也不要断成 InputStreamRea / der。
+    """
     s = str(text or "")
     if not s:
         return ""
     if "<br/>" in s:
         return s
+    tokens = re.findall(ASCII_TOKEN + r"|\s+|.", s)
     out, line = [], ""
-    for ch in s:
-        line += ch
-        if len(line) >= limit:
-            out.append(line)
+    for tk in tokens:
+        if len(line) + len(tk) > limit and line.strip():
+            out.append(line.rstrip())
+            line = "" if tk.isspace() else tk
+            continue
+        line += tk
+        if len(line) >= limit and not re.fullmatch(ASCII_TOKEN, tk or ""):
+            out.append(line.rstrip())
             line = ""
     if line:
-        out.append(line)
-    return "<br/>".join(out)
+        out.append(line.rstrip())
+    return "<br/>".join(p for p in out if p)
 
 
 def wrap_esc(text, limit=14):
@@ -220,8 +232,12 @@ def build_compare(spec, theme, font):
     rows = spec.get("rows") or []
     if not columns or len(columns) < 2:
         raise SystemExit("compare 需要 columns（≥2 列）")
-    if len(columns) > 3:
-        raise SystemExit("compare 最多 3 列（手机一屏放不下）；请拆成两张图")
+    head = str(columns[0]).strip()
+    dim_col = head in ("维度", "对比项", "项目", "指标", "项")
+    max_cols = 4 if dim_col else 3
+    if len(columns) > max_cols:
+        raise SystemExit("compare 最多 %d 列（首列为「维度」时最多 1+3 列，手机一屏放不下）；请拆成两张图"
+                         % max_cols)
     table = ('<<table border="0" cellborder="1" cellspacing="0" cellpadding="6">%s%s</table>>'
              % (html_rows([columns], theme, header=True), html_rows(rows, theme)))
     return ['  "T" [shape=plaintext, label=%s];' % table]

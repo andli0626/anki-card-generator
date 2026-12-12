@@ -339,14 +339,25 @@ def cmd_split(args):
     cards_budget = max(3, int(est * min(1.0, args.budget_chars / max(1, total_chars)) * len(chunks) / len(chunks)))
 
     parts, cur, cur_chars = [], [], 0
-    for c in chunks:
-        if cur and cur_chars + c["chars"] > args.budget_chars:
+    if getattr(args, "by_page", False):
+        # 一页一批：抓站点/教程多页合抓时，每页就是一个写作单元，
+        # 避免按字数切后「循环结构」的各种块被摊到不同 part 里
+        for c in chunks:
+            if cur and c.get("rel") != cur[-1].get("rel"):
+                parts.append(cur)
+                cur = []
+            cur.append(c)
+        if cur:
             parts.append(cur)
-            cur, cur_chars = [], 0
-        cur.append(c)
-        cur_chars += c["chars"]
-    if cur:
-        parts.append(cur)
+    else:
+        for c in chunks:
+            if cur and cur_chars + c["chars"] > args.budget_chars:
+                parts.append(cur)
+                cur, cur_chars = [], 0
+            cur.append(c)
+            cur_chars += c["chars"]
+        if cur:
+            parts.append(cur)
 
     os.makedirs(args.out, exist_ok=True)
     os.makedirs(os.path.join(args.out, "atoms"), exist_ok=True)
@@ -770,6 +781,8 @@ def main():
     sp.add_argument("--per-1k", dest="per_1k", default="3-6")
     sp.add_argument("--max-cards", dest="max_cards", type=int, default=0)
     sp.add_argument("--budget-chars", dest="budget_chars", type=int, default=4000)
+    sp.add_argument("--by-page", dest="by_page", action="store_true",
+                    help="按原文件（网页/章节）分 part，一页一批；多页合抓时优先用")
     sp.add_argument("--type-mix", dest="type_mix", default="qa:65,cloze:25,judge:5,mcq:5")
 
     cp = sub.add_parser("chapters", help="检测目录/章节结构，给出是否拆子牌组的建议")

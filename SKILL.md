@@ -114,7 +114,13 @@ python3 $SKILL_DIR/scripts/plan_cards.py chapters \
 python3 $SKILL_DIR/scripts/plan_cards.py split \
   --chunks $OUT/ingest/chunks.json --out $OUT/plan \
   --topic "<主题>" --per-1k 3-6 --max-cards 20 --budget-chars 12000
+
+# 多页合抓（教程/站点、一次抓了十几页）：一页一批，别让一页的块被摊到两个 part
+python3 $SKILL_DIR/scripts/plan_cards.py split \
+  --chunks $OUT/ingest/chunks.json --out $OUT/plan --topic "<主题>" --by-page
 ```
+
+**一页一批 vs 按字数切**：一次抓了多页教程，页面本身就是写作单元；按 `--budget-chars` 切会把「循环结构」这类页拆到不同 part，写卡时还得回去翻 `chunks.json`。页面数 ≤20、单页 ≤60 块时用 `--by-page`，part 编号与页序一一对应，`plan/part-XX.md` 直接当一页的写作包。
 
 产出 `plan/part-01.md`（可直接照做的任务包：方法论摘要、本批题型配比、密度上限、输出 JSON 骨架、带 chunk_id 的原文、**本批可用配图清单**）、`part-01.json`（机器可读，含 `media` 列表）、`split-index.json`。
 
@@ -374,9 +380,10 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
   --caption "自绘：四段流程，先看箭头再看第二步输入"
 ```
 
-五种图型：`flow`（机制/步骤）、`tree`（分类/层级）、`compare`（≤3 列对照）、`chain`（论证链，反驳边红色虚线）、`timeline`（演化）。
+五种图型：`flow`（机制/步骤）、`tree`（分类/层级）、`compare`（首列「维度」+ 最多 3 列对照，否则 ≤3 列）、`chain`（论证链，反驳边红色虚线）、`timeline`（演化）。
 
 - 手机优先：竖排、宽 ≤1080px（不足 900px 自动提 dpi）、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；脚本会自检告警。
+- 折行只切中文，不切 ASCII 标识符：`RuntimeException`、`InputStreamReader` 这类长名字整体换行，宁可某行略超也不出现 `RuntimeExcepti on`。
 - **生成后必须打开图复核**：中文无方框、文字没被裁、箭头关系一眼懂；超宽就拆图。
 - 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页·公众号原文配图）；自绘图图注以「自绘：」开头，不得冒充原书插图。
 - 口径与失败模式见 `references/weread-interpretation.md`。

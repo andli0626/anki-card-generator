@@ -325,9 +325,11 @@ def main():
                 bad("empty_front", kid, "正面为空")
             if not back_text.strip():
                 bad("empty_back", kid, "背面为空")
-            q_marks = front_text.count("？") + front_text.count("?")
+            # 代码片段里的 ?（如 (?:pattern)、o+?、三元 ? :）不算「第二个问句」
+            q_src = re.sub(r"<code>.*?</code>", "", str(c.get("front") or ""), flags=re.S)
+            q_marks = q_src.count("？") + q_src.count("?")
             if typ in ("qa", "code") and q_marks != 1:
-                bad("not_single_question", kid, "问答应恰好 1 个问号，实际 %d 个" % q_marks)
+                bad("not_single_question", kid, "问答应恰好 1 个问号（<code> 内不计），实际 %d 个" % q_marks)
             if typ == "qa" and len(front_text) > args.max_front:
                 bad("front_too_long", kid, "正面 %d 字，超 %d" % (len(front_text), args.max_front))
             if typ == "judge":
