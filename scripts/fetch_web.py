@@ -15,6 +15,8 @@
 产出：
   OUT/<标题>.md          正文（保留 01/（一）/一、/第X章 这类层级，转成 ## / ###）
   OUT/media/<n>.<ext>    文中图片，按出现顺序命名，正文里写成 ![图NN](media/NN.jpg)
+                         扩展名按内容嗅探（公众号图常无后缀，GIF 会被存成 .jpg），
+                         动画 GIF 取首帧、超大图缩到 1440px 再编码，避免 apkg 变几十 MB
 """
 
 import argparse
@@ -116,6 +118,61 @@ def body_slice(page):
     return m.group(1) if m else page
 
 
+# 图片体积治理：一张 640×360 的动画 GIF 存成 .jpg 能有 9MB，26 张就 64MB，
+# 出包后 Anki 又慢又占空间；扩展名错了 Anki 还可能渲染不出来。
+MAX_IMAGE_KB = 900
+MAX_IMAGE_W = 1440
+
+
+def sniff_ext(data):
+    """按文件头判断真实格式；URL 没后缀时别默认 .jpg。"""
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def shrink_image(path, max_kb=MAX_IMAGE_KB, max_w=MAX_IMAGE_W):
+    """把过大/动图压到可接受体积；返回 (路径, 说明)。Pillow 缺失时原样返回。"""
+    try:
+        from PIL import Image
+    except Exception:
+        return path, ""
+    kb = os.path.getsize(path) / 1024.0
+    try:
+        im = Image.open(path)
+        frames = getattr(im, "n_frames", 1)
+        note = ""
+        if frames > 1:
+            im.seek(0)                      # 知识卡里动图没意义，取首帧
+            note = "动图转静态"
+        im = im.convert("RGB") if im.mode not in ("RGB", "L") else im
+        if im.width > max_w:
+            h = round(im.height * max_w / im.width)
+            im = im.resize((max_w, h), Image.LANCZOS)
+            note = (note + "｜缩到 %dpx" % max_w) if note else "缩到 %dpx" % max_w
+        if kb <= max_kb and not note:
+            return path, ""
+        out = os.path.splitext(path)[0] + ".jpg"
+        quality = 82
+        while quality >= 60:
+            im.save(out, "JPEG", quality=quality, optimize=True, progressive=True)
+            if os.path.getsize(out) / 1024.0 <= max_kb:
+                break
+            quality -= 8
+        if out != path and os.path.exists(path):
+            os.remove(path)
+        return out, note or "重编码"
+    except Exception as e:
+        print("  图片压缩失败 %s: %s" % (os.path.basename(path), e), file=sys.stderr)
+        return path, ""
+
+
 def save_image(url, media_dir, idx):
     url = html_lib.unescape(url).strip()
     if not url or url.startswith("data:"):
@@ -124,13 +181,6 @@ def save_image(url, media_dir, idx):
         url = "https:" + url
     if not url.startswith("http"):
         return None
-    ext = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
-    if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
-        ext = ".jpg"
-    name = "%02d%s" % (idx, ext)
-    path = os.path.join(media_dir, name)
-    if os.path.exists(path):
-        return name
     try:
         req = urllib.request.Request(url, headers={
             "User-Agent": UA,
@@ -140,15 +190,74 @@ def save_image(url, media_dir, idx):
             data = r.read()
         if len(data) < 1024:  # 防盗链占位图/错误页
             return None
+        ext = sniff_ext(data) or os.path.splitext(
+            urllib.parse.urlparse(url).path)[1].lower()
+        if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
+            ext = ".jpg"
+        name = "%02d%s" % (idx, ext)
+        path = os.path.join(media_dir, name)
         with open(path, "wb") as f:
             f.write(data)
-        return name
+        path, note = shrink_image(path)
+        if note:
+            print("  图%02d %s（%s）" % (idx, note, os.path.basename(path)))
+        return os.path.basename(path)
     except Exception as e:
-        print("  图片失败 %s: %s" % (name, e), file=sys.stderr)
+        print("  图片失败 %02d: %s" % (idx, e), file=sys.stderr)
         return None
 
 
-def to_markdown(html, media_dir):
+def looks_like_heading(line):
+    """独立成段的一行短句，像不像小标题。
+
+    很多公众号长文的小节就是「OpenAI 开始认真卷 AI 的审美了」这种裸短句：
+    没有编号、没有 markdown 标记，和正文段落一样都是一行。这里只做候选判断，
+    默认不改写（--promote-candidates 才转 ##），避免把正文短句误当标题。
+    """
+    t = (line or "").strip()
+    if not t or t.startswith(("#", ">", "-", "*", "!", "|", "```")):
+        return False
+    if len(t) > 26 or len(t) < 4:
+        return False
+    if t[-1] in "。；，、：,;:":
+        return False
+    if "。" in t:                      # 句号=成句，不是标题
+        return False
+    if t.count("，") > 1 + (1 if t.endswith("？") else 0):
+        return False
+    if re.search(r"(?i)https?://|^[0-9.]+$", t):
+        return False
+    return True
+
+
+def detect_candidates(lines):
+    """挑「短句 + 后面紧跟一整段正文」的行当标题候选。
+
+    公众号排版里，小节标题和正文段落都是一行、彼此之间没有空行，
+    所以不能靠「上下都空行」判断；改成看形状：
+    自己短（≤26 字、没有句号）、后面那行是一整段（≥30 字、不是图片/引用）。
+    """
+    idx = []
+    for i, ln in enumerate(lines):
+        t = (ln or "").strip()
+        if not t or t.startswith("#") or t.startswith("!["):
+            continue
+        if not looks_like_heading(t):
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        if j >= len(lines):
+            continue
+        nxt = lines[j].strip()
+        if nxt.startswith(("#", "![", ">", "```")):
+            continue
+        if len(nxt) >= 30:            # 后面是一整段正文，才像标题
+            idx.append(i)
+    return idx
+
+
+def to_markdown(html, media_dir, promote=False):
     html = SCRIPT_BLOCK.sub("", html)
 
     counter = [0]
@@ -197,9 +306,15 @@ def to_markdown(html, media_dir):
             out.extend(["", "## " + title, ""])
         else:
             out.append(ln)
+    # 裸短句小标题：默认只报告，加 --promote-candidates 才转成 ##
+    cand_idx = detect_candidates(out)
+    cands = [out[i].strip() for i in cand_idx]
+    if promote:
+        for i in cand_idx:
+            out[i] = "## " + out[i].strip()
     md = "\n".join(out)
     md = re.sub(r"\n{3,}", "\n\n", md).strip() + "\n"
-    return md, counter[0]
+    return md, counter[0], cands
 
 
 def main():
@@ -207,6 +322,8 @@ def main():
     ap.add_argument("--url", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--name", help="文件名，默认用文章标题")
+    ap.add_argument("--promote-candidates", action="store_true",
+                    help="把「独立成段的短句」当小标题转成 ##（默认只报告候选，不改写）")
     args = ap.parse_args()
 
     page, enc = fetch(args.url)
@@ -214,7 +331,7 @@ def main():
     body = body_slice(page)
     media_dir = os.path.join(args.out, "media")
     os.makedirs(media_dir, exist_ok=True)
-    md, n_img = to_markdown(body, media_dir)
+    md, n_img, cands = to_markdown(body, media_dir, promote=args.promote_candidates)
 
     safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", args.name or title).strip("._")[:60] or "网页文章"
     path = os.path.join(args.out, safe + ".md")
@@ -224,7 +341,15 @@ def main():
     print("md: %s" % path)
     print("title: %s" % title)
     print("images: %d" % n_img)
-    print("headings: %d" % sum(1 for ln in md.split("\n") if ln.startswith("## ")))
+    n_head = sum(1 for ln in md.split("\n") if ln.startswith("## "))
+    print("headings: %d" % n_head)
+    print("candidates: %d" % len(cands))
+    for c in cands[:8]:
+        print("  候选标题：%s" % c)
+    if n_head == 0 and not cands:
+        print("提示：正文没有可识别的小标题，拆点前先在 md 里手工补 ##，否则所有卡出处都一样")
+    elif n_head == 0:
+        print("提示：确认上面的候选确实是标题后，加 --promote-candidates 重抓，或手工补 ##")
     print("chars: %d" % len(md))
 
 
