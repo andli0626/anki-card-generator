@@ -259,5 +259,44 @@ class TestConceptDiagram(unittest.TestCase):
         self.assertGreater(h, w * 0.4)
 
 
+class TestDiagramWrap(unittest.TestCase):
+    """回归：折行后的 <br/> 不能被转义成 &lt;br/&gt; 画进图里（字面出现“<br/>”）。"""
+
+    def test_wrap_esc_keeps_real_break(self):
+        import concept_diagram as cd
+        out = cd.wrap_esc("材料放同一目录再分三类", 6)
+        self.assertIn("<br/>", out)
+        self.assertNotIn("&lt;br", out)
+
+    def test_wrap_esc_escapes_user_text(self):
+        import concept_diagram as cd
+        out = cd.wrap_esc("a<b>c", 20)
+        self.assertNotIn("<b>", out)
+        self.assertIn("&lt;b&gt;", out)
+
+    def test_dot_label_has_no_escaped_break(self):
+        spec = {
+            "title": "折行回归", "type": "flow", "theme": "paper",
+            "nodes": [
+                {"id": "a", "label": "第一步", "note": "这条说明足够长需要折成两行显示"},
+                {"id": "b", "label": "第二步", "note": "短说明"},
+            ],
+            "edges": [{"from": "a", "to": "b"}],
+        }
+        tmp = tempfile.mkdtemp(prefix="cd_test_")
+        sp = os.path.join(tmp, "s.json")
+        with open(sp, "w", encoding="utf-8") as fh:
+            json.dump(spec, fh, ensure_ascii=False)
+        out = os.path.join(tmp, "s.png")
+        rc = subprocess.run([sys.executable, os.path.join(SCRIPTS, "concept_diagram.py"),
+                             "--spec", sp, "--out", out], capture_output=True, text=True)
+        self.assertEqual(rc.returncode, 0, rc.stderr)
+        dot = out + ".dot"
+        if os.path.exists(dot):
+            text = open(dot, encoding="utf-8").read()
+            self.assertNotIn("&lt;br/&gt;", text, "折行被转义，图上会出现字面 <br/>")
+            self.assertIn("<br/>", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
