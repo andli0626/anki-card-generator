@@ -75,12 +75,22 @@ def wrap(text, limit=14):
     return "<br/>".join(out)
 
 
+def wrap_esc(text, limit=14):
+    """先折行再逐段转义：折出的 <br/> 必须保留为真换行，不能转成 &lt;br/&gt;。"""
+    s = wrap(text, limit)
+    if not s:
+        return ""
+    return "<br/>".join(esc(part) for part in s.split("<br/>"))
+
+
+
+
 def html_rows(rows, theme, header=False):
     out = []
     for i, row in enumerate(rows):
         cells = []
         for j, cell in enumerate(row):
-            txt = esc(wrap(cell, 10 if j == 0 else 12))
+            txt = wrap_esc(cell, 10 if j == 0 else 12)
             if header and i == 0:
                 cells.append('<td align="left"><b>%s</b></td>' % txt)
             else:
@@ -128,7 +138,7 @@ def build_flow(spec, theme, font):
         label = '<b>%s</b>' % wrap(n.get("label", n.get("id", "")), 14)
         if n.get("note"):
             label += '<br/><font point-size="%d" color="%s">%s</font>' % (
-                NOTE_FONT, theme["muted"], esc(wrap(n["note"], 16)))
+                NOTE_FONT, theme["muted"], wrap_esc(n["note"], 16))
         lines.append('  "%s" [label=<%s>, fillcolor="%s"];' % (n["id"], label, fill))
     for e in edges:
         style = "dashed" if e.get("kind") == "counter" else "solid"
@@ -156,7 +166,7 @@ def build_flow(spec, theme, font):
             label = '<b>%s</b>' % wrap(n.get("label", n.get("id", "")), 14)
             if n.get("note"):
                 label += '<br/><font point-size="%d" color="%s">%s</font>' % (
-                    NOTE_FONT, theme["muted"], esc(wrap(n["note"], 16)))
+                    NOTE_FONT, theme["muted"], wrap_esc(n["note"], 16))
             lines.append('  "%s" [label=<%s>, fillcolor="%s"];' % (n["id"], label, fill))
         rows = [ids[i:i + cols] for i in range(0, len(ids), cols)]
         for r in rows:
@@ -188,7 +198,7 @@ def build_tree(spec, theme, font):
         label = '<b>%s</b>' % wrap(n.get("label", n["id"]), 14)
         if n.get("note"):
             label += '<br/><font point-size="%d" color="%s">%s</font>' % (
-                NOTE_FONT, theme["muted"], esc(wrap(n["note"], 16)))
+                NOTE_FONT, theme["muted"], wrap_esc(n["note"], 16))
         lines.append('  "%s" [label=<%s>, fillcolor="%s"];' % (
             n["id"], label, theme["group"] if n.get("rows") else theme["node"]))
         if n.get("rows"):
@@ -196,7 +206,7 @@ def build_tree(spec, theme, font):
                            % (esc(a), theme["muted"], esc(b)) for a, b in n["rows"])
             lines[-1] = ('  "%s" [label=<<table border="0" cellborder="0" cellspacing="2">'
                          '<tr><td align="left"><b>%s</b></td></tr>%s</table>>, fillcolor="%s"];'
-                         % (n["id"], esc(wrap(n["label"], 14)), rows, theme["group"]))
+                         % (n["id"], wrap_esc(n["label"], 14), rows, theme["group"]))
     for n in nodes:
         if n.get("parent"):
             lines.append('  "%s" -> "%s";' % (n["parent"], n["id"]))
@@ -226,7 +236,7 @@ def build_timeline(spec, theme, font):
     for i, st in enumerate(stages):
         nid = "T%d" % i
         label = '<b>%s</b><br/><font point-size="%d">%s</font>' % (
-            esc(wrap(st.get("label", ""), 10)), NOTE_FONT, esc(wrap(st.get("text", ""), 20)))
+            wrap_esc(st.get("label", ""), 10), NOTE_FONT, wrap_esc(st.get("text", ""), 20))
         lines.append('  "%s" [label=<%s>, fillcolor="%s"];' % (nid, label, theme["node"]))
         if prev:
             lines.append('  "%s" -> "%s" [arrowhead=normal, color="%s"];' % (prev, nid, theme["edge"]))
