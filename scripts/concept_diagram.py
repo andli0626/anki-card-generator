@@ -169,14 +169,14 @@ def build_flow(spec, theme, font):
         if len(lab) > 10:
             print("WARN 边标签「%s」超过 10 字，手机上会挤" % lab, file=sys.stderr)
         attrs = 'label="%s", fontsize=%d, style=%s, color="%s"' % (lab.replace('"', '\\"'),
-            esc(lab), EDGE_FONT, style, color)
+            EDGE_FONT, style, color)
         lines.append('  "%s" -> "%s" [%s];' % (e["from"], e["to"], attrs))
 
     # 单列长链在手机上要滑好几次；折成两列蛇形后高度减半。
     cols = int(spec.get("cols") or 0)
     if not cols:
-        # 默认：5 个以上节点的纯竖链自动两列
-        cols = 2 if (len(nodes) >= 7 and _is_linear_chain(nodes, edges)
+        # 默认：4 个以上节点的纯竖链自动两列（带边标签时单列会拉到 2000px+）
+        cols = 2 if (len(nodes) >= 4 and _is_linear_chain(nodes, edges)
                      and spec.get("rankdir", "TB") == "TB") else 1
     if cols > 1 and _is_linear_chain(nodes, edges):
         ids = [n["id"] for n in nodes]
@@ -197,7 +197,7 @@ def build_flow(spec, theme, font):
         for i in range(len(ids) - 1):
             lab = edges[i].get("label") or ""
             attrs = 'label="%s", fontsize=%d, style=solid, color="%s"' % (lab.replace('"', '\\"'),
-                esc(lab), EDGE_FONT, theme["edge"])
+                EDGE_FONT, theme["edge"])
             lines.append('  "%s" -> "%s" [%s];' % (ids[i], ids[i + 1], attrs))
     return lines
 

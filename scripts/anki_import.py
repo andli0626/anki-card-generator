@@ -242,7 +242,21 @@ def content_check(apkg, deck, expect=None, sample=6):
                 problems.append("模型「%s」CSS 缺共享排版规范（仍会居中/编号不逐行），用 --sync-styling 修复" % name)
         except Exception as e:  # noqa: BLE001
             css_report[name] = {"error": str(e)}
-            problems.append("读不到模型「%s」的 CSS：%s" % (name, e))
+            # 常见根因：包内 model.id 与本机某套模型撞车，Anki 复用了旧模型名，
+            # 于是「新名字」查不到。这里顺手把本牌组实际用的模型名报出来。
+            actual = []
+            try:
+                cids = call("findCards", query="deck:%s" % deck)[:5]
+                if cids:
+                    actual = sorted({c.get("modelName") for c in (call("cardsInfo", cards=cids) or [])
+                                     if c.get("modelName")})
+            except Exception:  # noqa: BLE001
+                actual = []
+            hint = ""
+            if actual:
+                hint = ("；本牌组实际用的是「%s」——多半是包内 model.id 与本机同 id 模型撞车，"
+                        "给本专题换一个独立 model.id 后重出包" % " / ".join(actual))
+            problems.append("读不到模型「%s」的 CSS：%s%s" % (name, e, hint))
     out["css"] = css_report
 
     # 字段里的渲染标记 + 实际卡片渲染出的 CSS
