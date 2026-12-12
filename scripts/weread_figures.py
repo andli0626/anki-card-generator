@@ -113,10 +113,16 @@ def make_preview(figs, out, names):
     rows = (len(resized) + cols - 1) // cols
     canvas = Image.new("RGB", (cols * (TW + 12) + 12, rows * rowh + 12), "#dfe6ef")
     dr = ImageDraw.Draw(canvas)
-    try:
-        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 15)
-    except Exception:
-        font = ImageFont.load_default()
+    font = ImageFont.load_default()
+    for fp in ("/System/Library/Fonts/Hiragino Sans GB.ttc",
+               "/System/Library/Fonts/Supplemental/Songti.ttc",
+               "/System/Library/Fonts/STHeiti Light.ttc"):
+        if os.path.exists(fp):
+            try:
+                font = ImageFont.truetype(fp, 15)
+                break
+            except Exception:
+                pass
     for i, r in enumerate(resized):
         x = 12 + (i % cols) * (TW + 12)
         y = 12 + (i // cols) * rowh
@@ -240,8 +246,36 @@ def detect_regions(src, boxes, grid=8, ink_delta=18, min_cells=40,
                         "area": round((x1 - x0) * (y1 - y0), 4),
                         "density": round(density, 3)})
 
-    regions.sort(key=lambda r: -r["area"])
-    return regions[:max_regions]
+    # 剔除「整页/整屏」伪候选：带纸纹的书页常被当成一大块墨迹，
+    # 面积接近整屏的框不是插图（实书回归：两页整屏噪声都进过候选）。
+    keep = []
+    for r in regions:
+        x0, y0, x1, y1 = r["box"]
+        if (x1 - x0) * (y1 - y0) > 0.62:
+            continue
+        if x0 <= 0.01 and x1 >= 0.99 and y0 <= 0.01 and y1 >= 0.99:
+            continue
+        if (y1 - y0) < 0.05 or (x1 - x0) < 0.08:
+            continue
+        keep.append(r)
+    regions = keep
+
+    def iou(a, b):
+        ax0, ay0, ax1, ay1 = a["box"]
+        bx0, by0, bx1, by1 = b["box"]
+        ix = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+        iy = max(0.0, min(ay1, by1) - max(ay0, by0))
+        inter = ix * iy
+        union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - inter
+        return inter / union if union > 0 else 0.0
+
+    # 同一张图常被切成两块重叠区：IoU 高就保留面积大的那个
+    deduped = []
+    for r in sorted(regions, key=lambda r: -r["area"]):
+        if all(iou(r, k) < 0.55 for k in deduped):
+            deduped.append(r)
+    deduped.sort(key=lambda r: -r["area"])
+    return deduped[:max_regions]
 
 
 

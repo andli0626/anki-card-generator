@@ -275,10 +275,17 @@ def main():
 
         img = c.get("image")
         if img:
+            # 图片路径可能是相对 cards.json 的，也可能是相对任务根目录的
+            # （weread_figures 写回的就是 figs/xxx.png）。两处都找，避免误报。
             base = os.path.dirname(os.path.abspath(args.cards))
-            img_path = img if os.path.isabs(img) else os.path.join(base, img)
-            if not os.path.isfile(img_path):
-                bad("image_missing", kid, "配图找不到：%s" % img)
+            cands = [img] if os.path.isabs(img) else [
+                os.path.join(base, img),
+                os.path.join(os.path.dirname(base), img),
+                os.path.abspath(img),
+            ]
+            if not any(os.path.isfile(x) for x in cands):
+                bad("image_missing", kid, "配图找不到：%s（已查 %s）"
+                    % (img, "、".join(os.path.dirname(x) or "." for x in cands[:2])))
             if not c.get("image_caption"):
                 warn("image_no_caption", kid, "配图卡建议写 image_caption（图注）")
             origin = c.get("image_origin")
@@ -373,14 +380,21 @@ def main():
             cids = [x for x in (c.get("chunks") or []) if x in chunks] or ([cid] if cid in chunks else [])
             if cids:
                 src = "\n".join(chunks[x]["text"] for x in cids)
-                src_n, back_n = cn_num_norm(src), cn_num_norm(back_text)
+                # 比例写法（16:9 / 9:16 / 21:9）会被拆成两个数字，误报「原文找不到」；
+                # 比对前先把比例整体抹掉。
+                _ratio = re.compile(r"\d{1,3}\s*[:：]\s*\d{1,3}")
+                src_n = cn_num_norm(_ratio.sub(" ", src))
+                back_n = cn_num_norm(_ratio.sub(" ", back_text))
                 missing = [n for n in NUM.findall(back_n) if n not in src_n]
                 if missing:
                     warn("ungrounded_number", kid, "数字 %s 在原文找不到" % ", ".join(missing[:5]))
-                idents = [w for w in IDENT.findall(back_text) if w.lower() not in STOP_IDENT]
-                miss2 = [w for w in idents if w not in src]
-                if len(miss2) >= 2:
-                    warn("ungrounded_term", kid, "术语 %s 在原文找不到" % ", ".join(miss2[:5]))
+                # 书籍解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
+                # 技术/教材 profile 才做术语落地检查。
+                if getattr(args, "profile", "tech") != "book":
+                    idents = [w for w in IDENT.findall(back_text) if w.lower() not in STOP_IDENT]
+                    miss2 = [w for w in idents if w not in src]
+                    if len(miss2) >= 2:
+                        warn("ungrounded_term", kid, "术语 %s 在原文找不到" % ", ".join(miss2[:5]))
             elif cid:
                 bad("unknown_chunk", kid, "chunk_id %s 不在 chunks.json" % cid)
 

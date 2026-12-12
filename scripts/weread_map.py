@@ -75,11 +75,23 @@ def from_chunks(path, min_chars=500):
         raise SystemExit("chunks.json 为空")
     report = plan_cards.analyze_chapters(chunks, min_chars=min_chars)
     chapters = []
+    import re as _re
     for c in report["chapters"]:
+        title = c["title"]
+        # 从标题里的「（p.12–22）」补页码：OCR 整理的原文常把页码范围写进标题，
+        # 旧版一律留空，章节地图上看不出读到哪。
+        pages = []
+        m = _re.search(r"p?\.?\s*(\d{1,4})\s*[–\-~至]\s*(\d{1,4})", title)
+        if m:
+            pages = [int(m.group(1)), int(m.group(2))]
+        chars = int(c.get("chars", 0) or 0)
+        est = int(c.get("est_cards") or 0)
+        if not est and chars:
+            est = max(1, round(chars / 120.0))
         chapters.append({
-            "idx": c["idx"], "title": c["title"], "pages": [],
-            "screens": None, "quotes": 0, "thoughts": 0,
-            "chars": c.get("chars", 0), "est_cards": c.get("est_cards", 0),
+            "idx": c["idx"], "title": title, "pages": pages,
+            "screens": screens_of(pages), "quotes": 0, "thoughts": 0,
+            "chars": chars, "est_cards": est,
             "status": "已有正文", "note": "" if c.get("substantive") else "篇幅偏短",
         })
     return "", chapters

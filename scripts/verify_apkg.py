@@ -47,7 +47,9 @@ def find_missing_parents(names):
 
 def verify(path, expect_cards=None, deck=None, expect_deck_count=None):
     problems, warnings = [], []
-    result = {"apkg": path, "problems": problems, "warnings": warnings}
+    # 先给 ok 兜底：任何提前 return（文件不存在/不是 zip/缺 collection.anki2）
+    # 都要带着结论返回，否则调用方 r["ok"] 直接 KeyError。
+    result = {"apkg": path, "problems": problems, "warnings": warnings, "ok": False}
 
     if not os.path.isfile(path):
         problems.append("文件不存在：%s" % path)

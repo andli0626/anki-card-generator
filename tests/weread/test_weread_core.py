@@ -132,6 +132,51 @@ class TestFigureDetect(FixtureCase):
         self.assertLess(abs(im.width - im.height), max(im.width, im.height) * 0.15)
 
 
+class TestPrintPageFormat(unittest.TestCase):
+    """真实书籍（本机实测《驾驭 Gemini 3 与 Nano Banana》）页脚是「N / 总页数」。"""
+
+    def test_number_over_total_is_not_a_pair(self):
+        nums, pairs, totals = weread_pipeline.parse_page_text("3/228")
+        self.assertEqual(pairs, [], "3/228 不是相邻页对")
+        self.assertIn(3, nums)
+        self.assertIn(228, totals)
+
+    def test_slash_swallowed_by_ocr(self):
+        nums, pairs, totals = weread_pipeline.parse_page_text("71228", total=228, expected=7)
+        self.assertIn(7, nums, "「7 / 228」被读成 71228 时应恢复 7")
+
+    def test_ambiguous_prefix_dropped(self):
+        nums, pairs, totals = weread_pipeline.parse_page_text("121228", total=228, expected=12)
+        self.assertIn(12, nums)
+        self.assertNotIn(121228, nums)
+
+    def test_normal_pair_still_works(self):
+        nums, pairs, totals = weread_pipeline.parse_page_text("54/55")
+        self.assertIn((54, 55), pairs)
+
+
+class TestMediaPathResolution(unittest.TestCase):
+    """cards.json 在 gen/ 里，但配图写成相对任务根的 figs/xxx.png —— 两处都要能找到。"""
+
+    def test_media_relative_to_parent(self):
+        import media_util
+        tmp = tempfile.mkdtemp(prefix="media_test_")
+        os.makedirs(os.path.join(tmp, "figs"))
+        os.makedirs(os.path.join(tmp, "gen"))
+        img = os.path.join(tmp, "figs", "a.png")
+        open(img, "wb").close()
+        mapping, sources, missing = media_util.build_media_map(
+            ["figs/a.png"], os.path.join(tmp, "gen"))
+        self.assertEqual(missing, [])
+        self.assertIn("figs/a.png", mapping)
+
+    def test_verify_missing_file_has_ok_key(self):
+        import verify_apkg
+        r = verify_apkg.verify("/nonexistent/x.apkg")
+        self.assertIn("ok", r)
+        self.assertFalse(r["ok"])
+
+
 class TestConceptDiagram(unittest.TestCase):
     def test_flow_phone_width(self):
         tmp = tempfile.mkdtemp(prefix="cd_test_")

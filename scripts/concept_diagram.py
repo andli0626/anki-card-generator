@@ -255,32 +255,8 @@ def attach(cards_path, image, indexes, caption, origin="self"):
     return len(indexes)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--spec", required=True, help="图描述 JSON")
-    ap.add_argument("--out", help="输出 PNG；--attach 模式可省")
-    ap.add_argument("--theme", default=None, choices=sorted(THEMES),
-                    help="配色，默认取 spec.theme 或 paper")
-    ap.add_argument("--font", default=None, help="中文字体名，出现方框时显式指定")
-    ap.add_argument("--rankdir", default=None, choices=["TB", "LR"])
-    ap.add_argument("--dpi", type=int, default=200)
-    ap.add_argument("--min-width", dest="min_width", type=int, default=900,
-                    help="成图最小宽度（px）；不足自动提高 dpi 重渲染，保证手机不糊")
-    ap.add_argument("--attach", metavar="CARDS_JSON", help="把图挂到现有 cards.json")
-    ap.add_argument("--image", help="--attach 时写入的 image 路径")
-    ap.add_argument("--cards", help="--attach 的卡号，1-based，逗号分隔")
-    ap.add_argument("--caption", default="", help="图注（写清看什么）")
-    ap.add_argument("--origin", default="self", choices=["self", "book", "code"])
-    args = ap.parse_args()
-
-    if args.attach:
-        if not args.image or not args.cards:
-            raise SystemExit("--attach 需要 --image 与 --cards")
-        idx = [int(x) for x in args.cards.split(",") if x.strip()]
-        attach(args.attach, args.image, idx, args.caption, args.origin)
-        return
-
+def render_spec(args):
+    """按 spec 渲图，返回 meta。"""
     if not args.out:
         raise SystemExit("缺少 --out")
     spec = json.load(open(args.spec, encoding="utf-8"))
@@ -309,7 +285,10 @@ def main():
     if font == "sans-serif":
         warnings.append("未找到中文字体，中文可能显示为方框；用 --font 指定")
     if size and size[0] > WIDTH_LIMIT:
-        warnings.append("宽 %dpx 超过手机安全线 %dpx：拆图或改用 tree 分层" % (size[0], WIDTH_LIMIT))
+        tip = "拆成两张图"
+        if spec.get("type") == "tree" and len(spec.get("nodes") or []) > 4:
+            tip = "tree 同级节点 >4 会横向铺开，改成 type=flow 竖排或拆成两层"
+        warnings.append("宽 %dpx 超过手机安全线 %dpx：%s" % (size[0], WIDTH_LIMIT, tip))
     nodes = spec.get("nodes") or []
     if len(nodes) > NODE_LIMIT:
         warnings.append("节点 %d 个 > %d：拆成两张图" % (len(nodes), NODE_LIMIT))
@@ -320,11 +299,54 @@ def main():
             "title": spec.get("title", ""), "warnings": warnings}
     with open(os.path.splitext(args.out)[0] + ".diagram.json", "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
+    return meta
 
-    print(json.dumps({"png": args.out, "type": meta["type"], "size": meta["size"],
-                      "font": font, "warnings": warnings}, ensure_ascii=False))
-    if warnings:
-        sys.exit(0)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--spec", required=True, help="图描述 JSON")
+    ap.add_argument("--out", help="输出 PNG；--attach 模式可省")
+    ap.add_argument("--theme", default=None, choices=sorted(THEMES),
+                    help="配色，默认取 spec.theme 或 paper")
+    ap.add_argument("--font", default=None, help="中文字体名，出现方框时显式指定")
+    ap.add_argument("--rankdir", default=None, choices=["TB", "LR"])
+    ap.add_argument("--dpi", type=int, default=200)
+    ap.add_argument("--min-width", dest="min_width", type=int, default=900,
+                    help="成图最小宽度（px）；不足自动提高 dpi 重渲染，保证手机不糊")
+    ap.add_argument("--attach", metavar="CARDS_JSON", help="把图挂到现有 cards.json")
+    ap.add_argument("--image", help="--attach 时写入的 image 路径")
+    ap.add_argument("--cards", help="--attach 的卡号，1-based，逗号分隔")
+    ap.add_argument("--caption", default="", help="图注（写清看什么）")
+    ap.add_argument("--origin", default="self", choices=["self", "book", "code"])
+    args = ap.parse_args()
+
+    meta = None
+    if args.attach:
+        if not args.image or not args.cards:
+            raise SystemExit("--attach 需要 --image 与 --cards")
+        if args.out:
+            # 同一条命令既渲图又挂卡：先出图，再写回，避免「图上没生成就挂上去」
+            meta = render_spec(args)
+        else:
+            png = args.image if os.path.isabs(args.image) else os.path.join(
+                os.path.dirname(os.path.abspath(args.attach)), args.image)
+            if not os.path.isfile(png):
+                raise SystemExit(
+                    "--attach 找不到图：%s；请在同一条命令里加 --out 先渲图，"
+                    "或先把图放到该路径" % png)
+        idx = [int(x) for x in args.cards.split(",") if x.strip()]
+        attach(args.attach, args.image, idx, args.caption, args.origin)
+        if meta:
+            print(json.dumps({"png": meta["png"], "type": meta["type"],
+                              "size": meta["size"], "font": meta["font"],
+                              "warnings": meta["warnings"]}, ensure_ascii=False))
+        return
+
+    meta = render_spec(args)
+    print(json.dumps({"png": meta["png"], "type": meta["type"], "size": meta["size"],
+                      "font": meta["font"], "warnings": meta["warnings"]},
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":

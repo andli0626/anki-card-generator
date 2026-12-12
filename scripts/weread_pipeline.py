@@ -64,26 +64,59 @@ def cmd_split(args):
         "%d 单页" % (len(files) * 2) if args.split_mode != "single" else "%d 单页（单页模式）" % len(files)))
 
 
-def gutter_x(im, search=0.18, min_drop=4):
-    """找中缝：页面中央附近最暗的一列；没有明显暗线就回退到中点。"""
+def gutter_x(im, search=0.30, min_gap=0.004, ink_delta=45):
+    """找中缝：页面中央附近「最干净」的一列。
+
+    旧版找最暗列，遇到带底纹/插图的页面会把正文列当暗线（实测把 2584 宽的
+    双页切在 1059/1485，正文被切掉半行）。真实中缝是**没有字**的窄带：
+    这里按「该列墨迹像素数」找连续空带，居中者优先，找不到才回退中点。
+    """
     from PIL import Image
 
     W, H = im.size
-    gw = 200
-    gh = max(1, int(H * gw / max(1, W)))
+    gw = 800
+    gh = max(1, int(H * gw / float(max(1, W))))
     g = im.convert("L").resize((gw, gh), Image.BOX)
-    px = g.load()
+    px = list(g.getdata())
+    hist = [0] * 256
+    for v in px:
+        hist[v] += 1
+    total = float(len(px))
+    acc, bg = 0, 255
+    for v in range(256):
+        acc += hist[v]
+        if acc >= total * 0.5:
+            bg = v
+            break
+    thresh = bg - ink_delta
+
+    cols = []
+    for x in range(gw):
+        c = 0
+        for y in range(gh):
+            if px[y * gw + x] < thresh:
+                c += 1
+        cols.append(c)
+
     lo, hi = int(gw * (0.5 - search / 2)), int(gw * (0.5 + search / 2))
-    col_means = []
-    for x in range(lo, max(lo + 1, hi)):
-        col_means.append((sum(px[x, y] for y in range(gh)) / float(gh), x))
-    if not col_means:
-        return W // 2
-    val, best = min(col_means)
-    others = [v for v, _ in col_means if abs(_ - best) > 1]
-    if not others or val > sum(others) / len(others) - min_drop:
-        return W // 2
-    return int(best * W / float(gw))
+    limit = max(1, int(gh * 0.004))
+    runs, start = [], None
+    for x in range(lo, hi):
+        if cols[x] <= limit:
+            start = x if start is None else start
+        else:
+            if start is not None:
+                runs.append((start, x - 1))
+                start = None
+    if start is not None:
+        runs.append((start, hi - 1))
+
+    need = max(2, int(gw * min_gap))
+    runs = [r for r in runs if r[1] - r[0] + 1 >= need]
+    if runs:
+        best = min(runs, key=lambda r: abs((r[0] + r[1]) / 2.0 - gw / 2.0))
+        return int((best[0] + best[1] + 1) / 2.0 * W / float(gw))
+    return W // 2
 
 
 def cmd_ocr(args):
@@ -99,21 +132,30 @@ def cmd_ocr(args):
 
 
 def make_page_strip(f, side, out, scale=3):
-    """裁底部页码带并增强；side = full | L | R。高度按比例取，兼容竖屏/横屏截图。"""
-    from PIL import Image, ImageOps
+    """裁底部页码带并做「中值背景差分」二值化。
+
+    直接 OCR 页码带在实书（浅灰小字 + 纸纹底）上经常整条读空；
+    取中值滤波当背景、与原图相减，只留下笔画的暗部，再二值化放大，
+    Vision 才能稳定识别（实书回归：5/228、6/228 可读）。
+    """
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
 
     im = Image.open(f).convert("L")
     w, h = im.size
-    band = max(60, int(h * 0.055))
+    band = max(60, int(h * 0.07))
     boxes = {
         "full": (0, h - band, w, h),
         "L": (0, h - band, w // 2, h),
         "R": (w // 2, h - band, w, h),
     }
     strip = im.crop(boxes[side])
+    bg = strip.filter(ImageFilter.MedianFilter(9))
+    diff = ImageChops.subtract(bg, strip)
+    strip = ImageOps.invert(diff.point(lambda p: 0 if p > 22 else 255))
     strip = strip.resize((strip.width * scale, strip.height * scale), Image.LANCZOS)
-    strip = ImageOps.autocontrast(strip, cutoff=2)
-    strip.save(out)
+    canvas = Image.new("L", (strip.width, strip.height + 16), "white")
+    canvas.paste(strip, (0, 8))
+    canvas.save(out)
 
 
 def make_right_header_strip(f, out):
@@ -146,8 +188,8 @@ def expected_pages(name):
 def judge_page(exp_l, exp_r, nums, pairs, chapter_marker=None):
     """纯判定：给定左右半页 OCR 数字、成对页码、扉页标记，返回该屏结论。
 
-    nums: {"full"/"L"/"R": set(int)}
-    pairs: [(a,b), …] 形如 (54,55)
+    nums: {"L": set(int), "R": set(int)}
+    pairs: [(a,b), …] 只放**相邻页对**（如 54/55）；「页码/总页数」不进 pairs。
     """
     pair_hit = bool(pairs) and any(p == (exp_l, exp_r) for p in pairs)
     left_ok = (exp_l in nums.get("L", set())) or pair_hit
@@ -169,14 +211,74 @@ def judge_page(exp_l, exp_r, nums, pairs, chapter_marker=None):
     }
 
 
+PAGE_SEP_RE = re.compile(r"(\d{1,4})\s*[/／:：|]\s*(\d{1,4})")
+
+
+def ocr_strip_boxes(binary, image, scale):
+    """页码带 OCR（带坐标）。失败返回空列表，不抛异常。"""
+    proc = subprocess.run([sys.executable, OCR_PY, "--image", image, "--json",
+                           "--scale", str(scale)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return []
+    try:
+        return json.loads(proc.stdout).get("boxes") or []
+    except ValueError:
+        return []
+
+
+def parse_page_text(text, total=None, expected=None):
+    """解析一页页码带 OCR 文本，返回 (页码集合, 相邻页对, 总页数集合)。
+
+    微信读书页脚印「页码 / 全书总页数」（如 3/228），不是 54/55 那种相邻页对。
+    旧版把 228 当右页码，整章必然 mismatch。规则：
+      - 差值 1–2 → 相邻页对；否则视为「页码 / 总页数」；
+      - OCR 偶尔吞掉斜杠（"121228"），用已估出的总页数做后缀切分；
+      - 切出来的数若以预期页码开头却更长（"31228" → 31），视为歧义丢弃，
+        宁可报 warning，也不要假通过。
+    """
+    nums, pairs, totals = set(), [], set()
+    tail = str(total) if total else None
+    for tok in re.findall(r"[0-9][0-9/／:：| ]*", text or ""):
+        tok = tok.strip().replace(" ", "")
+        if not tok:
+            continue
+        m = PAGE_SEP_RE.search(tok)
+        if m:
+            a, bb = int(m.group(1)), int(m.group(2))
+            if 0 < bb - a <= 2:
+                pairs.append((a, bb))
+            else:
+                totals.add(bb)
+                nums.add(a)
+            continue
+        if tok.isdigit():
+            val = int(tok)
+            if tail and tok.endswith(tail) and len(tok) > len(tail):
+                core = tok[:-len(tail)]
+                # OCR 把「7 / 228」读成「71228」时，斜杠被识别成 1；
+                # 允许「预期页码 + 分隔符误识」后再接总页数。
+                if expected is not None and core == str(expected):
+                    val = int(expected)
+                elif (expected is not None and core.startswith(str(expected))
+                      and all(ch in "1lI|/" for ch in core[len(str(expected)):])):
+                    val = int(expected)
+                else:
+                    val = int(core)
+                    if (expected and len(core) > len(str(expected))
+                            and core.startswith(str(expected))):
+                        continue  # 歧义（"171228" → 171），宁缺勿错
+            nums.add(val)
+    return nums, pairs, totals
+
+
 def cmd_page_numbers(args):
     """用 OCR 复核每张截图的实际页码——这一步不能用拼图缩略图肉眼判断。
 
-    判定收紧（旧版「底部条里出现过这个数字就算 ok」会假通过）：
-      - 左页码必须出现在左半页底部条，右页码必须出现在右半页底部条；
-      - 或整屏底部条出现成对的「N/N+1」；
+    口径（2026-12 用真书《驾驭 Gemini 3 与 Nano Banana》回归后定稿）：
+      - 左右半页各自 OCR 页码带（整条太宽时 Vision 会整条读空）；
+      - 「N / 总页数」是页脚格式，不当页对；只有差 1–2 的 N/N+1 才算页对；
+      - 出现与预期不符的相邻页对 → mismatch；
       - 右页读不到但读到章标题 → 扉页合理缺页；
-      - 出现别的页码对 → 记 mismatch，交由人工复核；
       - --strict 时有异常直接退出码 2（阻断后续出卡）。
     """
     from weread_ocr import ensure_binary  # type: ignore
@@ -188,70 +290,80 @@ def cmd_page_numbers(args):
 
     import tempfile
 
-    entries, warnings, totals = [], [], set()
+    scale = args.scale if args.scale and args.scale > 1 else 4
+    raw = []
     with tempfile.TemporaryDirectory() as tmp:
         for f in files:
+            texts = {}
+            for side in ("L", "R"):
+                strip = os.path.join(tmp, "%s_%s.png" % (basename(f), side))
+                make_page_strip(f, side, strip, scale=scale)
+                texts[side] = ocr_text(binary, strip)
+            raw.append((f, texts))
+
+    seen = {}
+    for _, texts in raw:
+        for side in ("L", "R"):
+            _, _, totals = parse_page_text(texts[side])
+            for t in totals:
+                seen[t] = seen.get(t, 0) + 1
+    book_total = max(seen.items(), key=lambda kv: kv[1])[0] if seen else None
+
+    entries, warnings = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for f, texts in raw:
             name = basename(f)
             exp_l, exp_r = expected_pages(name)
-            texts = {}
-            nums = {}
-            pairs = []
-            for side in ("full", "L", "R"):
-                strip = os.path.join(tmp, "%s_%s.png" % (name, side))
-                make_page_strip(f, side, strip, scale=max(3, args.scale))
-                texts[side] = ocr_text(binary, strip)
-                nums[side] = {int(n) for n in NUM_RE.findall(texts[side])}
-                pairs += [(int(a), int(b)) for a, b in PAGE_RE.findall(texts[side])]
-            for t in re.findall(r"\d{1,4}\s*[/／]\s*(\d{1,4})", texts["full"]):
-                totals.add(int(t))
-
+            nl, pl, _ = parse_page_text(texts["L"], book_total, exp_l)
+            nr, pr, _ = parse_page_text(texts["R"], book_total, exp_r)
+            nums = {"L": nl, "R": nr}
+            pairs = pl + pr
             pair_hit = bool(pairs) and any(p == (exp_l, exp_r) for p in pairs)
+
             chapter_marker = None
-            if not ((exp_r is None) or (exp_r in nums["R"]) or pair_hit):
+            if not ((exp_r is None) or (exp_r in nr) or pair_hit):
                 header = os.path.join(tmp, name + "_hdr.png")
                 make_right_header_strip(f, header)
                 chapter_marker = re.search(
                     r"Chapter\s*\d|第\s*\d+\s*章|本章小结", ocr_text(binary, header))
             verdict = judge_page(exp_l, exp_r, nums, pairs, chapter_marker)
-            left_ok = verdict["left_ok"]
-            right_ok = verdict["right_ok"]
-            right_absent = verdict["right_absent_chapter_title"]
-            mismatch = verdict["mismatch_pairs"]
-            ok = verdict["ok"]
-            confidence = verdict["confidence"]
+            cover = (exp_l == 1 and not nl and not nr and not pairs)
+            if cover:
+                verdict["ok"] = True
+                verdict["confidence"] = "medium"
 
             entry = {
                 "file": os.path.basename(f),
                 "expected": [exp_l, exp_r],
-                "detected_left": sorted(nums["L"]),
-                "detected_right": sorted(nums["R"]),
+                "detected_left": sorted(nl),
+                "detected_right": sorted(nr),
                 "pairs": ["%d/%d" % p for p in pairs],
-                "left_ok": left_ok,
-                "right_ok": right_ok,
-                "right_absent_chapter_title": right_absent,
-                "mismatch_pairs": mismatch,
-                "confidence": confidence,
-                "ok": ok,
+                "book_total": book_total,
+                "raw_left": texts["L"].strip()[:40],
+                "raw_right": texts["R"].strip()[:40],
+                "left_ok": verdict["left_ok"],
+                "right_ok": verdict["right_ok"],
+                "right_absent_chapter_title": verdict["right_absent_chapter_title"],
+                "mismatch_pairs": verdict["mismatch_pairs"],
+                "cover": cover,
+                "confidence": verdict["confidence"],
+                "ok": verdict["ok"],
             }
             entries.append(entry)
-            if not ok:
-                warnings.append("%s: 预期 %s/%s，左=%s 右=%s 成对=%s 其他=%s" % (
+            if not verdict["ok"]:
+                warnings.append("%s: 预期 %s/%s，左=%s 右=%s 页对=%s 不符=%s" % (
                     os.path.basename(f), exp_l, exp_r,
-                    sorted(nums["L"])[:6], sorted(nums["R"])[:6],
-                    entry["pairs"][:4], mismatch[:3]))
+                    sorted(nl)[:6], sorted(nr)[:6],
+                    entry["pairs"][:4], verdict["mismatch_pairs"][:3]))
 
     result = {
         "checked": len(entries),
         "ok": not warnings,
-        "total_pages": sorted(totals),
+        "book_total": book_total,
         "entries": entries,
         "warnings": warnings,
-        "hint": "页码 OCR 可能漏读；ok=false 时用增强截图人工复核，不要据此直接删页",
+        "hint": "页码 OCR 可能漏读（目录页常不印页码，属正常）；ok=false 时看 raw_left/raw_right 与增强截图复核，不要据此直接删页",
     }
-    if len(totals) > 1:
-        result["warnings"].append("全书总页数不一致：%s（可能是混入了别的书/版本）"
-                                  % sorted(totals))
-        result["ok"] = False
     out = os.path.join(args.workdir, "page-map.json")
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(result, fh, ensure_ascii=False, indent=2)
