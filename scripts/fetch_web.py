@@ -55,6 +55,9 @@ PLAIN_HEADINGS = {"写在最后", "写在前面", "写在开头", "前言", "序
                   "后记", "尾声", "总结", "小结", "附录", "致谢", "参考", "参考文献"}
 
 
+LINK_ONLY = re.compile(r"^(?:\x01[^\x01]*\x01\s*)+$")
+
+
 def is_noise(line):
     """这一行是不是公众号尾部/模板噪声或残留标签。"""
     s = line.strip()
@@ -115,7 +118,8 @@ def body_slice(page):
             end = len(page)
         return page[start:end]
     m = re.search(r"(?is)<body[^>]*>(.*)</body>", page)
-    return m.group(1) if m else page
+    body = m.group(1) if m else page
+    return pick_main(body)
 
 
 # 图片体积治理：一张 640×360 的动画 GIF 存成 .jpg 能有 9MB，26 张就 64MB，
@@ -123,6 +127,51 @@ def body_slice(page):
 MAX_IMAGE_KB = 900
 MAX_IMAGE_W = 1440
 
+
+
+# 非公众号页面（技术站、博客、文档站）常把正文包在固定容器里，直接取 <body>
+# 会连着导航、目录树、推广条一起抓下来——抓公众号那套 #js_content 在这里不适用。
+MAIN_ATTR = re.compile(
+    r'(?is)<(div|article|section)\b[^>]*(?:id|class)\s*=\s*"[^"]*'
+    r'(?:article|content-intro|doc-content|markdown|post-content|entry-content'
+    r'|rich_media_content|main-content|detail-content|article-content)'
+    r'[^"]*"[^>]*>')
+TAGNAME = re.compile(r"(?is)</?(div|article|section)\b")
+
+
+def _balanced(html, start, tag):
+    """从 start 处的 <tag> 起按同名标签做深度配平，返回整块 HTML。"""
+    depth, i = 0, start
+    pat = re.compile(r"(?is)</?%s\b" % tag)
+    while True:
+        m = pat.search(html, i)
+        if not m:
+            return html[start:]
+        if html[m.start():m.start() + 2] == "</":
+            depth -= 1
+        else:
+            depth += 1
+        i = m.end()
+        if depth == 0:
+            return html[start:html.find(">", m.start()) + 1]
+
+
+def pick_main(html):
+    """挑正文容器：候选里取纯文本最长的一块，太短就退回整页。"""
+    best, best_len = None, 0
+    for m in MAIN_ATTR.finditer(html):
+        tag = m.group(1).lower()
+        blk = _balanced(html, m.start(), tag)
+        txt = re.sub(r"(?is)<[^>]+>", "", blk)
+        n = len(re.sub(r"\s+", "", txt))
+        if n > best_len:
+            best, best_len = blk, n
+    if best and best_len >= 600:
+        return best
+    m = re.search(r"(?is)<article[^>]*>(.*)</article>", html)
+    if m and len(re.sub(r"(?is)<[^>]+>", "", m.group(1))) >= 600:
+        return m.group(0)
+    return html
 
 def sniff_ext(data):
     """按文件头判断真实格式；URL 没后缀时别默认 .jpg。"""
@@ -215,7 +264,9 @@ def looks_like_heading(line):
     默认不改写（--promote-candidates 才转 ##），避免把正文短句误当标题。
     """
     t = (line or "").strip()
-    if not t or t.startswith(("#", ">", "-", "*", "!", "|", "```")):
+    if not t or "\x02" in t:          # 代码块占位符，不是正文
+        return False
+    if t.startswith(("#", ">", "-", "*", "!", "|", "```")):
         return False
     if len(t) > 26 or len(t) < 4:
         return False
@@ -257,8 +308,29 @@ def detect_candidates(lines):
     return idx
 
 
+PRE_BLOCK = re.compile(r"(?is)<pre\b([^>]*)>(.*?)</pre>")
+
+
 def to_markdown(html, media_dir, promote=False):
     html = SCRIPT_BLOCK.sub("", html)
+
+    # 代码块先抽走：后面的「短行=噪声」规则会把单独一行 `}` 当成残留标点删掉，
+    # 抽成占位符再还原，缩进、空行、花括号都原样保留。
+    pres = []
+
+    def pre_sub(m):
+        attrs, inner = m.group(1), TAG.sub("", m.group(2))
+        inner = html_lib.unescape(inner).replace("\r\n", "\n").strip("\n")
+        lang = ""
+        lm = re.search(r'(?i)(?:lang|class)\s*=\s*"([^"]*)"', attrs)
+        if lm:
+            words = re.findall(r"[A-Za-z+#]+", lm.group(1))
+            if words:
+                lang = words[-1].lower()
+        pres.append((lang, inner))
+        return "\n\x02P%d\x02\n" % (len(pres) - 1)
+
+    html = PRE_BLOCK.sub(pre_sub, html)
 
     counter = [0]
 
@@ -274,6 +346,9 @@ def to_markdown(html, media_dir, promote=False):
         return "\n\n![图%02d](media/%s)\n\n" % (counter[0], name)
 
     html = IMG_TAG.sub(img_sub, html)
+    # 导航/目录靠「一行就是一个链接」识别：先给锚点打标记，纯链接行整行丢掉
+    html = re.sub(r"(?is)<a\b[^>]*>(.*?)</a>",
+                  lambda m: "\x01" + TAG.sub("", m.group(1)).strip() + "\x01", html)
     # 块级标签 → 换行
     html = re.sub(r"(?is)<br\s*/?>", "\n", html)
     html = re.sub(r"(?is)</(p|section|div|li|h[1-6]|blockquote|tr)>", "\n", html)
@@ -287,13 +362,18 @@ def to_markdown(html, media_dir, promote=False):
             if lines and lines[-1] != "":
                 lines.append("")
             continue
+        if LINK_ONLY.match(ln):
+            continue                     # 目录/导航项
         if is_noise(ln):
             continue
-        lines.append(ln)
+        lines.append(ln.replace("\x01", ""))
     # 公众号常见标题：01XXX / （一）XXX / 一、XXX / 第X章 / 写在最后
     out = []
     for ln in lines:
         title = ln.strip()
+        if "\x02" in title:             # 代码块占位符原样保留
+            out.append(ln)
+            continue
         if re.match(r"^0\d\s*[^\d]", title) and len(title) <= 30:
             title = re.sub(r"^(0\d)\s*", r"\1 ", title)
             out.extend(["", "## " + title, ""])
@@ -312,7 +392,14 @@ def to_markdown(html, media_dir, promote=False):
     if promote:
         for i in cand_idx:
             out[i] = "## " + out[i].strip()
-    md = "\n".join(out)
+    # 还原代码块：统一成 ``` 围栏，语言按 <pre lang/class> 推断
+    def restore(md_text):
+        def rep(m):
+            lang, code = pres[int(m.group(1))]
+            return "```%s\n%s\n```" % (lang, code)
+        return re.sub(r"\x02P(\d+)\x02", rep, md_text)
+
+    md = restore("\n".join(out))
     md = re.sub(r"\n{3,}", "\n\n", md).strip() + "\n"
     return md, counter[0], cands
 
