@@ -6,3 +6,6 @@ __pycache__/
 
 # 五套样式的 code 样式被全局 gitignore 的 "code" 规则误伤，这里显式纳入
 !styles/code/
+
+# 出卡回归样例（图片/apkg 体积大，不入库也不进发布包）
+回归样例-*/

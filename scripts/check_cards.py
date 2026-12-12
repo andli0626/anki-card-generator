@@ -17,6 +17,10 @@ import sys
 from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
+LAYERS = {"source", "read", "mine"}
+IMAGE_ORIGINS = {"book", "self", "code"}
+QUOTE_MAX = 80
+EVAL_WORDS = ["我认为", "我觉得", "我看", "其实", "应该", "更好", "显然", "我判断"]
 EMPTY_WORDS = ["整体良好", "注意规范", "很重要", "详见原文", "如上所述", "众所周知", "总而言之"]
 NUM = re.compile(r"\d+(?:\.\d+)?")
 IDENT = re.compile(r"[A-Za-z][A-Za-z0-9_.\-]{2,}")
@@ -74,6 +78,37 @@ def cn_num_norm(text):
     return s
 
 
+def extract_quotes(raw):
+    """抽出卡面里的直接引用：<q>…</q> 与「…」。"""
+    out = []
+    out += re.findall(r"(?is)<q[^>]*>(.*?)</q>", raw or "")
+    out += re.findall(r"「([^」\n]{1,200})」", raw or "")
+    return [re.sub(r"(?is)<[^>]+>", "", q).strip() for q in out if q.strip()]
+
+
+def load_quote_source(path):
+    """把原文（md/txt 目录 / chunks.json）拼成一条归一化长串，用于引用逐字校验。"""
+    path = os.path.abspath(os.path.expanduser(path))
+    texts = []
+    if os.path.isdir(path):
+        for root, _, files in os.walk(path):
+            for name in sorted(files):
+                if name.lower().endswith((".md", ".markdown", ".txt")):
+                    try:
+                        texts.append(open(os.path.join(root, name), encoding="utf-8").read())
+                    except UnicodeDecodeError:
+                        continue
+    elif path.lower().endswith(".json"):
+        data = json.load(open(path, encoding="utf-8"))
+        if isinstance(data, dict) and data.get("chunks"):
+            texts = [c.get("text", "") for c in data["chunks"]]
+        else:
+            texts = [json.dumps(data, ensure_ascii=False)]
+    else:
+        texts = [open(path, encoding="utf-8").read()]
+    return norm("\n".join(texts)), path
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cards", required=True)
@@ -84,11 +119,45 @@ def main():
                     help="配图卡比例下限，低于则告警（技术/教材类章节建议 0.15–0.40）")
     ap.add_argument("--max-image-ratio", type=float, default=0.45,
                     help="配图卡比例上限，高于则告警（超过就成图册）")
+    ap.add_argument("--profile", choices=["tech", "book"], default="tech",
+                    help="tech=技术/教材（15–45%%）；book=书籍解读（20–50%%）")
+    ap.add_argument("--quote-source", dest="quote_source", default=None,
+                    help="原文路径（md/txt 目录或 chunks.json）：校验卡内引用是否逐字可查")
+    ap.add_argument("--figure-map", dest="figure_map", default=None,
+                    help="figs/figure-map.json：校验 image_origin=book 的图确有来源")
     ap.add_argument("--code-root", dest="code_root", default=None,
                     help="代码工程根目录；给了就校验 source/refs 里的文件路径是否存在")
     ap.add_argument("--code-map", dest="code_map", default=None,
                     help="code_scan.py 产出的 code-map.json；给了就做模块覆盖检查")
     args = ap.parse_args()
+
+    if args.profile == "book":
+        # 书籍解读：原文图 + 自绘结构图都会配，比例天然更高
+        if args.min_image_ratio == 0.15:
+            args.min_image_ratio = 0.20
+        if args.max_image_ratio == 0.45:
+            args.max_image_ratio = 0.50
+
+    quote_text, quote_path = (None, None)
+    if args.quote_source:
+        quote_text, quote_path = load_quote_source(args.quote_source)
+
+    figure_names = set()
+    fig_map_path = args.figure_map
+    if not fig_map_path:
+        cdir = os.path.dirname(os.path.abspath(args.cards))
+        for cand in (os.path.join(cdir, "figs", "figure-map.json"),
+                     os.path.join(cdir, "..", "figs", "figure-map.json")):
+            if os.path.isfile(cand):
+                fig_map_path = cand
+                break
+    if fig_map_path and os.path.isfile(fig_map_path):
+        try:
+            fm = json.load(open(fig_map_path, encoding="utf-8"))
+            figure_names = {os.path.basename(f.get("path") or f.get("name") or "")
+                            for f in fm.get("figures") or []}
+        except ValueError:
+            figure_names = set()
 
     cfg = json.load(open(args.cards, encoding="utf-8"))
     cards = cfg.get("cards") or []
@@ -143,6 +212,8 @@ def main():
     seen = []
     types = {}
     missing_stamp = 0
+    quote_cards = 0
+    image_origins = {}
     for i, c in enumerate(cards, 1):
         kid = c.get("kid") or "K-%04d" % i
         typ = c.get("type") or "qa"
@@ -204,12 +275,36 @@ def main():
 
         img = c.get("image")
         if img:
+            # 图片路径可能是相对 cards.json 的，也可能是相对任务根目录的
+            # （weread_figures 写回的就是 figs/xxx.png）。两处都找，避免误报。
             base = os.path.dirname(os.path.abspath(args.cards))
-            img_path = img if os.path.isabs(img) else os.path.join(base, img)
-            if not os.path.isfile(img_path):
-                bad("image_missing", kid, "配图找不到：%s" % img)
+            cands = [img] if os.path.isabs(img) else [
+                os.path.join(base, img),
+                os.path.join(os.path.dirname(base), img),
+                os.path.abspath(img),
+            ]
+            if not any(os.path.isfile(x) for x in cands):
+                bad("image_missing", kid, "配图找不到：%s（已查 %s）"
+                    % (img, "、".join(os.path.dirname(x) or "." for x in cands[:2])))
             if not c.get("image_caption"):
                 warn("image_no_caption", kid, "配图卡建议写 image_caption（图注）")
+            origin = c.get("image_origin")
+            if origin:
+                image_origins[origin] = image_origins.get(origin, 0) + 1
+            if origin and origin not in IMAGE_ORIGINS:
+                warn("image_origin_invalid", kid,
+                     "image_origin=%s 不在 %s" % (origin, "/".join(sorted(IMAGE_ORIGINS))))
+            elif origin == "self":
+                if not str(c.get("image_caption") or "").startswith("自绘"):
+                    warn("image_origin_mismatch", kid,
+                         "自绘图图注要以「自绘：」开头，别让读者以为它来自原书")
+            elif origin == "book" and figure_names:
+                if os.path.basename(img) not in figure_names:
+                    warn("image_not_in_figure_map", kid,
+                         "image_origin=book 但 figure-map.json 里没有这张图：%s" % img)
+        else:
+            if c.get("image_origin"):
+                warn("image_origin_without_image", kid, "写了 image_origin 却没有 image")
 
         if typ == "cloze":
             text = c.get("text") or ""
@@ -251,6 +346,28 @@ def main():
             if w in joined:
                 bad("empty_words", kid, "出现空话「%s」" % w)
 
+        # 原文 / 解读分层：没有 layer 又出现评价性措辞，容易被当成作者原话
+        layer = c.get("layer")
+        if layer and layer not in LAYERS:
+            warn("layer_invalid", kid, "layer=%s 不在 source/read/mine" % layer)
+        elif not layer:
+            hits = [w for w in EVAL_WORDS if w in joined]
+            if hits:
+                warn("layer_missing", kid, "背面有评价性措辞（%s），请标 layer=source/read/mine"
+                     % "、".join(hits[:3]))
+
+        # 直接引用：逐字可查 + 长度上限（每卡 ≤1 处、≤80 字为写作口径）
+        quotes = extract_quotes((c.get("front") or "") + (c.get("back") or "") + (c.get("extra") or ""))
+        if quotes:
+            quote_cards += 1
+            if len(quotes) > 1:
+                warn("quote_too_many", kid, "一张卡有 %d 处直接引用，建议只留 1 处" % len(quotes))
+            for q in quotes:
+                if len(q) > QUOTE_MAX:
+                    warn("quote_too_long", kid, "引用 %d 字，超过 %d 字上限" % (len(q), QUOTE_MAX))
+                if quote_text is not None and norm(q) not in quote_text:
+                    warn("quote_not_verbatim", kid, "引用在原文里找不到（逐字比对失败）：%s…" % q[:24])
+
         key = norm(c.get("front") or c.get("text"))
         for pk, p in seen:
             if SequenceMatcher(None, pk, key).ratio() >= args.dup_threshold:
@@ -263,14 +380,21 @@ def main():
             cids = [x for x in (c.get("chunks") or []) if x in chunks] or ([cid] if cid in chunks else [])
             if cids:
                 src = "\n".join(chunks[x]["text"] for x in cids)
-                src_n, back_n = cn_num_norm(src), cn_num_norm(back_text)
+                # 比例写法（16:9 / 9:16 / 21:9）会被拆成两个数字，误报「原文找不到」；
+                # 比对前先把比例整体抹掉。
+                _ratio = re.compile(r"\d{1,3}\s*[:：]\s*\d{1,3}")
+                src_n = cn_num_norm(_ratio.sub(" ", src))
+                back_n = cn_num_norm(_ratio.sub(" ", back_text))
                 missing = [n for n in NUM.findall(back_n) if n not in src_n]
                 if missing:
                     warn("ungrounded_number", kid, "数字 %s 在原文找不到" % ", ".join(missing[:5]))
-                idents = [w for w in IDENT.findall(back_text) if w.lower() not in STOP_IDENT]
-                miss2 = [w for w in idents if w not in src]
-                if len(miss2) >= 2:
-                    warn("ungrounded_term", kid, "术语 %s 在原文找不到" % ", ".join(miss2[:5]))
+                # 书籍解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
+                # 技术/教材 profile 才做术语落地检查。
+                if getattr(args, "profile", "tech") != "book":
+                    idents = [w for w in IDENT.findall(back_text) if w.lower() not in STOP_IDENT]
+                    miss2 = [w for w in idents if w not in src]
+                    if len(miss2) >= 2:
+                        warn("ungrounded_term", kid, "术语 %s 在原文找不到" % ", ".join(miss2[:5]))
             elif cid:
                 bad("unknown_chunk", kid, "chunk_id %s 不在 chunks.json" % cid)
 
@@ -296,6 +420,11 @@ def main():
 
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
+              "profile": args.profile,
+              "quotes": {"cards": quote_cards,
+                         "source_checked": bool(quote_text is not None),
+                         "source": quote_path},
+              "image_origins": image_origins,
               "decks": {"parent": parent_deck, "declared": sorted(n for n in declared_decks if n),
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,
