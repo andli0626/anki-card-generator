@@ -60,4 +60,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        run: gh release view "$TAG" --json url,assets --jq '{url, assets: [.assets[].name]}'
+        run: gh release view "$TAG" --json url,assets
