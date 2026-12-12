@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索，`interpret_init.py` 生成解读笔记、模块详解、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。
 ---
 
 # Anki 卡片生成
@@ -458,10 +458,12 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
 
 给的是**真实业务工程/多模块仓库目录**、诉求是「解读这个项目、业务模块精讲、快速承接二开、技术实现盘点」时走这里。完整方法论（D0–D7、读码路径、拆套阈值、atoms 写法、维护更新）在 **`references/code-interpretation.md`**，执行前读一遍。与轨道 B 的分工：框架教学型、要固定六段式结构的代码走读用 B；业务工程的模块/链路/数据/接口/坑与可维护解读笔记用 D。
 
+**解读范围不止业务链路**：固定覆盖六段生命周期——① 目录结构与职责（含图）② 环境搭建要求 ③ 开发与调试 ④ 构建与部署 ⑤ 测试与验收 ⑥ 变更维护；每段 3–8 张卡，见 `references/code-interpretation.md` 的 D1.2。
+
 最小流程：
 
 ```bash
-# 1) 侦察：构建形态、模块规模、接口/表/任务/页面线索（正则启发，需回源码复核）
+# 1) 侦察：构建形态、模块规模、接口/表/任务/页面线索 + 目录骨架 + 构建/测试/部署/端口线索
 python3 $SKILL_DIR/scripts/code_scan.py --root /path/to/repo --theme "<主题>"
 #    默认产物在 <root>/anki/<主题>/gen/code-map.{json,md}，可用 --out 改
 #    工作空间根下套着示例工程时：--only "模块A,模块B,scripts,docs" 只扫本次交付范围
@@ -470,8 +472,14 @@ python3 $SKILL_DIR/scripts/code_scan.py --root /path/to/repo --theme "<主题>"
 python3 $SKILL_DIR/scripts/interpret_init.py --root /path/to/repo --theme "<主题>" \
   --mode business --code-map <主题目录>/gen/code-map.json
 #    已存在的笔记默认保留，--force 才重写；使用说明.md 永不覆盖
+#    骨架含：目录结构与职责、环境搭建/构建/部署、开发与调试、工程生命周期管理
+
+# 2.5) 目录结构图：重点模块展开两层，节点 ≤12
+python3 $SKILL_DIR/scripts/tree_diagram.py --from-dir /path/to/repo --depth 2 \
+  --expand "模块A,模块B" --out <主题目录>/figs/目录结构.png --mermaid
 
 # 3) 沿 Controller→Service→Mapper、前端路由→API 读码，补「解读笔记/」，结论带 file:line；
+#    环境/调试/部署/测试四段要给可执行命令与成功标志，不能只写概念；
 #    有目录/章节的笔记用 chapters 检测，模块大（est≥10/loc≥3000/接口≥12）建议子牌组，
 #    总量 >80 或多业务域建议拆多套；拆法先与用户确认。
 
@@ -491,7 +499,9 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards <主题目录>/gen/cards.json 
 
 注意：
 
-- 自动扫描只填**事实线索**（路径、接口、表名、行数）；业务规则、状态机、异常分支必须读码确认，不确定写「待确认（file:line）」，禁止类名机翻。
+- 自动扫描只填**事实线索**（路径、接口、表名、行数、目录职责）；业务规则、状态机、异常分支、端口用途必须读码/看配置确认，不确定写「待确认（file:line）」，禁止类名机翻。
+- 目录职责标签是**目录名启发式**（如含 `vue/web` 归前端、含 `component/service/api` 归后端），跨命名约定的工程要人工纠正后再写「每个目录负责什么」。
+- 生命周期四段（环境/调试/部署/测试）优先写**判断方法与可复现命令**；具体端口、版本要标出处，换环境会漂。
 - 每个关键结论/卡背面标代码出处；`source` 可写 `相对路径:行号`，`refs` 可给 `{path,line_start,line_end,symbol}`，merge 会透传进 `cards.json`。
 - 大仓一期只做 3–6 个核心模块、45–80 张卡；每模块 12–20 张，过小模块并入总览。
 - 产物默认落 `<代码根>/anki/<主题>/`；在 anki 笔记仓库内则落 `10-牌组/<分类>/`（业务承接默认 `06-业务与解决方案`），并写 `使用说明.md`（结构、口径、学习顺序、更新命令）。
@@ -720,6 +730,11 @@ PY
 | `code_scan` 把示例工程/子包全扫进来，页面数虚高 | 工作空间根下套着多个应用，`--root` 指到了父目录 | 用 `--only "模块A,模块B,scripts,docs"` 裁作用域；判据是模块数与 `estimated_cards` 落到可交付量级，不是越大越全 |
 | `check_cards` 报 `code_line_out_of_range`（宿主文件只有 13–25 行） | `refs` 按印象写了行号，真实逻辑在组件包文件里 | 以 Read 的行号为准，指向 `epoint-bug-vue/src/router/static.js` 这类承载逻辑的文件；宿主文件只在接入处引 1–2 行 |
 | 代码轨道一堆 `ungrounded_term/number` 警告 | chunks 是中文解读稿，术语/数字来自源码与 SQL | 属预期噪声，以 `problems` 为准；真要压掉就把关键词写进解读笔记原句 |
+| `code-map.md` 没有「目录骨架」/`lifecycle` 为空 | 旧版 `code_scan` 只统计规模，不采集目录与生命周期线索 | 重跑 `code_scan`（新版输出 `structure`/`lifecycle`）；`--only` 范围内本来没有测试/部署文件时为空属正常，章节里写「当前无」 |
+| 目录职责一栏写成了「其他/资源」 | 目录名不在启发式关键词里，或用了前缀式命名（`xxx-component` 早期版本匹配不到） | 读码后人工改「每个目录负责什么」；规则只做初稿，不当作事实 |
+| 目录结构图节点挤成一团 / 只看见一层 | 顶层模块太多、`--depth` 太大或没指定展开 | `--depth 2` + `--expand "模块A,模块B"`（只展开重点模块），顶层 >12 个先合并或分两张图 |
+| 环境/部署章节全是「待确认」 | 只扫了代码，没读构建文件与配置 | 用 `code-map.md` 的「生命周期线索」按图索骥，读 `pom.xml`/`package.json`/`application*.yml`/`scripts/*.sh` 后补命令与成功标志 |
+| 卡里写了端口/版本，换机器就错 | 把环境快照写成了知识 | 改写成「判断方法 + 出处」，或注明「以 `application.yml:12` 为准，换环境要改」 |
 
 
 ## 6. 仓库模式：目录、命名与备份

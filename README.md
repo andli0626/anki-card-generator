@@ -82,11 +82,16 @@ python3 scripts/check_cards.py --cards $OUT/gen/cards.json --profile book --quot
 代码工程解读（轨道 D，详见 `references/code-interpretation.md`）：
 
 ```bash
-# 侦察模块/接口/表/任务/页面线索（正则启发，需回源码复核）
+# 侦察模块/接口/表/任务/页面线索 + 目录骨架 + 构建/测试/部署/端口线索（正则启发，需回源码复核）
 python3 scripts/code_scan.py --root /path/to/repo --theme "<主题>"
+# 工作空间里套着示例工程：--only "模块A,模块B,scripts,docs" 只扫交付范围
 # 生成解读笔记骨架（business 默认；tech 技术精讲 / inventory 资产盘点）
+# 含：目录结构与职责、环境搭建、开发与调试、构建部署测试、工程生命周期管理
 python3 scripts/interpret_init.py --root /path/to/repo --theme "<主题>" \
   --mode business --code-map <root>/anki/<主题>/gen/code-map.json
+# 目录结构图：重点模块展开两层，节点 ≤12
+python3 scripts/tree_diagram.py --from-dir /path/to/repo --depth 2 \
+  --expand "模块A,模块B" --out <主题目录>/figs/目录结构.png --mermaid
 # 补完「解读笔记/」后：ingest 笔记 → 写 atoms（source/refs 指代码）→ merge/check
 python3 scripts/check_cards.py --cards <主题目录>/gen/cards.json \
   --chunks <主题目录>/ingest/chunks.json \
@@ -95,6 +100,7 @@ python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲
 ```
 
 按模块建议拆套/`父::模块` 子牌组（单模块预估 ≥10 卡或 ≥3000 行或 ≥12 接口；整套 45–80 张、>80 或多业务域拆多套），结论需用户确认；`check_cards` 校验代码文件真实存在、行号不越界、建议模块是否有卡覆盖。
+解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。
 
 ## 目录
 
