@@ -27,11 +27,11 @@ import sys
 CODE_EXTS = {
     ".java", ".py", ".vue", ".ts", ".tsx", ".js", ".jsx", ".go", ".kt", ".kts",
     ".swift", ".sql", ".sh", ".xml", ".yml", ".yaml", ".properties", ".gradle",
-    ".json",
+    ".json", ".css", ".html", ".htm", ".ini", ".cfg", ".toml",
 }
 LOC_EXTS = {
     ".java", ".py", ".vue", ".ts", ".tsx", ".js", ".jsx", ".go", ".kt", ".kts",
-    ".swift", ".sql", ".sh",
+    ".swift", ".sql", ".sh", ".css", ".html", ".htm",
 }
 DOC_EXTS = {".md", ".markdown", ".rst", ".txt"}
 SKIP_DIRS = {
@@ -220,15 +220,50 @@ def detect_manifest_dirs(root, covered):
     return out
 
 
-def detect_modules(root, theme):
+def detect_logical_dirs(root, covered, min_files=3):
+    """扁平仓库的一级代码目录（如 scripts/、src/、templates/、styles/）。
+
+    没有构建清单也按「代码文件数」识别成逻辑模块，避免整个仓库塌缩成一个同名根模块。
+    已属于 Maven/Gradle/npm/清单模块的目录不重复识别。
+    """
+    out = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for name in names:
+        d = os.path.normpath(os.path.join(root, name))
+        if not os.path.isdir(d) or name in SKIP_DIRS or name.startswith("."):
+            continue
+        if any(d == c or d.startswith(c + os.sep) for c in covered):
+            continue
+        count = 0
+        for dp, dns, fns in os.walk(d):
+            dns[:] = [x for x in dns if x not in SKIP_DIRS and not x.startswith(".")]
+            for fn in fns:
+                if os.path.splitext(fn)[1].lower() in CODE_EXTS:
+                    count += 1
+                    if count >= min_files:
+                        break
+            if count >= min_files:
+                break
+        if count >= min_files:
+            out.append((d, name))
+    return out
+
+
+def detect_modules(root, theme, exclude_abs=None):
     mods = []
     for detector in (detect_maven_modules, detect_gradle_modules, detect_npm_workspaces):
         found = detector(root)
         if found:
             mods = [(os.path.normpath(d), n) for d, n in found]
             break
-    covered = {d for d, _ in mods}
+    covered = {d for d, _ in mods} | {os.path.normpath(x) for x in (exclude_abs or []) if x}
     for d, n in detect_manifest_dirs(root, covered):
+        mods.append((d, n))
+        covered.add(d)
+    for d, n in detect_logical_dirs(root, covered):
         mods.append((d, n))
         covered.add(d)
     # 根目录兜底（聚合工程根级配置/脚本、未归到子目录的前端代码）；空模块扫描后过滤
@@ -347,8 +382,9 @@ def parse_frontend(text, relp, pages, routes):
 
 # ---------------------------------------------------------------- 扫描
 
-def scan(root, theme, max_files, max_kb, deck_id):
-    modules = detect_modules(root, theme)
+def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None):
+    exclude_abs = {os.path.normpath(x) for x in (exclude_abs or []) if x}
+    modules = detect_modules(root, theme, exclude_abs)
     prefixes = []
     mod_map = {}
     for d, name in modules:
@@ -364,7 +400,14 @@ def scan(root, theme, max_files, max_kb, deck_id):
     scanned = skipped_size = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        # 排除 Anki 产物目录（anki/<主题> 或自定义 --out），避免把自己生成的笔记/chunks 当源码
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in SKIP_DIRS and not d.startswith(".")
+            and os.path.normpath(os.path.join(dirpath, d)) not in exclude_abs]
+        if os.path.normpath(dirpath) in exclude_abs:
+            dirnames[:] = []
+            continue
         for fn in sorted(filenames):
             ext = os.path.splitext(fn)[1].lower()
             full = os.path.join(dirpath, fn)
@@ -393,6 +436,9 @@ def scan(root, theme, max_files, max_kb, deck_id):
             low = fn.lower()
             if ext in (".yml", ".yaml", ".properties") and any(
                     low.startswith(c) for c in CONFIG_NAMES):
+                configs.append(rp)
+            if low in ("config.json", "config.ini", "config.cfg", ".env") or \
+                    low.startswith(".env.") or low in ("tox.ini", ".editorconfig"):
                 configs.append(rp)
             if fn == "Dockerfile" or low.startswith("docker-compose"):
                 configs.append(rp)
@@ -481,37 +527,50 @@ def est_cards(m):
 
 
 def build_suggestion(modules, theme, deck_id):
-    rich = []
-    for i, m in enumerate(modules, 1):
+    parent = theme or "<主题>"
+    for m in modules:
         est = est_cards(m)
         m["est_cards"] = est
+        is_root = (m.get("path") or ".") in (".", "")
         substantive = est >= 10 or m["loc"] >= 3000 or m["apis"] >= 12
-        if substantive and est > 0:
-            rich.append(m["name"])
-        m["suggest_subdeck"] = substantive
+        # 根模块代表父牌组自身（常与主题同名），不生成「父::父同名」式子牌组
+        m["suggest_subdeck"] = bool(substantive and est > 0 and not is_root)
+
     total_est = sum(m["est_cards"] for m in modules)
-    parent = theme or "<主题>"
-    names = []
-    idx = 0
-    next_id = deck_id + 100
-    for m in modules:
-        if not m["suggest_subdeck"]:
-            continue
-        idx += 1
-        clean = re.sub(r'[\\/:*?"<>|]', "", m["name"]).strip()[:30]
-        names.append({"module": m["name"], "id": next_id + idx - 1,
-                      "name": "%s::%02d %s" % (parent, idx, clean),
-                      "est_cards": m["est_cards"]})
+    candidates = [m for m in modules if m["suggest_subdeck"]]
+
+    # 拆套判定：总量过大/多业务域 → 多套；≥2 个充实模块，或单个大模块（≥30 张）→ 子牌组；
+    # 只有一个中等模块或扁平工具仓 → 单牌组 + group/按笔记章节拆，避免空父级与碎片。
     if total_est > 80:
         mode = "multi-deck"
         advice = ("预估总量 >80 张或存在多个独立业务域：建议拆成多套牌组（如按"
                   "「业务模块 / 文档生成 / 环境搭建 / 子系统地图」分目录），每套 45–80 张。")
-    elif len(names) >= 3:
+        emit_children = True
+    elif len(candidates) >= 2 and total_est >= 30:
         mode = "subdecks"
-        advice = "有 %d 个内容充足的模块，建议一套父牌组 + 按模块建 :: 子牌组。" % len(names)
+        advice = "有 %d 个内容充足的模块，建议一套父牌组 + 按模块建 :: 子牌组。" % len(candidates)
+        emit_children = True
+    elif len(candidates) == 1 and candidates[0]["est_cards"] >= 30:
+        mode = "subdecks"
+        advice = ("仅一个较大的子目录/模块「%s」且预估卡量充足，可建 `父::%s` 子牌组；"
+                  "若卡量主要来自一份连续文档，也可保持单牌组并按章节拆。"
+                  % (candidates[0]["name"], candidates[0]["name"]))
+        emit_children = True
     else:
         mode = "single"
-        advice = "模块边界不明显或总量不大，建议单牌组（可用 group 分组），避免牌组碎片化。"
+        emit_children = False
+        advice = ("当前规模或模块边界下建议单牌组（用 category/group 或解读笔记章节分组），"
+                  "避免牌组碎片化；若解读笔记有清晰目录且每章卡量充足，"
+                  "merge 时用 `--subdeck chapter` 按章拆，后续某模块卡量变大再独立子牌组。")
+
+    names = []
+    if emit_children:
+        next_id = deck_id + 100
+        for idx, m in enumerate(candidates, 1):
+            clean = re.sub(r'[\\/:*?"<>|]', "", m["name"]).strip()[:30]
+            names.append({"module": m["name"], "id": next_id + idx - 1,
+                          "name": "%s::%02d %s" % (parent, idx, clean),
+                          "est_cards": m["est_cards"]})
     return {"mode": mode, "estimated_cards": total_est, "advice": advice,
             "parent_deck": parent, "deck_id": deck_id,
             "subdeck_id_start": deck_id + 100, "subdecks": names}
@@ -532,15 +591,21 @@ def md_report(d):
           % (c["apis"], c["entities"], c["jobs"], c["listeners"], c["pages"],
              c["routes"], c["mapper_xml"], c["docs"]), ""]
 
+    dp = d["deck_plan"]
+    emitted = {s["module"] for s in dp.get("subdecks", [])}
     L += ["## 模块（按代码行倒序）", "",
           "| # | 模块 | 路径 | 行 | 接口 | 表 | 任务 | 页面 | 预估卡 | 建议 |",
           "|---:|---|---|---:|---:|---:|---:|---:|---:|---|"]
     for i, m in enumerate(d["modules"], 1):
+        if m["name"] in emitted:
+            advice_cell = "建议子牌组"
+        elif m.get("suggest_subdeck"):
+            advice_cell = "内容较多，可按章/组拆"
+        else:
+            advice_cell = "并入父/分组"
         L.append("| %d | %s | `%s` | %d | %d | %d | %d | %d | ~%d | %s |" % (
             i, m["name"], m["path"] or ".", m["loc"], m["apis"], m["entities"],
-            m["jobs"], m["pages"], m["est_cards"],
-            "子牌组" if m["suggest_subdeck"] else "并入父/分组"))
-    dp = d["deck_plan"]
+            m["jobs"], m["pages"], m["est_cards"], advice_cell))
     L += ["", "## 拆牌组建议：`%s`" % dp["mode"], "", dp["advice"],
           "预估总卡量约 **%d**（仅按规模粗估，业务密度以读码为准）。" % dp["estimated_cards"], ""]
     if dp["subdecks"]:
@@ -578,7 +643,8 @@ def md_report(d):
     if d["configs"]:
         L += ["## 配置/部署文件", ""] + ["- `%s`" % x for x in d["configs"][:40]] + [""]
     if d["entries"]:
-        L += ["## 疑似启动入口", ""] + ["- `%s`" % x for x in d["entries"]] + [""]
+        L += ["## 可执行入口/脚本（含 main 或 `__main__`）", ""] + \
+             ["- `%s`" % x for x in d["entries"]] + [""]
     if d["docs"]:
         L += ["## 已有文档（解读前先读）", ""] + ["- `%s`" % x for x in d["docs"][:60]] + [""]
     return "\n".join(L)
@@ -602,7 +668,12 @@ def main():
     out = args.out or os.path.join(root, "anki", theme, "gen")
     os.makedirs(out, exist_ok=True)
 
-    data = scan(root, theme, args.max_files, args.max_kb, args.deck_id)
+    # 排除产物目录：默认 <root>/anki、主题目录（gen 的上一级）与本次 --out
+    exclude = [out, os.path.join(root, "anki")]
+    topic_dir = os.path.dirname(out) if os.path.basename(out) == "gen" else out
+    exclude.append(topic_dir)
+    data = scan(root, theme, args.max_files, args.max_kb, args.deck_id,
+                exclude_abs=exclude)
     json_path = os.path.join(out, "code-map.json")
     md_path = os.path.join(out, "code-map.md")
     json.dump(data, open(json_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

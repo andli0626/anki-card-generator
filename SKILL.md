@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索，`interpret_init.py` 生成解读笔记、模块详解、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书场景：「读取微信读书第 X 章/指定页 → 输出章节笔记 → 自动出 Anki」通过 GUI 逐屏截图、Vision OCR、页码复核生成 Markdown，再无缝续接轨道 A 完成制卡。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索，`interpret_init.py` 生成解读笔记、模块详解、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。
 ---
 
 # Anki 卡片生成
@@ -23,6 +23,20 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 ```
 
 > 外置归档盘（如 `/Volumes/SanDis1TB/anki笔记`）是迁移快照，可能缺 `config.json` 与新脚本，**只能增量 `rsync` 本次改动文件，禁止 `--delete` 全量镜像**。
+
+## 自更新（用户说「更新技能 / 有没有新版」）
+
+版本源是仓库根的 `VERSION`，发布走 GitHub Release（推 `v<版本号>` tag 自动打包）。更新器就是本技能里的脚本：
+
+```bash
+python3 $SKILL_DIR/scripts/update_skill.py --check    # 只看：有新版退出码 10，已最新 11
+python3 $SKILL_DIR/scripts/update_skill.py            # 有新版就装（自动备份，默认不删本地多出来的文件）
+python3 $SKILL_DIR/scripts/update_skill.py --rollback # 装坏了退回上一份快照
+```
+
+- 先 `--check` 汇报「本地 x.y.z → 远端 a.b.c」，用户同意再执行更新；不要不问就改用户装好的目录。
+- 国内网络下载卡住时加 `--mirror https://ghfast.top`；API 限流时加 `--token`（或 `GITHUB_TOKEN`）。
+- 细节、参数表、发版流程见 `references/update.md`。**注意**：运行副本与仓库是两份，`update_skill.py` 更新的是它自己所在的那一份。
 
 ## 全局配置（本机默认）
 
@@ -48,7 +62,7 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 | **A. 文档拆点（默认）** | 给一篇文档/一个文件夹，要笔记 + 新卡 | 摄取报告 + 分批任务包 + cards.json + 康奈尔笔记 + Obsidian 双链 + apkg + 总表 |
 | **D. 代码工程解读** | 给一个真实项目/代码仓库目录，要业务模块精讲、承接二开、技术实现精讲或资产盘点 | code-map 侦察 + 解读笔记（含 file:line 证据）+ 模块拆套/子牌组 + 两字段卡 + apkg/总表（见下文「轨道 D」与 `references/code-interpretation.md`） |
 | B. 仓库续写 | 框架/源码教学型代码走读、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 固定 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
-| **C. 微信读书章节（macOS）** | 用户说「读取微信读书第 X 章 / 指定页，输出笔记和 Anki」 | 逐屏截图 + Vision OCR + 页码复核 + 章节 Markdown + **续接轨道 A 出卡** |
+| **C. 微信读书解读** | 用户说「读微信读书第 X 章 / 解读这本书 / 指定页，输出笔记和 Anki」 | 四入口取原文（笔记导出 / 截图包 / PDF / GUI 截图）+ 章节地图 + 解读稿 + 书中图与自绘图 + **续接轨道 A 出卡** |
 
 脚本一律用 `python3` 执行，依赖由脚本自行准备，不要手写 `PYTHONPATH` 或改系统 Python。
 
@@ -127,11 +141,11 @@ python3 $SKILL_DIR/scripts/plan_cards.py split \
 **按需配图**（技术／教材类章节要主动提高比例，不是可省则省）：
 
 - **配图比例目标 20–35%**：`check_cards.py` 默认下限 15%、上限 45%，低于下限报 `image_too_few`（说明原文里的图/表/代码块漏挂了），高于上限报 `image_too_many`（成图册）。章节笔记 0 配图通常就是漏挂，不要默认「纯文字就够」。
-- 该配的：界面/布局、架构流程、状态变化、对比示意、报错截图、趋势图，**以及原文里的表格、公式块、关键代码段**（微信读书场景一律从 `pages/` 裁出来，见 C3.5）。
-- 纯定义、纯观点、纯阈值且原文确实无图的，不硬凑装饰图，也不找网图。
+- 该配的：界面/布局、架构流程、状态变化、对比示意、报错截图、趋势图，**以及原文里的表格、公式块、关键代码段**（微信读书场景的图从 `pages/` 裁，见 C3.5；表格/代码优先重建成文本）。
+- 纯定义、纯观点、纯阈值且原文确实无图的，不硬凑装饰图，也不找网图；**但「看图才懂」的机制/层级/对比/论证链可以自绘**（`concept_diagram.py`）。
 - 图片只能来自 `part-XX.md` 的「本批可用配图」或原文已有图片；atoms 里写 `"image": "<路径>"` + `"image_caption": "这张图要看什么"`，图注要写清图里的步骤/维度/数值，别写「图片」「示意图」这类空话。
 - 同一张图最多挂 **3 张卡**，且问法必须不同；一张图配五张卡就是图册，不是记忆卡。
-- **章节配图用 `scripts/weread_figures.py`**（C3.5）：从页面截图裁图 → `figs/` → 按卡号写回 `image`/`image_caption` → 输出 `figure-map.json` 与配图比例。
+- **章节配图用 `scripts/weread_figures.py`**（C3.5）：`--detect` 先找候选图区 → 人工复核 → `--apply` 按卡号写回 `image`/`image_caption`/`image_origin` → 输出 `figure-map.json` 与配图比例；知识点自绘图用 `concept_diagram.py`。
 - **敏感图先筛**：儿童/学生正脸、身份证件、聊天记录里的手机号、家庭住址、成绩单，一律不挂卡；要用就裁到只剩界面/流程部分，或改用不含个人信息的架构图、示意图。
 - 预览与出包同一套渲染：`build_preview.py` 会把 `image` 一起收进 HTML（`media` 字段会显示实际图片数），预览里看不到图就说明 `cards.json` 的 `image` 路径不对。
 
@@ -255,45 +269,79 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 - 装插件是对用户环境的**持久改动**，必须显式征得同意；未同意只交付 apkg + 一句「双击导入」。
 - 导入不写用户的 `collection.anki2` 本体，也不用关 Anki；导完提醒一句「要上 AnkiWeb 就点同步」。
 
-## 轨道 C：微信读书章节 → 文档 → Anki（仅 macOS）
+## 轨道 C：微信读书 → 解读 → Anki（GUI 截图入口仅 macOS）
 
-用户给出微信读书截图，或说「读取微信读书第 X 章」「从第 N 页到 M 页，输出笔记和 Anki」时走这里。**C3 完成后不停顿，自动续接轨道 A1–A7 完成制卡**。详细判定规则、参数与踩坑见 `references/weread-workflow.md`。
+用户给出微信读书截图，或说「读取微信读书第 X 章」「解读这本书」「从第 N 页到 M 页，输出笔记和 Anki」时走这里。**先选入口，再动手**——不要把 GUI 操作客户端当成唯一路径。
 
-### C0. 定位与前置检查
+### C0. 选入口与合规口径
+
+| 入口 | 素材 | 动作 |
+|---|---|---|
+| **A 笔记导出（默认）** | 微信读书「笔记 / 划线 / 想法」导出 txt / md | `weread_notes.py` → `source/<书名>.md` + `.book.json` → 直接 A1 |
+| **B 截图包** | 已有 `pages/page_*.png`（用户自己截的也算） | 跳过 C1，从 C2 开始 |
+| **C PDF / EPUB** | 用户自有文件 | 走 A1 `ingest_source.py`，不碰采集脚本 |
+| **D GUI 逐屏截图（兜底）** | 客户端已打开、屏幕录制与辅助功能已授权 | C1 `weread_capture.py`；环境不支持时立刻改走 A/B/C，不要反复重试 |
+
+合规红线（写进交付说明）：
+
+- 解读以**转述 + 短引用**为主，每张卡最多 1 处直接引用、≤80 字；原文归档只在本机，不整章外发、不进公开文档；
+- 卡片 `layer` 标 `source`（原文）/ `read`（我的转述）/ `mine`（我的判断），不得把解读写成作者原话。
+
+入口 A 的命令：
+
+```bash
+python3 $SKILL_DIR/scripts/weread_notes.py \
+  --in <导出的txt或目录> --book "<书名>" --out "$OUT"
+# 产出 source/<书名>.md（划线用引用块、想法标「我的批注」、保留页码）
+# 与 source/<书名>.book.json（章 → 划线/想法 → 预估卡量）
+```
+
+### C0.5. 章节地图（推荐，解决"盲截"）
+
+```bash
+# 从笔记导出建图
+python3 $SKILL_DIR/scripts/weread_map.py --notes "$OUT/source/<书名>.book.json" --out "$OUT"
+# 或从已有正文/OCR 的 chunks 建图
+python3 $SKILL_DIR/scripts/weread_map.py --chunks "$OUT/ingest/chunks.json" --book "<书名>" --out "$OUT"
+# 第二次读同一本书：按章名合并，保留进度状态
+python3 $SKILL_DIR/scripts/weread_map.py --notes ... --out "$OUT" --merge "$OUT/book-map.json" --set-status 3=已出卡
+```
+
+产出 `book-map.json` / `book-map.md`：章 → 页范围 / 屏数 / 预估卡量 / 状态。
+
+- **主键是「章序号 + 章名」，页码只作辅助**：微信读书页码会随字号/窗口整体漂移（同书第 3 章 54–84、第 4 章 79–98 就重叠过），换一次窗口页码全变。
+- 合并时页码不同只告警、不覆盖；`source` 统一写 `书名 §03 章名 §3.2 小节（p.56）`，页码缺失可省略，不得编造。
+
+### C1. 逐屏截图（仅入口 D）
 
 ```bash
 python3 -c "import Quartz, AppKit, PIL; print('gui deps ok')"   # 缺依赖按报错安装 pyobjc / Pillow
-```
-
-- 从用户截图或桌面控制能力读取当前页码，确认起始**双页屏**（如 `54/55` 写作 `--start 54`）。
-- 微信读书一屏 = 2 页，方向键一次翻一屏；当前不在起始屏时用 `--rewind N` 回翻 N 屏，或直接用 `--start` 从该屏开始截。
-- 章节终点靠向前多截几屏探测：正文最后一屏之后紧接「整页只有一个大标题的绿色扉页」。
-
-### C1. 逐屏截图
-
-```bash
 python3 $SKILL_DIR/scripts/weread_capture.py --start 54 --screens 16 \
-  --out "$OUT/pages" --delay 0.55
+  --out "$OUT/pages" --delay 0.55 [--mode single] [--resume]
 ```
 
-- 缺省自动探测窗口 id；探测失败时传桌面控制能力拿到的 `--window-id`。
-- 先用 `--dry-run` 确认页码换算，再真跑。
-- `--crop auto` 自动去黑边；深色主题或切错时显式 `--crop x,y,w,h`（x,y,宽,高）。
+- 从用户截图或桌面控制能力读取当前页码，确认起始**双页屏**（如 `54/55` 写作 `--start 54`）；单页/滚动模式加 `--mode single`。
+- `--dry-run` 先确认页码换算；`--resume` 跳过已存在的截图（要求窗口仍停在 `--start` 那一屏），中途被打断不必整章重截。
+- 一章 = 若干双页屏，方向键一次翻一屏；当前不在章节扉页时用 `--rewind N` 回翻。
+- 缺省自动探测窗口 id；失败时传 `--window-id`。`--crop auto` 自动去黑边；深色主题或切错时显式 `--crop x,y,w,h`。
+- `capture.json` 会记录每屏 `ahash`；相邻两屏画面完全相同会告警「翻页可能没生效」。
 - 文件名中的页码是**预期值**，必须用 C2 复核，禁止只看拼图缩略图判定章节边界。
 
 ### C2. 拆分 / OCR / 页码复核 / 汇总
 
 ```bash
-python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT"
+python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT" [--clean] [--strict]
 ```
 
 产出 `text/`（拆开的单页）、`text2/`（增强图）、`text/*.txt`（OCR 文本）、`page-map.json`（页码复核）、`all_raw.txt`（按页汇总）、`contact_sheet.png`（快速浏览）。
 
-- **边界判定以 `page-map.json` 为准**：`ok=false` 时用增强截图人工复核；扉页右半无页码且 OCR 到章标题属正常（`right_absent_chapter_title=true`）。
-- 删除越界截图后必须 `rm -rf text text2 all_raw.txt` 再重跑 `all`，否则旧页文本会残留。
+- 拆分默认 `--split-mode gutter`（找中缝，避免正文贴缝被切半字）；单页模式用 `--split-mode single`。
+- **页码判定以 `page-map.json` 为准**，口径已收紧：左页码要在左半页底部条、右页码在右半页，或整屏出现成对的 `N/N+1`；出现别的页码对记 `mismatch_pairs`。`ok=false` 时用增强截图人工复核；`--strict` 直接退出码 2 阻断后续。
+- 扉页右半无页码且 OCR 到章标题属正常（`right_absent_chapter_title=true`）；全书总页数不一致会额外告警（混入别的书/版本）。
+- 重跑前加 `--clean`（或手工 `rm -rf text text2 all_raw.txt`），否则旧页文本会残留。
 - 缩略图曾把 `82/83` 肉眼误读为 `92/93`，多截 11 张越界图——不要重复这个错误。
 
-### C3. 整理 Markdown 并自动出卡
+### C3. 整理原文 Markdown
 
 - 阅读 `all_raw.txt`，按小节还原结构；表格、代码块对照原截图重建，不照抄错位 OCR。
 - 逐节嵌入截图 `![第 X-Y 页 …](pages/page_XXX-YYY.png)`，并逐个校验引用文件存在。
@@ -301,23 +349,62 @@ python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT"
 - 清理 `text/`、`text2/`、`all_raw.txt` 与临时 png，保留 `pages/` 和 `page-map.json`。
 - 立即把生成的 Markdown 作为 A1 输入，按 A1→A7 出卡并交付；牌组名沿用 `本体论笔记::第X章 <章节名>` 这类 `::` 分层格式。
 
-### C3.5 章节配图（提升配图比例，章节类必做）
+### C3.5. 配图：书中图重排 + 知识点自绘图
 
-章节 Markdown 整理完不等于可以出卡：原文里的**流程图、架构图、表格、公式块、关键代码段**都要裁出来挂到对应卡片。把整屏截图直接挂上去是错的——字太小、大半是无关正文。
+章节里的图/表/代码块不挂到卡片，Anki 就只剩纯文字；整屏截图直接挂也不行（字太小、大半是无关正文）。
+
+**① 书中图——先检测，再裁切**
 
 ```bash
-# 1) 写 $OUT/figures.json：每条给 page / half(L|R) / box / caption / cards(1-based 卡号)
-# 2) 裁图并复核（看 figs/_contact.png；图注或表格边线被切就调 box 重跑）
-python3 $SKILL_DIR/scripts/weread_figures.py --spec $OUT/figures.json --preview
-# 3) 写回 cards.json（自动加 image/image_caption，统计配图比例）
-python3 $SKILL_DIR/scripts/weread_figures.py --spec $OUT/figures.json --apply
+# 自动找候选图区（OCR 文本框当掩膜，剩下的连通墨迹才是图）
+python3 $SKILL_DIR/scripts/weread_figures.py --detect --workdir "$OUT"
+# 看 figs/_review/candidates.png 后，把要用的条目整理成 figures.json
+python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --preview
+python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --apply
 ```
 
-- 一屏 = 双页：`half: L` 取文件名里的前一页，`R` 取后一页；`box` 用**相对比例** `[x0,y0,x1,y1]`，不同章节的 Retina 尺寸略有差异也能复用。
-- 裁图只留「图本身 + 图注」，表格/代码块放大 1.7–2.0×；脚本会做轻度 autocontrast + 锐化。
-- `figs/figure-map.json` 记下每张图的来源页、图注、挂卡号与 `ratio`，文档改版后按它回改；`--apply` 会先备份 `cards.pre-figures.json`（若由外部脚本做）。
-- 目标比例 20–35%，再用 `check_cards.py --cards ...` 复核 `image.ratio` 落在 15–45% 区间。
-- 挑图靠放大看原半页，别靠拼图缩略图（曾用缩略图把 82/83 误读成 92/93，多截 11 张）。
+- `half` 支持 `L / R / LR / full`：跨中缝的流程图用 `LR`（左右半页同 y 区间拼接），整页图版用 `full`；`box` 用相对比例。
+- 裁图只留「图本身 + 图注」；**表格 / 代码块不截图**，优先按 OCR + 原图重建成卡内 HTML 表格 / 代码块（手机可横滑、可搜索、可复制）。
+- 裁后宽 <800px 会标 `low_res` 并自动放大：应放大窗口字号重截该屏，不要硬用糊图。
+- `--apply` 默认**保留**卡片已有配图（自绘图/结构图不会被抹掉），先写 `cards.pre-figures.json` 备份；整批替换必须显式 `--replace`；卡号越界直接退出、不落盘。
+- 图注写「看什么」，别写「示意图」；同一张图最多挂 3 张卡且问法不同。
+
+**② 自绘图——书中没有、但看图才懂**
+
+```bash
+python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
+  --out "$OUT/figs/自绘-rag四段.png"
+python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
+  --out "$OUT/figs/自绘-rag四段.png" --attach "$OUT/gen/cards.json" --cards 3,7 \
+  --caption "自绘：四段流程，先看箭头再看第二步输入"
+```
+
+五种图型：`flow`（机制/步骤）、`tree`（分类/层级）、`compare`（≤3 列对照）、`chain`（论证链，反驳边红色虚线）、`timeline`（演化）。
+
+- 手机优先：竖排、宽 ≤1080px（不足 900px 自动提 dpi）、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；脚本会自检告警。
+- **生成后必须打开图复核**：中文无方框、文字没被裁、箭头关系一眼懂；超宽就拆图。
+- 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）；自绘图图注以「自绘：」开头，不得冒充原书插图。
+- 口径与失败模式见 `references/weread-interpretation.md`。
+
+### C4. 解读笔记（全书 + 章节）
+
+用 `templates/解读笔记.md` 与 `templates/章节精读.md`：
+
+- 全书一页：一句话主张、作者在反对什么、三条主线、论证骨架（前提/结论/最脆一环）、我的反驳；
+- 每章一篇：主线句、3–8 条关键命题、≤3 段原文摘录、图解、我的批注、本章判据表；
+- 六类解读知识点（主张 / 论证链 / 概念 / 案例 / 前提假设 / 边界反例）与问法见 `references/weread-interpretation.md`；
+- 每章至少 1 张图（书中裁图或自绘），配图比例 25–40%。
+
+出卡时：
+
+```bash
+python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
+  --chunks "$OUT/ingest/chunks.json" --profile book \
+  --quote-source "$OUT/source"
+```
+
+- `--profile book`：配图下限 20%、上限 50%；`--quote-source` 校验卡内引用逐字可查（`quote_not_verbatim` / `quote_too_long`）；`image_origin` 与 `figure-map.json` 交叉校验。
+- A1–A7、guid 规则、子牌组策略完全不变。
 
 ## 题型配比与显示样式
 
@@ -599,7 +686,12 @@ PY
 | 填空卡配了图却不显示 | 旧版 `build_apkg.py` 只在非 cloze 分支处理 `image`，cloze 的 `_image` 没设置 | 已修：cloze 也收集媒体，图渲染到 `Extra` 答案面 |
 | 重出包导入后卡片翻倍 | guid 基准被从「原始 front」改成「包装后的 HTML front」 | guid 固定用原始 `front`（cloze 用原始 `text`）；迁移历史包时把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段 |
 | 问题/答案仍然居中、①②③ 挤成一段 | 旧模板 CSS 写死 `text-align:center`；答案用分号连写不换行 | 已修：`styles/_align.css` 强制左对齐（`!important`）+ `card_format.normalize_answer()` 编号逐行；重出包即生效 |
-| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5 `weread_figures.py`，按图/表/代码块裁出 `figs/` 并挂到对应卡号 |
+| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5：`weread_figures.py --detect` 找书中图 + `concept_diagram.py` 自绘结构图 |
+| 页码复核「看着都对」，其实进了错章 | 旧版把底部条里任何数字都算命中，页脚年份/图注数字会假通过 | 已修：左页码只认左半页、右页码只认右半页，或整屏出现成对 `N/N+1`；出现别的页码对记 `mismatch_pairs`；要阻断加 `--strict` |
+| 重跑一次裁图，自绘图/结构图全没了 | 旧版 `--apply` 会清空所有已有 `image` | 已修：默认保留 + 写 `cards.pre-figures.json` 备份；整批替换要显式 `--replace` |
+| 自绘图在手机上看不清、字被挤成一团 | 横版、节点过多、字号太小 | `concept_diagram.py` 默认竖排、宽 ≤1080px、节点 ≤12、标题 ≤14 字；超限会告警，按提示拆图 |
+| 候选图检测出一堆整页/空白 | `--detect` 只是启发式，把页面噪声也当图 | 结果必须看 `figs/_review/candidates.png` 勾选；整页图版用 `full`，跨中缝用 `LR`，其余手写 `box` 精修 |
+| 解读写成了摘抄 | 全章都是定义卡，没有主张/论证/边界 | 按 `references/weread-interpretation.md`：每章至少 1 张主张卡 + 1 张前提假设卡，写不出主线句就回读 |
 | 重导后张数对，但卡片还是旧内容/旧样式 | 只查了 `getDeckStats`；同 id 旧模型 CSS 没被覆盖、字段没更新 | `--import` 默认内容级校验会报 `fields_missing_in_anki` 或「CSS 缺共享排版规范」；CSS 残留加 `--sync-styling`，字段没更新查 guid 是否漂移 |
 | 导完图是破图 | 图在 apkg 里，但没落到 `collection.media` | 内容级校验的 `media.missing` 会列出缺的文件；重新导入包（Anki 会补媒体），别手工改字段 |
 | 想复核已导入的牌组、但不想再导一次 | — | `--apkg <包> --check-only --deck "<牌组名>" --expect <张数>`，退出码 5 即内容不符 |
@@ -797,6 +889,7 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 ## 细节参考
 
 - 微信读书轨道 C 的双页换算、章节边界判定、页码复核规则、OCR 校对清单与实战数据：`references/weread-workflow.md`
+- 书籍解读方法论（三层结构、六类解读知识点、原文/解读分层、配图策略、失败模式）：`references/weread-interpretation.md`；模板：`templates/解读笔记.md`、`templates/章节精读.md`
 - 代码工程解读轨道 D：模式选择、侦察/读码/拆套/溯源/覆盖/维护全流程与命令：`references/code-interpretation.md`
 - 笔记方法、七类知识点问法、题型规则、原子性自检、正反例：`references/note-methods.md`
 - 支持的格式矩阵、分块规则、文件夹遍历、出处生成、失败处置：`references/ingest-formats.md`

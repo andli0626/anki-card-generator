@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Anki 卡片生成 — 把一篇文档，变成一副能复习的牌组</title>
-<meta name="description" content="anki-card-generator 是一个把文档、文件夹、网页文章和微信读书章节拆成知识点，产出笔记文档与 Anki 卡片的技能。问答为主，每张卡带分类、生成时间与来源，五套样式，出包体检与导入校验齐全。">
+<meta name="description" content="anki-card-generator 是一个把文档、文件夹、网页文章、代码工程和微信读书书籍拆成知识点，产出笔记文档与 Anki 卡片的技能。问答为主，每张卡带分类、生成时间与来源，五套样式，出包体检与导入校验齐全。">
 <meta name="theme-color" content="#f5f5f7">
 <meta property="og:title" content="Anki 卡片生成 — 文档到牌组的一条流水线">
 <meta property="og:description" content="按卡片笔记法与康奈尔笔记法拆点，五套样式，每卡带来源与生成时间，出包体检 + 导入后内容级校验。">
@@ -255,7 +255,7 @@ section{padding:96px 0}
 .sec-head p{font-size:16.5px;line-height:1.7;color:var(--muted);margin:0}
 
 /* ============ tracks ============ */
-.tracks{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.tracks{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
 .track{
   background:rgba(255,255,255,.72);border:1px solid rgba(255,255,255,.9);
   border-radius:var(--radius);padding:28px 26px 24px;
@@ -279,6 +279,7 @@ section{padding:96px 0}
 .t-a{--tc:#0b6bd0;--tbg:rgba(0,113,227,.09)}
 .t-b{--tc:#1f7a4d;--tbg:rgba(31,143,85,.1)}
 .t-c{--tc:#8a5a12;--tbg:rgba(169,118,47,.12)}
+.t-d{--tc:#6b5bd2;--tbg:rgba(107,91,210,.1)}
 
 /* ============ quality ============ */
 .quality{background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.6) 40%,rgba(255,255,255,0))}
@@ -661,7 +662,7 @@ footer{
     <div class="kicker"><span class="dot"></span>卡片笔记法 × 康奈尔笔记 · 全流程本地 · 五套样式</div>
     <h1>一篇文档，<br>一副<em>能复习</em>的牌组。</h1>
     <p class="hero-sub">
-      给一个文档、一个文件夹、一篇文章链接，或微信读书的一章。它按卡片笔记写作法拆成知识点，
+      给一个文档、一个文件夹、一篇文章链接、一个代码工程，或一本微信读书的书。它按卡片笔记写作法拆成知识点，
       先出人类可读的笔记，再出可直接双击导入的 <b>.apkg</b>。问答为主，每张卡都带分类、生成时间和来源。
     </p>
     <div class="hero-actions">
@@ -675,6 +676,7 @@ footer{
       <span>Python 3.8+</span>
       <span>macOS / Windows / Linux</span>
       <span>默认纸张样式</span>
+      <span>自带更新器</span>
       <span>不捆绑账号</span>
     </div>
   </div>
@@ -777,8 +779,8 @@ footer{
 <!-- ===== 数据条 ===== -->
 <div class="stats reveal">
   <div class="stat"><strong>5</strong><span>套卡片样式</span></div>
-  <div class="stat"><strong>20</strong><span>个确定性脚本</span></div>
-  <div class="stat"><strong>3</strong><span>条出卡轨道</span></div>
+  <div class="stat"><strong>27</strong><span>个确定性脚本</span></div>
+  <div class="stat"><strong>4</strong><span>条出卡轨道</span></div>
   <div class="stat"><strong>0</strong><span>次内容上传</span></div>
 </div>
 
@@ -786,9 +788,9 @@ footer{
 <section id="tracks">
   <div class="wrap">
     <div class="sec-head reveal">
-      <div class="eyebrow">三条轨道</div>
+      <div class="eyebrow">四条轨道</div>
       <h2>先判断你在哪条线上，再动手。</h2>
-      <p>同一个技能，入口不一样，产物也不一样。它不会把所有输入都硬塞进同一条流程。</p>
+      <p>文档、代码工程、微信读书，入口不一样，产物也不一样。它不会把所有输入都硬塞进同一条流程。</p>
     </div>
     <div class="tracks">
       <article class="track t-a reveal">
@@ -804,10 +806,16 @@ footer{
         <div class="out"><b>产物：</b>多子牌组 · 多笔记类型 · 分类目录 · 索引与体检</div>
       </article>
       <article class="track t-c reveal">
-        <span class="badge">轨道 C · macOS</span>
-        <h3>微信读书章节</h3>
-        <p>「读取微信读书第 3 章，输出笔记和 Anki」。逐屏截图、Vision OCR、页码复核，先得到可靠的章节 Markdown，再无缝续接轨道 A 出卡。</p>
-        <div class="out"><b>产物：</b>逐屏截图 · 章节 Markdown · 页码复核表 · 裁图配图 · apkg</div>
+        <span class="badge">轨道 C · 书籍</span>
+        <h3>微信读书解读</h3>
+        <p>「解读这本书 / 第 X 章」。四个入口取原文：笔记导出、截图包、PDF，最后才是 GUI 逐屏截图。先出章节地图，再写解读稿，书中图检测 + 自绘结构图，最后续接轨道 A 出卡。</p>
+        <div class="out"><b>产物：</b>章节地图 · 解读稿 · 书中图与自绘图 · 引用核对表 · apkg</div>
+      </article>
+      <article class="track t-d reveal">
+        <span class="badge">轨道 D · 新</span>
+        <h3>代码工程解读</h3>
+        <p>给一个真实项目目录，先侦察出 code-map，再按模块写解读笔记——每条结论都带 file:line 证据，按模块拆套出子牌组，能直接承接二开与资产盘点。</p>
+        <div class="out"><b>产物：</b>code-map · 解读笔记（file:line）· 模块子牌组 · 溯源校验 · apkg</div>
       </article>
     </div>
   </div>
@@ -1017,7 +1025,7 @@ guid = genanki.<span class="k">guid_for</span>(card[<span class="s">"front"</spa
         <div class="stepno">方式 三 · 已安装</div>
         <h3>一条命令，跟着发版走</h3>
         <p>技能自带更新器：读 GitHub 最新 Release，比版本号、下载、备份、覆盖，一次做完。出问题可回滚。</p>
-        <div class="cmd"><span class="p">$</span> python3 scripts/update_skill.py &amp;&amp; python3 scripts/update_skill.py --check
+        <div class="cmd"><span class="p">$</span> python3 scripts/update_skill.py
           <button class="copy" aria-label="复制"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9"/></svg></button>
         </div>
         <div class="deps"><span>只覆盖程序文件</span><span>保留 config.json</span><span>--rollback 可回退</span></div>
@@ -1098,7 +1106,7 @@ guid = genanki.<span class="k">guid_for</span>(card[<span class="s">"front"</spa
       </div>
     </div>
     <div class="foot-bottom">
-      <span>版本 v1.0.0 · paper 为默认样式</span>
+      <span>版本 v1.1.1 · 自带自动更新</span>
       <span>本页示例卡片为演示内容</span>
     </div>
   </div>

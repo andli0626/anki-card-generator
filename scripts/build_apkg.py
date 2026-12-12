@@ -259,7 +259,7 @@ def meta_html(card, stamp_at, with_source=True):
 
 
 def build(cards_path, out_path, tsv_path=None, with_source=True, with_media=True,
-          dry_run=False, style=None, stamp_time=True):
+          dry_run=False, style=None, stamp_time=True, require_media=True):
     ensure_genanki()
     import genanki
 
@@ -515,6 +515,11 @@ def build(cards_path, out_path, tsv_path=None, with_source=True, with_media=True
     if missing:
         result["warning"] = "有 %d 个媒体引用没找到本地文件，导入后会缺图：%s" % (
             len(missing), ", ".join(missing[:5]))
+        if require_media and not dry_run:
+            raise SystemExit(
+                "有 %d 个配图找不到本地文件，已中止出包（避免生成缺图的包）：\n  %s\n"
+                "确需忽略请加 --allow-missing-media，或改用 --no-media 出纯文本卡。"
+                % (len(missing), "\n  ".join(missing[:8])))
     return result
 
 
@@ -603,18 +608,22 @@ def main():
     ap.add_argument("--no-stamp-time", action="store_true", help="不写入生成时间")
     ap.add_argument("--no-source", action="store_true", help="不追加出处行")
     ap.add_argument("--no-media", action="store_true", help="不打包图片/音频（只出纯文本卡）")
+    ap.add_argument("--allow-missing-media", action="store_true",
+                    help="配图缺失也照常出包（默认中止，避免静默丢图）")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
     cfg = json.load(open(args.cards, encoding="utf-8"))
     deck = cfg["deck"]
-    out = args.out or os.path.join(os.path.dirname(os.path.abspath(args.cards)), f"{deck}.apkg")
+    safe_deck = deck.replace("::", "-").replace("/", "-")
+    out = args.out or os.path.join(os.path.dirname(os.path.abspath(args.cards)), f"{safe_deck}.apkg")
     tsv = args.tsv
     if tsv is None and not args.dry_run:
         tsv = os.path.splitext(out)[0] + ".tsv"
 
     result = build(args.cards, out, tsv, not args.no_source, not args.no_media, args.dry_run,
-                   args.style, not args.no_stamp_time)
+                   args.style, not args.no_stamp_time,
+                   require_media=not args.allow_missing_media)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

@@ -20,6 +20,7 @@
 
 import argparse
 import glob
+import json
 import os
 import subprocess
 import sys
@@ -64,6 +65,17 @@ def run_ocr(binary, image):
     return proc.stdout.strip()
 
 
+def run_ocr_json(binary, image):
+    """返回文本框列表（归一化坐标，原点左下），供候选图检测使用。"""
+    proc = subprocess.run([binary, image, "--json"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError("OCR(JSON) 失败 %s: %s" % (image, proc.stderr.strip()))
+    try:
+        return json.loads(proc.stdout).get("boxes") or []
+    except ValueError:
+        raise RuntimeError("OCR(JSON) 输出无法解析：%s" % proc.stdout[:200])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -76,6 +88,8 @@ def main():
     ap.add_argument("--no-preprocess", action="store_true", help="跳过图像增强")
     ap.add_argument("--bin", default=DEFAULT_BIN, help="OCR 二进制路径")
     ap.add_argument("--pattern", default="*.png", help="批量模式文件通配，默认 *.png")
+    ap.add_argument("--json", action="store_true",
+                    help="单图模式输出文本框 JSON（含坐标），供候选图检测使用")
     args = ap.parse_args()
 
     binary = ensure_binary(args.bin)
@@ -94,10 +108,16 @@ def main():
                 src = args.image
         else:
             src = args.image
-        text = run_ocr(binary, src)
-        if args.image != src and os.path.exists(src):
-            os.remove(src)
-        print(text)
+        if args.json:
+            boxes = run_ocr_json(binary, src)
+            if args.image != src and os.path.exists(src):
+                os.remove(src)
+            print(json.dumps({"boxes": boxes}, ensure_ascii=False))
+        else:
+            text = run_ocr(binary, src)
+            if args.image != src and os.path.exists(src):
+                os.remove(src)
+            print(text)
         return
 
     enhanced_dir = args.enhanced or (args.batch.rstrip("/") + "_enhanced")

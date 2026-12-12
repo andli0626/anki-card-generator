@@ -83,9 +83,16 @@ def build_media_map(refs, base_dir, extra_paths=()):
             missing.append(raw)
             return
         p = urllib.parse.unquote(p)
-        candidate = p if os.path.isabs(p) else os.path.join(base_dir, p)
-        candidate = os.path.expanduser(candidate)
-        if not os.path.isfile(candidate):
+        # 引用可能是相对 cards.json 的，也可能是相对任务根目录的
+        # （weread_figures / concept_diagram 写回的就是 figs/xxx.png）。
+        roots = [""] if os.path.isabs(p) else ["", os.pardir]
+        candidate = ""
+        for r in roots:
+            c = os.path.expanduser(os.path.join(base_dir, r, p) if r else p)
+            if os.path.isfile(c):
+                candidate = c
+                break
+        if not candidate:
             missing.append(raw)
             return
         abs_path = os.path.abspath(candidate)

@@ -92,6 +92,16 @@ def key(Quartz, code):
     )
 
 
+def _ahash(path, size=8):
+    """平均哈希：用于检测「翻页没生效、两屏一模一样」。"""
+    from PIL import Image
+    im = Image.open(path).convert("L").resize((size, size), Image.BOX)
+    vals = list(im.tobytes())
+    avg = sum(vals) / float(len(vals))
+    bits = "".join("1" if v >= avg else "0" for v in vals)
+    return "%016x" % int(bits, 2)
+
+
 def detect_content_box(path):
     """检测截图四周黑边，返回 (x, y, w, h)；检测失败返回 None。"""
     from PIL import Image
@@ -135,12 +145,16 @@ def main():
     ap.add_argument("--window-id", type=int, default=None,
                     help="窗口 ID；缺省自动探测（取面积最大的可见窗口）")
     ap.add_argument("--start", type=int, required=True,
-                    help="起始左页码，如 54 表示双页屏 54/55")
+                    help="起始左页码，如 54 表示双页屏 54/55；单页模式传当前页码")
     ap.add_argument("--screens", type=int, default=None, help="要截的屏数")
     ap.add_argument("--end", type=int, default=None,
                     help="截到该左页码为止（含），与 --screens 二选一")
     ap.add_argument("--rewind", type=int, default=0,
                     help="开始前先回翻 N 屏（用于从当前位置回到章节扉页）")
+    ap.add_argument("--mode", choices=["double", "single"], default="double",
+                    help="double=双页并排（默认）；single=单页/滚动模式")
+    ap.add_argument("--resume", action="store_true",
+                    help="已存在的截图不重截（只继续翻页补齐）；要求窗口仍停在 --start 那一屏")
     ap.add_argument("--out", required=True, help="截图输出目录")
     ap.add_argument("--crop", default="auto",
                     help="裁剪框 x,y,w,h；auto=自动检测黑边；none=不裁剪")
@@ -151,21 +165,24 @@ def main():
 
     if args.screens is None and args.end is None:
         ap.error("必须给 --screens 或 --end")
-    screens = args.screens if args.screens is not None else (args.end - args.start) // 2 + 1
+    step = 2 if args.mode == "double" else 1
+    screens = args.screens if args.screens is not None else (args.end - args.start) // step + 1
     if screens < 1:
         ap.error("屏数必须 >= 1")
 
     pages = []
     for i in range(screens):
-        left = args.start + 2 * i
-        pages.append((left, left + 1))
+        left = args.start + step * i
+        pages.append((left, left + 1) if args.mode == "double" else (left, None))
+
+    def fname(left, right):
+        if right is None:
+            return "page_%0*d.png" % (args.pad, left)
+        return "page_%0*d-%0*d.png" % (args.pad, left, args.pad, right)
 
     if args.dry_run:
-        print("将截取 %d 屏：%s … %s" % (
-            screens,
-            "%0*d-%0*d" % (args.pad, pages[0][0], args.pad, pages[0][1]),
-            "%0*d-%0*d" % (args.pad, pages[-1][0], args.pad, pages[-1][1]),
-        ))
+        print("将截取 %d 屏（%s 模式）：%s … %s" % (
+            screens, args.mode, fname(*pages[0]), fname(*pages[-1])))
         return
 
     Quartz, NSWorkspace = load_quartz()
@@ -186,32 +203,42 @@ def main():
     import tempfile
     tmp_raw = os.path.join(tempfile.gettempdir(), "weread_raw_capture.png")
 
-    crop_boxes, files = [], []
+    crop_boxes, files, hashes, warnings = [], [], [], []
+    prev_hash = None
     for left, right in pages:
-        subprocess.run(["screencapture", "-l", str(window_id), "-x", tmp_raw], check=True)
-        if not os.path.exists(tmp_raw) or os.path.getsize(tmp_raw) == 0:
-            raise SystemExit("screencapture 未生成有效截图：%s" % tmp_raw)
-        out = os.path.join(args.out, "page_%0*d-%0*d.png" % (
-            args.pad, left, args.pad, right))
+        out = os.path.join(args.out, fname(left, right))
+        if args.resume and os.path.exists(out) and os.path.getsize(out) > 0:
+            files.append(os.path.basename(out))
+            print("skip %s（--resume）" % out)
+        else:
+            subprocess.run(["screencapture", "-l", str(window_id), "-x", tmp_raw], check=True)
+            if not os.path.exists(tmp_raw) or os.path.getsize(tmp_raw) == 0:
+                raise SystemExit("screencapture 未生成有效截图：%s" % tmp_raw)
 
-        box = None
-        if args.crop == "auto":
-            box = detect_content_box(tmp_raw)
-        elif args.crop != "none":
-            try:
-                x, y, w, h = (int(v) for v in args.crop.split(","))
-                box = (x, y, w, h)
-            except ValueError:
-                ap.error("--crop 格式应为 x,y,w,h，如 41,41,1868,2622")
+            box = None
+            if args.crop == "auto":
+                box = detect_content_box(tmp_raw)
+            elif args.crop != "none":
+                try:
+                    x, y, w, h = (int(v) for v in args.crop.split(","))
+                    box = (x, y, w, h)
+                except ValueError:
+                    ap.error("--crop 格式应为 x,y,w,h，如 41,41,1868,2622")
 
-        im = Image.open(tmp_raw)
-        if box:
-            im = im.crop((box[0], box[1], box[0] + box[2], box[1] + box[3]))
-            crop_boxes.append(list(box))
-        im.save(out)
-        os.remove(tmp_raw)
-        files.append(os.path.basename(out))
-        print("captured %s" % out)
+            im = Image.open(tmp_raw)
+            if box:
+                im = im.crop((box[0], box[1], box[0] + box[2], box[1] + box[3]))
+                crop_boxes.append(list(box))
+            im.save(out)
+            os.remove(tmp_raw)
+            files.append(os.path.basename(out))
+            h = _ahash(out)
+            hashes.append({"file": os.path.basename(out), "ahash": h})
+            if prev_hash and h == prev_hash:
+                warnings.append("%s 与上一屏画面完全相同：翻页可能没生效（窗口未前置/按键被丢弃）"
+                                % os.path.basename(out))
+            prev_hash = h
+            print("captured %s" % out)
         if (left, right) != pages[-1]:
             key(Quartz, KEY_RIGHT)
             time.sleep(args.delay)
@@ -220,12 +247,16 @@ def main():
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "app": args.app_name,
         "window_id": window_id,
+        "mode": args.mode,
         "start": args.start,
         "screens": screens,
         "rewind": args.rewind,
+        "resume": bool(args.resume),
         "crop": args.crop,
         "crop_boxes": crop_boxes,
         "files": files,
+        "hashes": hashes,
+        "warnings": warnings,
         "note": "文件名为预期页码，须用 weread_pipeline.py page-numbers 复核",
     }
     with open(os.path.join(args.out, "capture.json"), "w", encoding="utf-8") as f:

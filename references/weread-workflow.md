@@ -1,9 +1,21 @@
-# 微信读书章节 → 笔记 → Anki：工作流与踩坑
+# 微信读书章节 → 解读 → Anki：工作流与踩坑
 
 > 本文是轨道 C 的详细参考。SKILL.md 只保留入口与命令，具体判定规则、参数选择、故障处置看这里。
-> 经验来自两次完整实战：第 1 章（12 屏 / 第 10–32 页）与第 3 章（16 屏 / 第 54–84 页）。
+> 经验来自四次实战：第 1 章（12 屏 / 第 10–32 页）、第 3 章（16 屏 / 第 54–84 页）、
+> 第 4 章（10 屏 / 第 79–98 页），以及「只给导出笔记」的一次完整出卡。
 
 ## 1. 适用范围与前置条件
+
+**先选入口，再决定要不要动 GUI**：
+
+| 入口 | 素材 | 前置 | 动作 |
+|---|---|---|---|
+| A 笔记导出（默认） | 微信读书「笔记/划线/想法」导出 txt/md | 无 | `weread_notes.py` → A1 |
+| B 截图包 | 已有 `pages/page_*.png` | 无 | 从 C2 开始 |
+| C PDF/EPUB | 用户自有文件 | 无 | A1 `ingest_source.py` |
+| D GUI 截图 | 客户端 + 屏幕录制/辅助功能权限 | macOS + pyobjc + Swift | C1 `weread_capture.py` |
+
+D 入口的环境要求：
 
 | 项 | 要求 |
 |---|---|
@@ -21,19 +33,24 @@ python3 -c "import Quartz, AppKit, PIL; print('gui deps ok')"
 swiftc --version | head -1
 ```
 
+> 环境不支持 GUI 时**立刻改走 A/B/C**，不要反复重试客户端操作。
+
 ## 2. 与轨道 A 的衔接
 
-轨道 C 只做「把书页变成可整理文本 + 截图」，语义整理仍由模型完成；整理成 Markdown 后**自动接回轨道 A1–A7**：
+轨道 C 只做「把书变成可整理原文 + 章节地图 + 解读笔记」，语义拆点仍由模型完成；整理成 Markdown 后**自动接回轨道 A1–A7**：
 
 ```text
-C0 定位章节 → C1 逐屏截图 → C2 拆分/OCR/页码复核 → C3 整理 Markdown
-    → C3.5 裁图配图（weread_figures.py，提升配图比例）
+C0 选入口（A 笔记导出 / B 截图包 / C PDF / D GUI）
+    → C0.5 章节地图（weread_map.py）
+    → C1 逐屏截图（仅 D）→ C2 拆分/OCR/页码复核 → C3 整理 Markdown
+    → C3.5 配图（书中图 --detect / 自绘图 concept_diagram）
+    → C4 解读笔记（全书解读稿 + 章节精读）
     → A1 ingest_source → A2 plan_cards split → A3 atoms → A4 merge
-    → A5 check_cards → A6 build_apkg + verify_apkg + preview
+    → A5 check_cards（--profile book --quote-source）→ A6 build_apkg + verify + preview
     → A7 可选导入 Anki（导入后内容级校验，退出码 5 即内容不符）
 ```
 
-用户说「读取第 X 章并输出 Anki 笔记」时，**C3 之后不要停下来问**，直接继续 C3.5 与 A1–A7 完成制卡。
+用户说「读取第 X 章并输出 Anki 笔记」时，**C3 之后不要停下来问**，直接继续 C3.5、C4 与 A1–A7 完成制卡。
 
 A7 的导入不是「双击完事」：`--import` 会逐条比对包内字段与本机笔记、检查模型 CSS 是否含共享排版规范、图片是否落到 `collection.media`。章节包配图多、模板刚改过，**只查张数最容易漏掉「图是破的 / 还是居中」**。重制包后重导要再跑一次 `--check-only` 复核；本机同 id 旧模型没被覆盖 CSS 时加 `--sync-styling`。导入前先用 `findNotes` 按内容关键词确认本机是否真的已有这批卡（换过配置档或清空过牌组时，凭上次会话记忆判断「会翻倍」是错的）。
 
@@ -55,18 +72,41 @@ A7 的导入不是「双击完事」：`--import` 会逐条比对包内字段与
 5. 用**全尺寸缩小图**逐张确认边界屏：正文最后一屏 vs 下一章扉页。典型特征是「整页只有一个大标题的绿色扉页」。
 6. 删除越界截图后，**重跑 pipeline**（旧 text/text2 必须清掉，否则会混进已删页的文本）。
 
-`page-map.json` 的判定规则：
+`page-map.json` 的判定规则（2026-12 收紧，旧版「底部条出现该数字就算命中」会假通过）：
 
-- `left_ok`：左页码 OCR 命中；
-- `right_ok`：右页码 OCR 命中；
+- `left_ok`：左页码只从左半页底部条取数；`right_ok`：右页码只从右半页底部条取数；
+- 整屏同时 OCR 到成对的 `N/N+1` 也算通过（书页排版把两个页码印在一起时）；
+- 出现不属于本屏的页码 → 记入 `mismatch_pairs`，`confidence=low`；`ok=false`；
 - `right_absent_chapter_title`：右页读不到页码，但右页上半部 OCR 到 `Chapter N` / `第 N 章` / `本章小结`，视为**扉页合理缺页**，不算异常；
-- `ok=true` 才说明页码连续可信；`warnings` 非空时必须用增强截图人工复核，不要直接删页。
+- 还会比对全书首末页与文件名区间，不一致时额外告警（多是混进了别的书或另一版本）；
+- `ok=true` 才说明页码连续可信；`warnings` 非空时必须用增强截图人工复核，不要直接删页；批量流程加 `--strict`，有异常直接退出码 2 阻断。
 
 ## 4. 逐步操作
 
-### C0 定位
+### C0 选入口 + 定位
 
-用桌面控制能力列出窗口，找到微信读书的 window id 与当前页码。若当前不在目标章节，用 `--rewind N` 回翻 N 屏（每次 2 页）到扉页，或用 `--start` 直接指定从哪一屏开始截。
+1. 先看用户手上有什么：导出笔记 → 走 A；已有截图 → 走 B；PDF/EPUB → 走 C；什么都没有且 GUI 可用 → 走 D。
+2. 入口 A：
+
+```bash
+python3 $SKILL_DIR/scripts/weread_notes.py --in ~/Downloads/笔记.txt --book "《思考，快与慢》" --out "$OUT"
+```
+
+解析器容错：`《书名》` 行归 meta、含句读的长句不误判成标题、`位置 3456`（阅读进度偏移）不当页码。产出 `source/<书名>.md`（划线转 `> 原文`、想法转 `> **我的批注**`）与 `<书名>.book.json`（章/划线/想法/字数/页码/`est_cards`）。解析后**先看 `book-map.md` 的章数与预估卡量**，与用户预期差太多说明导出格式变了，对照原文件调解析再往下走。
+3. 入口 B：直接把 `pages/` 交给 C2。
+4. 入口 D：用桌面控制能力列出窗口，找到微信读书的 window id 与当前页码；不在目标章节时 `--rewind N` 回翻 N 屏到扉页，或直接用 `--start`。
+
+### C0.5 章节地图
+
+```bash
+python3 $SKILL_DIR/scripts/weread_map.py --notes "$OUT/source/<书名>.book.json" --out "$OUT"
+python3 $SKILL_DIR/scripts/weread_map.py --chunks "$OUT/ingest/chunks.json" --book "<书名>" --out "$OUT"
+python3 $SKILL_DIR/scripts/weread_map.py --notes ... --merge "$OUT/book-map.json" --set-status 3=已出卡
+```
+
+- 对齐主键 = 章序号 + 规范化章名；页码只作辅助（`--merge` 时页码变了只告警、保留旧值）。
+- `book-map.md` 是给用户看的总览：章 → 页范围 / 屏数 / 预估卡量 / 状态（未开始 / 取原文中 / 已出卡）。
+- 有地图后按章推进：一章一个子牌组，出一章勾一章，避免「18 屏截完才发现第 4 章漏了」。
 
 ### C1 截图
 
@@ -80,13 +120,21 @@ python3 $SKILL_DIR/scripts/weread_capture.py \
 - 缺省自动探测窗口 id；探测不到就用 `list_apps` 查到后传 `--window-id`。
 - `--crop auto` 自动检测四周黑边；深色主题或检测异常时显式给 `--crop x,y,w,h`（第 1 章实测 `41,41,1868,2622`，含义 x,y,宽,高）。
 - `--dry-run` 先打印将截哪些屏，确认页码换算无误再真跑。
+- 单页 / 滚动模式加 `--mode single`（文件名为 `page_%03d.png`，步长 1 页）。
+- 中途被打断后用 `--resume`：已存在且非空的截图跳过标题（仍按一次右键保持翻页节奏），窗口必须仍停在 `--start` 那一屏。
+- `capture.json` 记录每屏 `ahash`，相邻帧完全相同会写 warning「翻页可能没生效」——先确认窗口焦点，再重截该段。
 - 截图文件名是**预期页码**，不是实测页码；必须走 C2 复核。
 
 ### C2 拆分 + OCR + 页码复核 + 汇总
 
 ```bash
-python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT"
+python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT" [--clean] [--strict]
+python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT" --split-mode single   # 单页截图
 ```
+
+- 拆分默认 `--split-mode gutter`：在中央 18% 区间找最暗列作为中缝，避免正文贴缝被切掉半个字；找不到明显暗列才回退中点。
+- `--clean` 在 `all` 之前清掉 `text/`、`text2/`、`all_raw.txt`，避免删页后旧文本残留。
+- `--strict` 有页码异常直接退出码 2，适合批处理；人盯的场合可以先跑不带 strict 的版本看告警。
 
 产出：
 
@@ -118,27 +166,71 @@ done
 - **OCR 必人工校对**：行尾断字、形近字（如「扌术」= 技术）、专有名词、URI、人名。图片与代码块以原始截图为准。
 - 清理中间文件（text/、text2/、all_raw.txt、临时 png）后再交付，但保留 `pages/` 与 `page-map.json`。
 
-### C3.5 裁图配图（章节类必做）
+### C3.5 配图：书中图重排 + 知识点自绘图
 
-章节里的图/表/代码块不挂到卡片，Anki 就只剩纯文字；整屏截图直接挂也不行（字太小、大半是无关正文）。用 `weread_figures.py` 从 `pages/` 裁出图示：
+章节里的图/表/代码块不挂到卡片，Anki 就只剩纯文字；整屏截图直接挂也不行（字太小、大半是无关正文）。分两条路：**书中图裁出来**，**书中没有但看图才懂的自己画**。
+
+**① 书中图：先自动检测，再人工勾选**
 
 ```bash
-# 1) 写 figures.json
+python3 $SKILL_DIR/scripts/weread_figures.py --detect --workdir "$OUT"
+```
+
+做法：用 `weread_ocr.py --json` 拿所有文字框当掩膜，把文字挖掉后剩下的连通墨迹块当候选图区，再按背景色众数剔空白。产出 `figures.candidates.json` + `figs/_review/candidates.png`。
+
+- `--detect` 是启发式，**必须打开 candidates.png 勾选**：整页图版、双栏图表、空白页噪声都会进来。
+- 跨中缝的流程图 / 表格 → `half: "LR"`（左右半页同 y 区间拼接，自动按 gutter 对齐）；整页图版 → `half: "full"`。
+- 表格与代码块**不截图**：优先按 OCR + 原图重建成卡内 HTML 表格 / 代码块，手机可横滑、可搜索、可复制；只有版式复杂到重建失真时才退化为图。
+
+```bash
+# 2) 勾选后写 figures.json
 #    {"chapter":"第3章 …","pages_dir":"pages","figs_dir":"figs","cards":"cards.json",
 #     "figures":[{"name":"fig3-1-wsd.png","page":"page_056-057.png","half":"R",
 #                 "box":[0.03,0.11,0.99,0.63],"caption":"图3-1 多义词消歧六段流程",
 #                 "scale":1.6,"cards":[4,5,6]}]}
 python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --preview
-# 2) 看 figs/_contact.png 复核：图注/表格边线被切 → 调 box 重跑
+# 3) 看 figs/_review/contact.png 复核：图注被切/表格边线丢 → 调 box 重跑
 python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --apply
 ```
 
 - `half: L` = 文件名里的前一页，`R` = 后一页；`box` 用相对比例 `[x0,y0,x1,y1]`，跨章可复用。
-- 裁图只留图本身 + 图注；表格/代码块放大 1.7–2.0×，脚本做轻度 autocontrast + 锐化。
+- 裁后宽度 <800px 会标 `low_res` 并自动放大：应放大窗口字号重截该屏，别硬用糊图。
+- `--apply` **默认保留**卡片已有 `image`（自绘图不会被抹），先写 `cards.pre-figures.json`，再写一份 `cards.pre-figures-<时间戳>.json`；整批替换必须显式 `--replace`；卡号越界直接退出、不落盘。
+- 写回时补 `image_origin="book"` 与 `image_page`，并更新 `figs/figure-map.json`。
 - 图注要写清图里的步骤/维度/数值（如「图3-2 四步流程：逻辑推理→一致性检查→完备性评估→不确定性处理」），别写「示意图」。
-- 同一张图最多挂 3 张卡且问法不同；`figure-map.json` 记录来源页、图注、挂卡号与 `ratio`，改版按它回改。
-- 目标配图比例 20–35%，`check_cards.py` 默认下限 15%、上限 45%；本次第 3 章 17/56=30.4%、第 4 章 17/59=28.8%。
-- **挑图靠放大看原半页，别靠缩略图**：第 3 章曾用缩略图误判 82/83 为 92/93，多截 11 张。
+- 同一张图最多挂 3 张卡且问法不同；目标比例见第 7 节。
+
+**② 自绘图：书中没有、但看图才懂**
+
+```bash
+cat > "$OUT/figs/rag-flow.json" <<'JSON'
+{"type":"flow","title":"RAG 四段",
+ "nodes":[{"id":"a","label":"问题改写"},{"id":"b","label":"向量召回"},
+          {"id":"c","label":"重排"},{"id":"d","label":"生成并引用"}],
+ "edges":[["a","b"],["b","c"],["c","d"]]}
+JSON
+python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
+  --out "$OUT/figs/自绘-rag四段.png"
+python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
+  --out "$OUT/figs/自绘-rag四段.png" --attach "$OUT/gen/cards.json" --cards 3,7 \
+  --caption "自绘：四段流程，先看箭头再看第二步输入"
+```
+
+- 五种图型：`flow`（机制/步骤）、`tree`（分类/层级）、`compare`（≤3 列对照）、`chain`（论证链，反驳边红色虚线）、`timeline`（时间演化）。
+- **手机优先是硬要求**：默认竖排（TB）、宽 ≤1080px、节点 ≤12、节点标题 ≤14 字自动折行、边标签 ≤10 字、节点 16pt / 注释 11pt / 边 12pt；`--min-width 900` 时不足自动提高 dpi（上限 600）重渲染，宽度超 1080 告警。
+- **出图必须打开看**：中文有方框（字体回退失败）、文字被节点裁掉、箭头交叉难读——按告警拆图或换图型，不要直接挂卡。
+- `--attach` 写 `image` / `image_caption` / `image_origin="self"`，并自动给图注加「自绘：」前缀；元数据写 `<spec>.diagram.json`（不覆盖用户 spec）。
+- 自绘图只能画**解释性结构**（流程、层级、对比、论证、时间线），不做装饰插画、不生成「看起来像照片」的示意图冒充原书插图。
+
+### C4 解读笔记（全书 + 章节）
+
+方法论见 `references/weread-interpretation.md`，模板见 `templates/解读笔记.md`、`templates/章节精读.md`。
+
+- **全书层**：一句话主张 / 作者在反对谁 / 三条主线 / 论证骨架（前提→结论→最脆一环）/ 我的反驳 / 章节地图链接。
+- **章节层**：主线句、3–8 条关键命题、≤3 段原文摘录、至少 1 张图（书中裁图或自绘）、我的批注、本章判据表（能否用自己的话复述、能否举反例、能否说出边界）。
+- **六类解读知识点**：主张、论证链、概念、案例、前提假设、边界反例。只出定义卡＝没读到论证，每章至少 1 张主张卡 + 1 张前提假设卡。
+- **三条底线**：转述为主、短引用 ≤80 字且每卡 ≤1 处、不编造原文与页码；原文归档只在本机。
+- 卡内 `layer` 标 `source` / `read` / `mine`；`source` 格式 `书名 §03 章名 §3.2 小节（p.56）`，页码缺失可省。
 
 ## 5. OCR 质量与校对清单
 
@@ -166,6 +258,16 @@ python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --apply
 | OCR 中文乱码/空 | Vision 未编译或图片太小 | 看 `weread_ocr.py` 的编译日志；小图用 `--scale 3` |
 | 图片引用 MISSING | 文件名位数不一致（2 位 vs 3 位） | 统一 `--pad 3`，并逐个修 markdown 引用 |
 | 卡包卡片数 > 笔记数 | cloze 多空号按 `c1…cN` 拆卡 | Anki 正常行为，解包核对即可 |
+| 页码复核 ok=true 却装错了章 | 旧版把底部条上任何数字都算命中 | 已修：左右分条 + 成对 `N/N+1`；`mismatch_pairs` 出现即人看增强图，必要加 `--strict` |
+| `--apply` 后自绘图消失 | 旧版默认清 `image` | 已修：默认保留 + 两份备份；替换要 `--replace` |
+| `--apply` 报卡号越界 | figures.json 的 `cards` 是 1-based，超了卡数 | 脚本会先全量校验再落盘，改 figures.json 重跑，不会写出半成品 |
+| 跨中缝的流程图裁成两半 | 只按 L 或 R 裁 | `half: "LR"`；中缝位置由 gutter 检测，拼接后检查中线是否跳行 |
+| `--detect` 候选一堆整页/空白 | 启发式按墨迹连通块，图版页会被整片选中 | 看 `figs/_review/candidates.png` 人工勾选；整页用 `full`，其余手写 `box` |
+| 裁出的图糊、字看不清 | 原屏字号小，裁后宽 <800px | 出现 `low_res` 就放大窗口字号重截该屏，不要放大糊图凑数 |
+| 自绘图手机上字小/超出屏幕 | 横版、节点过多、字号被挤 | `concept_diagram.py` 默认竖排 ≤1080px；按告警拆成两张图 |
+| 自绘图中文变方框 | 字体回退失败 | 脚本按 `Hiragino Sans GB / Songti / STHeiti` 回退；本机无 PingFang.ttc，别写死 |
+| `check_cards` 报 `quote_not_verbatim` | 引号里的句子被改写或截断跨段 | 回原文找连续片段；跨段就换位置或改成纯转述 |
+| 解读全成摘抄卡 | 只做「定义→解释」，没碰论证 | 按六类知识点补主张/前提/边界；见 `references/weread-interpretation.md` |
 
 ## 7. 实战参考数据
 
@@ -176,6 +278,15 @@ python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --apply
 | 第 4 章 | 79/80 | 97/98（右页为 4.6 小结） | 10 | 10 张 | 20 单页 | 59 笔记 / 64 卡 | 10 图 / 17 卡（28.8%） |
 
 第 3 章曾因缩略图误读页码多截到 124/125，最终靠 OCR 页码条确认真实边界为 84/85 并删除 11 张越界图——这是最值得复用的教训。
+
+配图与校验口径（2026-12 起）：
+
+| 场景 | 配图下限/上限 | 校验命令 |
+|---|---|---|
+| 技术文档 / 教材章节 | 20% / 35% | `check_cards.py --cards …`（默认 15%/45%） |
+| 书籍解读（`--profile book`） | 20% / 50%，建议 25–40% | `check_cards.py --cards … --profile book --quote-source source/` |
+
+`--profile book` 同时启用引用逐字核对（`quote_not_verbatim` / `quote_too_long` / `quote_too_many`）、`layer` 必填检查（有「我认为/我觉得」等评价措辞却缺 layer 会报 `layer_missing`）、`image_origin` 与 `figs/figure-map.json` 交叉校验（`self` 图注必须以「自绘」开头）。
 
 第 4 章则暴露了裁剪框与路径两处坑（见第 6 节）：窗口从竖屏变横屏后沿用旧裁剪框导致页码被裁没，且 screencapture 写中文路径静默失败。教训是**每章开截前先确认窗口尺寸、用 auto 裁剪、脚本内截图一律走 /tmp**。
 
