@@ -1,10 +1,10 @@
 # anki-card-generator
 
-把文档、文件夹、网页文章或**微信读书章节**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
+把文档、文件夹、网页文章、**代码工程**或**微信读书章节**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
 问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；支持按需配图与图片点击放大；
 工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图（graphviz，paper 配色）。
 
-三条轨道：A 文档/网页拆点、B 本机牌组续写、**C 微信读书章节 → 截图 → OCR → 章节 Markdown → 自动出卡（仅 macOS）**。
+四条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、B 本机牌组续写、**C 微信读书章节 → 截图 → OCR → 章节 Markdown → 自动出卡（仅 macOS）**。
 
 ## 安装
 
@@ -66,14 +66,31 @@ python3 scripts/weread_figures.py --spec $OUT/figures.json --apply      # 挂图
 
 关键口径：页码复核以 `page-map.json` 为准，章节边界禁止用拼图缩略图肉眼判断；章节笔记要走 C3.5 裁图补配图（目标 20–35%），问题/答案左对齐、编号一行一条由 `card_format.py` + `_align.css` 自动保证。详见 `references/weread-workflow.md`。
 
+代码工程解读（轨道 D，详见 `references/code-interpretation.md`）：
+
+```bash
+# 侦察模块/接口/表/任务/页面线索（正则启发，需回源码复核）
+python3 scripts/code_scan.py --root /path/to/repo --theme "<主题>"
+# 生成解读笔记骨架（business 默认；tech 技术精讲 / inventory 资产盘点）
+python3 scripts/interpret_init.py --root /path/to/repo --theme "<主题>" \
+  --mode business --code-map <root>/anki/<主题>/gen/code-map.json
+# 补完「解读笔记/」后：ingest 笔记 → 写 atoms（source/refs 指代码）→ merge/check
+python3 scripts/check_cards.py --cards <主题目录>/gen/cards.json \
+  --chunks <主题目录>/ingest/chunks.json \
+  --code-root /path/to/repo --code-map <主题目录>/gen/code-map.json
+python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲突的 deck_id 段
+```
+
+按模块建议拆套/`父::模块` 子牌组（单模块预估 ≥10 卡或 ≥3000 行或 ≥12 接口；整套 45–80 张、>80 或多业务域拆多套），结论需用户确认；`check_cards` 校验代码文件真实存在、行号不越界、建议模块是否有卡覆盖。
+
 ## 目录
 
-- `SKILL.md`：工作流、排版口径、故障处置（含轨道 C 入口）
-- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，微信读书截图/OCR/流水线，以及**章节裁图配图（weread_figures.py）**与**统一排版（card_format.py）**
+- `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D 入口）
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）**，微信读书截图/OCR/流水线，以及**章节裁图配图（weread_figures.py）**与**统一排版（card_format.py）**
 - `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
-- `references/`：卡片笔记法、格式矩阵、微信读书工作流与踩坑
+- `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、微信读书工作流与踩坑
 - `docs/`：历次升级说明
 
 ## 依赖

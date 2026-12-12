@@ -12,7 +12,7 @@
 | 权限 | 屏幕录制 + 辅助功能均已授予；`osascript System Events` 在本环境常被拦截，不要依赖 |
 | Python | `pyobjc-framework-Quartz`、`pyobjc-framework-Cocoa`、`Pillow` |
 | Swift | `swiftc` 可用（Vision OCR 首次运行自动编译并缓存到 `~/.cache/anki-card-generator/`） |
-| 输出 | 一个独立任务目录，如 `/Users/lilin/我的待办/anki笔记/微信读书-第3章/` |
+| 输出 | 一个独立任务目录，如 `/Users/lilin/我的待办/Soft/anki笔记/微信读书-第3章/` |
 
 前置自检：
 

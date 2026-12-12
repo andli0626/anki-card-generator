@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书场景：「读取微信读书第 X 章/指定页 → 输出章节笔记 → 自动出 Anki」通过 GUI 逐屏截图、Vision OCR、页码复核生成 Markdown，再无缝续接轨道 A 完成制卡。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索，`interpret_init.py` 生成解读笔记、模块详解、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书场景：「读取微信读书第 X 章/指定页 → 输出章节笔记 → 自动出 Anki」通过 GUI 逐屏截图、Vision OCR、页码复核生成 Markdown，再无缝续接轨道 A 完成制卡。
 ---
 
 # Anki 卡片生成
@@ -41,12 +41,13 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 - 改了 `default_style` 即改本机所有后续出卡的默认样式；单任务要临时换样式仍可用 `--style` 覆盖。
 - `card_format.default_style()` 负责读取并校验取值，非法值一律回退 paper。
 
-两条轨道，先判断再动手：
+主要轨道与场景，先判断再动手：
 
 | 轨道 | 何时用 | 产物 |
 |---|---|---|
 | **A. 文档拆点（默认）** | 给一篇文档/一个文件夹，要笔记 + 新卡 | 摄取报告 + 分批任务包 + cards.json + 康奈尔笔记 + Obsidian 双链 + apkg + 总表 |
-| B. 仓库续写 | 代码精讲、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
+| **D. 代码工程解读** | 给一个真实项目/代码仓库目录，要业务模块精讲、承接二开、技术实现精讲或资产盘点 | code-map 侦察 + 解读笔记（含 file:line 证据）+ 模块拆套/子牌组 + 两字段卡 + apkg/总表（见下文「轨道 D」与 `references/code-interpretation.md`） |
+| B. 仓库续写 | 框架/源码教学型代码走读、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 固定 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
 | **C. 微信读书章节（macOS）** | 用户说「读取微信读书第 X 章 / 指定页，输出笔记和 Anki」 | 逐屏截图 + Vision OCR + 页码复核 + 章节 Markdown + **续接轨道 A 出卡** |
 
 脚本一律用 `python3` 执行，依赖由脚本自行准备，不要手写 `PYTHONPATH` 或改系统 Python。
@@ -197,7 +198,7 @@ atoms 也可逐卡覆盖归属：`"deck": "父::指定子牌组全名"`（最高
 python3 $SKILL_DIR/scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
 ```
 
-查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。多子牌组时另查：卡级 `deck` 必须在顶层 `decks` 清单或等于父牌组（`deck_not_declared`，硬错误）、子牌组建议 `::` 分层；总量 ≥20 时某子牌组仅 1–3 张给 `subdeck_too_fragmented` 警告（建议并回上一级，不阻断）。结果里的 `decks.cards_by_deck` 是各牌组张数（父级无 `deck` 字段的卡计入父名）。`problems` 非空即退出码 1，修完再跑。
+查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。多子牌组时另查：卡级 `deck` 必须在顶层 `decks` 清单或等于父牌组（`deck_not_declared`，硬错误）、子牌组建议 `::` 分层；总量 ≥20 时某子牌组仅 1–3 张给 `subdeck_too_fragmented` 警告（建议并回上一级，不阻断）。结果里的 `decks.cards_by_deck` 是各牌组张数（父级无 `deck` 字段的卡计入父名）。代码解读轨道可加 `--code-root <工程根> --code-map gen/code-map.json`：校验卡 `source`/`refs` 里的代码文件真实存在（`code_source_missing`、行号越界 `code_line_out_of_range`，均为警告），并按模块统计溯源卡数，对建议覆盖却 0 卡的模块报 `module_no_cards`；结果在 `code` 字段。`problems` 非空即退出码 1，修完再跑。
 
 ### A6. 出包 + 预览 + 交付（脚本）
 
@@ -361,6 +362,48 @@ python3 $SKILL_DIR/scripts/weread_figures.py --spec $OUT/figures.json --apply
 - **手机阅读不横向溢出**（`_align.css` 全局，五套样式共用）：长 URL/英文串 `overflow-wrap:anywhere` 自动断行；宽表格与代码块在卡内横向滑动（`display:block;overflow-x:auto`），不把整页撑宽、不把字号压成蚂蚁；图片/视频/ SVG 不超过卡宽，超宽截图可横滑查看；点图放大上限提到 `96vw/92vh`（密字截图尽量占满屏）；`≤480px` 时按刘海/手势条加 `env(safe-area-inset-*)` 安全区、表格字号与内边距收紧。预览 HTML 同样带 viewport 与手机头部（搜索框 16px 防 iOS 自动放大）。
 - 换样式只换 CSS 与模板，这套规范始终拼在末尾，不会被五套样式覆盖；不要在字段里再手写 `text-align` / `align="center"`。
 
+## 轨道 D：代码工程解读 → 解读笔记 + Anki
+
+给的是**真实业务工程/多模块仓库目录**、诉求是「解读这个项目、业务模块精讲、快速承接二开、技术实现盘点」时走这里。完整方法论（D0–D7、读码路径、拆套阈值、atoms 写法、维护更新）在 **`references/code-interpretation.md`**，执行前读一遍。与轨道 B 的分工：框架教学型、要固定六段式结构的代码走读用 B；业务工程的模块/链路/数据/接口/坑与可维护解读笔记用 D。
+
+最小流程：
+
+```bash
+# 1) 侦察：构建形态、模块规模、接口/表/任务/页面线索（正则启发，需回源码复核）
+python3 $SKILL_DIR/scripts/code_scan.py --root /path/to/repo --theme "<主题>"
+#    默认产物在 <root>/anki/<主题>/gen/code-map.{json,md}，可用 --out 改
+
+# 2) 生成解读笔记骨架（business 默认；另有 tech/inventory）
+python3 $SKILL_DIR/scripts/interpret_init.py --root /path/to/repo --theme "<主题>" \
+  --mode business --code-map <主题目录>/gen/code-map.json
+#    已存在的笔记默认保留，--force 才重写；使用说明.md 永不覆盖
+
+# 3) 沿 Controller→Service→Mapper、前端路由→API 读码，补「解读笔记/」，结论带 file:line；
+#    有目录/章节的笔记用 chapters 检测，模块大（est≥10/loc≥3000/接口≥12）建议子牌组，
+#    总量 >80 或多业务域建议拆多套；拆法先与用户确认。
+
+# 4) 解读笔记作为 chunks 来源（--out 传主题目录，自动生成 ingest/chunks.json）；
+#    在 plan/atoms/ 写原子（source/refs 指向真实代码），merge 的 --out 同样传主题目录（自动写 gen/cards.json）
+python3 $SKILL_DIR/scripts/ingest_source.py --in <主题目录>/解读笔记 --out <主题目录>
+python3 $SKILL_DIR/scripts/plan_cards.py merge \
+  --chunks <主题目录>/ingest/chunks.json --atoms <主题目录>/plan/atoms/*.json \
+  --out <主题目录> --deck "<父牌组>" --deck-id <id_alloc 分配> \
+  --style paper --subdeck none   # 有清晰章节且用户同意时用 chapter
+
+# 5) 校验（含代码溯源/模块覆盖）→ 出包/验证/预览，同 A5–A6
+python3 $SKILL_DIR/scripts/check_cards.py --cards <主题目录>/gen/cards.json \
+  --chunks <主题目录>/ingest/chunks.json \
+  --code-root /path/to/repo --code-map <主题目录>/gen/code-map.json
+```
+
+注意：
+
+- 自动扫描只填**事实线索**（路径、接口、表名、行数）；业务规则、状态机、异常分支必须读码确认，不确定写「待确认（file:line）」，禁止类名机翻。
+- 每个关键结论/卡背面标代码出处；`source` 可写 `相对路径:行号`，`refs` 可给 `{path,line_start,line_end,symbol}`，merge 会透传进 `cards.json`。
+- 大仓一期只做 3–6 个核心模块、45–80 张卡；每模块 12–20 张，过小模块并入总览。
+- 产物默认落 `<代码根>/anki/<主题>/`；在 anki 笔记仓库内则落 `10-牌组/<分类>/`（业务承接默认 `06-业务与解决方案`），并写 `使用说明.md`（结构、口径、学习顺序、更新命令）。
+- 新专题用 `python3 $SKILL_DIR/scripts/id_alloc.py --root <牌组根> [--subs N]` 分配/校验 deck_id 段，避免复制旧 `deck.json` 撞号；该脚本只读不改。
+
 ## 轨道 B：已有牌组续写 / 代码精讲（第 6–12 节）
 
 下面是原有五步流程，适用于「按我现有牌组风格续写」「代码精讲成套出卡」。
@@ -440,7 +483,8 @@ python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/test.json --out $OUT/�
 
 - `group` 可选，用于预览分组；不给就取第一个标签。**多子牌组时预览优先按卡级 `deck` 的叶子名聚合。**
 - `decks` 可选：子牌组清单（稳定 `id` + 全名）；每张卡可用 `deck`（完整 `::` 名）路由，**父级卡不写 `deck` 字段**。没有任何卡级 `deck` 时就是旧的单牌组格式，guid 计算与旧版完全一致。
-- `deck_id` / `model.id` 必须稳定：同 id 重复导入是更新，不会长出新类型或新牌组；子 deck id 由 merge 分配并记录在 `gen/deck.json`，重跑复用。
+- `source` 默认由 chunk 的文件与标题生成；代码解读轨道可在 atom 里给 `source`（如 `OrderServiceImpl.java:128`）覆盖，并可带 `refs: [{path,line_start,line_end,symbol}]` 结构化出处，merge 原样透传，供 `check_cards --code-root` 校验。
+- `deck_id` / `model.id` 必须稳定：同 id 重复导入是更新，不会长出新类型或新牌组；子 deck id 由 merge 分配并记录在 `gen/deck.json`，重跑复用。新专题可用 `id_alloc.py` 扫描整个牌组目录，只读给出不冲突的父/子 ID 建议段。
 - 已有牌组续写：复用上次的 `deck` 与 `deck_id`，否则会分裂成两个同名不同 id 的牌组。**已导入的单牌组不要直接改拆 `::` 子牌组**（牌组名变 → guid 变 → 被识别为新卡），先在 Anki 内迁移，详见 A4 红线。
 
 ### 图片与音频写法
@@ -564,7 +608,7 @@ PY
 
 ## 6. 仓库模式：目录、命名与备份
 
-适用：要长期维护、按技术栈成套出卡、并入本机 `~/我的待办/anki笔记`。
+适用：要长期维护、按技术栈成套出卡、并入本机 `~/我的待办/Soft/anki笔记`。
 
 ```text
 anki笔记/
@@ -703,6 +747,8 @@ if (!data) return</code></pre>
 
 规则：
 - 子牌组 id 与模型 id 都必须是稳定正整数，同一套内唯一；重复导入靠 id 归并。
+- 新专题先跑 `python3 scripts/id_alloc.py --root <牌组根或仓库根> --subs <预计子牌组数>`：递归汇总 `cards.json`/`deck*.json` 已用 ID，输出空闲的父 ID 与 `父+100` 起的子 ID 段；给 `--base` 时做冲突校验（有冲突退出码 1）。脚本只建议、不改文件。
+- `1800000000200`（问答模型）、`1800000000202`（填空模型）为当前默认共用模型 ID；字段结构兼容时不要每专题新造模型。
 - 模型名带主题：`<主题>·代码精讲（<框架>）·问答` / `·填空`，避免导入后出现一堆同名类型。
 - 续写既有牌组：复用原 deck id / model id，只加笔记，不新建。
 
@@ -737,6 +783,8 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 
 ## 12. 新增一套代码精讲牌组：照做清单
 
+> 本节是轨道 B（固定六段式框架教学）的清单。**解读真实业务工程/多模块仓库并产出解读笔记**走轨道 D：先读 `references/code-interpretation.md`，用 `code_scan.py` + `interpret_init.py` 起步，不要套用下面的固定 6 子牌组。
+
 1. 读源料：`00-源料/<技术栈>/`，确认版本（M8.2 / M8.4 / 鸿蒙 API 版本），不同版本必须分开建牌组。
 2. 定 6 个子牌组名，写 `deck.json`（放 `gen/`；存量项目的构建脚本在 `_过程/`），分配 id（第 11 节）。
 3. 写 3 张样卡（qa / cloze / img 各 1），`build_codewalk.py --check` 通过后给用户抽检。
@@ -749,6 +797,7 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 ## 细节参考
 
 - 微信读书轨道 C 的双页换算、章节边界判定、页码复核规则、OCR 校对清单与实战数据：`references/weread-workflow.md`
+- 代码工程解读轨道 D：模式选择、侦察/读码/拆套/溯源/覆盖/维护全流程与命令：`references/code-interpretation.md`
 - 笔记方法、七类知识点问法、题型规则、原子性自检、正反例：`references/note-methods.md`
 - 支持的格式矩阵、分块规则、文件夹遍历、出处生成、失败处置：`references/ingest-formats.md`
 - 五套样式对照、信息条规格、新增样式的步骤：`styles/README.md`
