@@ -989,7 +989,7 @@ guid = genanki.<span class="k">guid_for</span>(card[<span class="s">"front"</spa
     <div class="sec-head reveal">
       <div class="eyebrow">安装</div>
       <h2>把仓库放到技能目录，就装好了。</h2>
-      <p>技能就是这一个目录：<code>SKILL.md</code> 给模型读，<code>scripts/</code> 给它调。没有服务、没有守护进程。</p>
+      <p>技能就是这一个目录：<code>SKILL.md</code> 给模型读，<code>scripts/</code> 给它调。没有服务、没有守护进程；升级也一样，一条命令。</p>
     </div>
 
     <div class="install-grid">
@@ -1011,6 +1011,16 @@ guid = genanki.<span class="k">guid_for</span>(card[<span class="s">"front"</spa
           <button class="copy" aria-label="复制"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9"/></svg></button>
         </div>
         <div class="deps"><span>macOS / Linux</span><span>Windows 用目录联接</span></div>
+      </div>
+
+      <div class="inst reveal">
+        <div class="stepno">方式 三 · 已安装</div>
+        <h3>一条命令，跟着发版走</h3>
+        <p>技能自带更新器：读 GitHub 最新 Release，比版本号、下载、备份、覆盖，一次做完。出问题可回滚。</p>
+        <div class="cmd"><span class="p">$</span> python3 scripts/update_skill.py &amp;&amp; python3 scripts/update_skill.py --check
+          <button class="copy" aria-label="复制"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9"/></svg></button>
+        </div>
+        <div class="deps"><span>只覆盖程序文件</span><span>保留 config.json</span><span>--rollback 可回退</span></div>
       </div>
 
       <div class="inst wide reveal">
@@ -1088,7 +1098,7 @@ guid = genanki.<span class="k">guid_for</span>(card[<span class="s">"front"</spa
       </div>
     </div>
     <div class="foot-bottom">
-      <span>版本 2026.12 · paper 为默认样式</span>
+      <span>版本 v1.0.0 · paper 为默认样式</span>
       <span>本页示例卡片为演示内容</span>
     </div>
   </div>
