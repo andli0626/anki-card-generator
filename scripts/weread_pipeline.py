@@ -375,6 +375,118 @@ def cmd_page_numbers(args):
         sys.exit(2)
 
 
+def cmd_align(args):
+    """把「微信读书屏序」对齐到「书里印的页码」。
+
+    起因（真书回归）：客户端翻页计数把整页插图、无页码的插页也算一页，
+    所以文件名 page_227-228.png 里印的其实是 219/220，一章接一章越差越多。
+    做法：用 page-map.json 里 OCR 到的印刷页码，按屏拟合分段偏移（每遇到
+    插图页偏移就 +2），把每屏映射回印刷页码；可选 --rename 直接改文件名。
+    """
+    import glob as _glob
+    import re as _re
+
+    pm_path = os.path.join(args.workdir, "page-map.json")
+    if not os.path.isfile(pm_path):
+        raise SystemExit("缺少 page-map.json，先跑 page-numbers")
+    with open(pm_path, encoding="utf-8") as fh:
+        pm = json.load(fh)
+    entries = pm.get("entries") or []
+    if not entries:
+        raise SystemExit("page-map.json 里没有 entries")
+
+    # 1) 每屏算偏移；读不到页码的屏沿用上一屏（首屏则沿用下一屏）
+    rows, prev = [], None
+    for e in entries:
+        exp = e.get("expected") or []
+        left = (e.get("detected_left") or [None])[0]
+        delta = left - exp[0] if (left is not None and exp) else None
+        # 页码 OCR 偶尔把「15」读成「1572」之类，偏移量离谱的直接当没读到
+        if delta is not None and abs(delta) > 15:
+            delta = None
+        if delta is not None:
+            prev = delta
+        rows.append({"file": e["file"], "expected": exp, "delta": delta,
+                     "left": (e.get("detected_left") or [None])[0],
+                     "right": (e.get("detected_right") or [None])[0],
+                     "cover": bool(e.get("cover"))})
+    # 反向补齐开头没读到页码的屏
+    nxt = None
+    for r in reversed(rows):
+        if r["delta"] is not None:
+            nxt = r["delta"]
+        elif nxt is not None:
+            r["delta"] = nxt
+    for r in rows:
+        if r["delta"] is None:
+            r["delta"] = 0
+
+    # 2) 印刷页码 = 预期 + 偏移；重复屏（批间重叠）标记为 duplicate
+    last, problems, seen = None, [], {}
+    for r in rows:
+        if not r["expected"]:
+            r["printed"] = []
+            continue
+        r["printed"] = [p + r["delta"] for p in r["expected"]]
+        key = tuple(r["printed"])
+        if key in seen:
+            r["duplicate"] = seen[key]
+            problems.append("%s: 与 %s 是同一屏（印刷页码 %s），已标 duplicate"
+                            % (r["file"], seen[key], key))
+            continue
+        seen[key] = r["file"]
+        if last is not None and r["printed"][0] <= last:
+            problems.append("%s: 印刷页码 %s 未递增（上一屏到 %s）"
+                            % (r["file"], r["printed"], last))
+        if r["printed"]:
+            last = r["printed"][-1]
+
+    result = {
+        "screens": len(rows),
+        "offsets": sorted({r["delta"] for r in rows}),
+        "rows": [{"file": r["file"], "printed": r["printed"], "delta": r["delta"],
+                  "duplicate": r.get("duplicate")} for r in rows],
+        "duplicates": [r["file"] for r in rows if r.get("duplicate")],
+        "problems": problems,
+    }
+    out = os.path.join(args.workdir, "page-align.json")
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(result, fh, ensure_ascii=False, indent=2)
+
+    if getattr(args, "rename", False):
+        pages = os.path.join(args.workdir, "pages")
+        taken = set()
+        plan = []
+        for r in rows:
+            if len(r["printed"]) < 2:
+                continue
+            new = "page_%03d-%03d.png" % (r["printed"][0], r["printed"][1])
+            if r.get("duplicate"):
+                new = new[:-4] + "-dup.png"
+            base, k = new, 2
+            while new in taken:
+                new = base[:-4] + "-%d.png" % k
+                k += 1
+            taken.add(new)
+            plan.append((r["file"], new))
+        for old, new in plan:
+            if old == new:
+                continue
+            src = os.path.join(pages, old)
+            if os.path.isfile(src):
+                os.rename(src, os.path.join(pages, new))
+        result["renamed"] = len(plan)
+        with open(out, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, ensure_ascii=False, indent=2)
+
+    print("align: %d 屏，偏移 %s%s → %s" % (
+        len(rows), result["offsets"],
+        "，已重命名 %d 张" % result.get("renamed", 0) if result.get("renamed") else "",
+        out))
+    for pr in problems[:5]:
+        print("  WARN " + pr)
+
+
 def cmd_merge(args):
     text_dir = os.path.join(args.workdir, "text")
     files = sorted(glob.glob(os.path.join(text_dir, "page_*_L.txt")))
@@ -434,8 +546,8 @@ def cmd_contact(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["split", "ocr", "page-numbers", "merge",
-                                        "contact", "all"])
+    ap.add_argument("command", choices=["split", "ocr", "page-numbers", "align",
+                                        "merge", "contact", "all"])
     ap.add_argument("--workdir", required=True, help="含 pages/ 的任务目录")
     ap.add_argument("--ocr-bin", default=None, help="已编译的 Vision OCR 二进制")
     ap.add_argument("--scale", type=int, default=2, help="OCR 前放大倍数，默认 2")
@@ -448,12 +560,15 @@ def main():
     ap.add_argument("--cols", type=int, default=5, help="拼图列数，默认 5")
     ap.add_argument("--thumb-w", type=int, default=300)
     ap.add_argument("--thumb-h", type=int, default=215)
+    ap.add_argument("--rename", action="store_true",
+                    help="align 时按印刷页码重命名 pages/ 里的截图")
     args = ap.parse_args()
 
     steps = {
         "split": cmd_split,
         "ocr": cmd_ocr,
         "page-numbers": cmd_page_numbers,
+        "align": cmd_align,
         "merge": cmd_merge,
         "contact": cmd_contact,
     }
@@ -465,7 +580,7 @@ def main():
             raw = os.path.join(args.workdir, "all_raw.txt")
             if os.path.exists(raw):
                 os.remove(raw)
-        for name in ("split", "ocr", "page-numbers", "merge", "contact"):
+        for name in ("split", "ocr", "page-numbers", "align", "merge", "contact"):
             steps[name](args)
     else:
         steps[args.command](args)

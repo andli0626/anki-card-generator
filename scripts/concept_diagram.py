@@ -104,6 +104,15 @@ def norm_edges(edges):
     return out
 
 
+def _is_linear_chain(nodes, edges):
+    """边是否恰好是从头到尾的单链（此时才能安全折成两列蛇形）。"""
+    if len(edges) != len(nodes) - 1:
+        return False
+    ids = [n["id"] for n in nodes]
+    return all(edges[i]["from"] == ids[i] and edges[i]["to"] == ids[i + 1]
+               for i in range(len(edges)))
+
+
 def build_flow(spec, theme, font):
     nodes = spec.get("nodes") or []
     edges = norm_edges(spec.get("edges"))
@@ -130,6 +139,34 @@ def build_flow(spec, theme, font):
         attrs = 'label="%s", fontsize=%d, style=%s, color="%s"' % (
             esc(lab), EDGE_FONT, style, color)
         lines.append('  "%s" -> "%s" [%s];' % (e["from"], e["to"], attrs))
+
+    # 单列长链在手机上要滑好几次；折成两列蛇形后高度减半。
+    cols = int(spec.get("cols") or 0)
+    if not cols:
+        # 默认：5 个以上节点的纯竖链自动两列
+        cols = 2 if (len(nodes) >= 7 and _is_linear_chain(nodes, edges)
+                     and spec.get("rankdir", "TB") == "TB") else 1
+    if cols > 1 and _is_linear_chain(nodes, edges):
+        ids = [n["id"] for n in nodes]
+        lines = [ln for ln in lines if not ln.strip().startswith('"')]
+        for n in nodes:
+            role = n.get("role") or "normal"
+            fill = {"claim": theme["root"], "conclusion": theme["group"]}.get(
+                role, theme["node"])
+            label = '<b>%s</b>' % wrap(n.get("label", n.get("id", "")), 14)
+            if n.get("note"):
+                label += '<br/><font point-size="%d" color="%s">%s</font>' % (
+                    NOTE_FONT, theme["muted"], esc(wrap(n["note"], 16)))
+            lines.append('  "%s" [label=<%s>, fillcolor="%s"];' % (n["id"], label, fill))
+        rows = [ids[i:i + cols] for i in range(0, len(ids), cols)]
+        for r in rows:
+            if len(r) > 1:
+                lines.append("  {rank=same; %s}" % "; ".join('"%s"' % x for x in r))
+        for i in range(len(ids) - 1):
+            lab = edges[i].get("label") or ""
+            attrs = 'label="%s", fontsize=%d, style=solid, color="%s"' % (
+                esc(lab), EDGE_FONT, theme["edge"])
+            lines.append('  "%s" -> "%s" [%s];' % (ids[i], ids[i + 1], attrs))
     return lines
 
 
@@ -264,6 +301,8 @@ def render_spec(args):
         spec["theme"] = args.theme
     if args.rankdir:
         spec["rankdir"] = args.rankdir
+    if args.cols:
+        spec["cols"] = args.cols
     theme = spec.get("theme", "paper")
     if theme not in THEMES:
         theme = "paper"
@@ -281,6 +320,14 @@ def render_spec(args):
             dot_path = render(dot_src, args.out, dpi)
             size = image_size(args.out)
 
+    # 超过手机安全线不要只报警：直接按比例降 dpi 重渲，保证一屏放得下
+    if size and size[0] > WIDTH_LIMIT:
+        fit_dpi = max(80, int(round(args.dpi * WIDTH_LIMIT / float(size[0]))))
+        if fit_dpi < dpi:
+            dot_path = render(dot_src, args.out, fit_dpi)
+            size = image_size(args.out)
+            dpi = fit_dpi
+
     warnings = []
     if font == "sans-serif":
         warnings.append("未找到中文字体，中文可能显示为方框；用 --font 指定")
@@ -288,10 +335,15 @@ def render_spec(args):
         tip = "拆成两张图"
         if spec.get("type") == "tree" and len(spec.get("nodes") or []) > 4:
             tip = "tree 同级节点 >4 会横向铺开，改成 type=flow 竖排或拆成两层"
-        warnings.append("宽 %dpx 超过手机安全线 %dpx：%s" % (size[0], WIDTH_LIMIT, tip))
+        warnings.append("已缩到安全线附近（当前宽 %dpx / 上限 %dpx）：%s"
+                        % (size[0], WIDTH_LIMIT, tip))
     nodes = spec.get("nodes") or []
     if len(nodes) > NODE_LIMIT:
         warnings.append("节点 %d 个 > %d：拆成两张图" % (len(nodes), NODE_LIMIT))
+    # 手机竖屏一屏约等于 1.1 倍宽；高宽比超过 1.5 就要滑很久
+    if size and size[0] and size[1] > size[0] * 1.6:
+        warnings.append("高 %dpx / 宽 %dpx，手机需多次滑动：加 \"cols\": 2 折成两列"
+                        % (size[1], size[0]))
 
     meta = {"png": args.out, "dot": dot_path, "type": spec.get("type", "flow"),
             "theme": theme, "font": font, "dpi": dpi,
@@ -311,6 +363,8 @@ def main():
                     help="配色，默认取 spec.theme 或 paper")
     ap.add_argument("--font", default=None, help="中文字体名，出现方框时显式指定")
     ap.add_argument("--rankdir", default=None, choices=["TB", "LR"])
+    ap.add_argument("--cols", type=int, default=None,
+                    help="flow 折列数（2=蛇形两列，手机一屏更完整）；默认 7 节点以上自动 2")
     ap.add_argument("--dpi", type=int, default=200)
     ap.add_argument("--min-width", dest="min_width", type=int, default=900,
                     help="成图最小宽度（px）；不足自动提高 dpi 重渲染，保证手机不糊")

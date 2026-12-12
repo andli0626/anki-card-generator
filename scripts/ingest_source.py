@@ -618,7 +618,15 @@ def main():
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
-    out_dir = os.path.join(os.path.abspath(args.out), "ingest")
+    # --out 既可以是目录（写 <dir>/chunks.json），也可以直接是 .json 文件。
+    # 旧版无论给什么都再拼一层 "ingest"，导致 ingest/ingest/chunks.json，白跑。
+    _out = os.path.abspath(args.out)
+    if _out.lower().endswith(".json"):
+        out_dir = os.path.dirname(_out) or "."
+        chunks_path = _out
+    else:
+        out_dir = _out
+        chunks_path = os.path.join(_out, "chunks.json")
     os.makedirs(out_dir, exist_ok=True)
 
     files = walk_inputs(args.inputs)
@@ -664,7 +672,7 @@ def main():
     json.dump(manifest, open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
     json.dump({"version": 1, "generated_at": gen_at, "files": records, "chunks": chunks},
-              open(os.path.join(out_dir, "chunks.json"), "w", encoding="utf-8"),
+              open(chunks_path, "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
 
     # 人读报告
@@ -701,7 +709,8 @@ def main():
         lines += ["## 重复文件（按内容哈希跳过）", ""] + ["- `%s` = `%s`" % (d["file"], d["same_as"]) for d in dup]
     open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8").write("\n".join(lines))
 
-    result = {"out": out_dir, "chunks": len(chunks), "chars": manifest["stats"]["chars"],
+    result = {"out": out_dir, "chunks_path": chunks_path,
+              "chunks": len(chunks), "chars": manifest["stats"]["chars"],
               "files_ok": manifest["stats"]["files_ok"], "files_failed": manifest["stats"]["files_failed"],
               "files_skipped": manifest["stats"]["files_skipped"], "kinds": by_kind,
               "generated_at": gen_at,

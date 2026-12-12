@@ -13,6 +13,7 @@
   cd skills/anki-card-generator && python3 tests/weread/test_weread_core.py -v
 """
 
+import pathlib
 import json
 import os
 import subprocess
@@ -153,6 +154,63 @@ class TestPrintPageFormat(unittest.TestCase):
     def test_normal_pair_still_works(self):
         nums, pairs, totals = weread_pipeline.parse_page_text("54/55")
         self.assertIn((54, 55), pairs)
+
+
+class TestPageAlign(unittest.TestCase):
+    """客户端翻页把插图页也算一页，文件名页码 ≠ 书上印的页码。"""
+
+    def _run(self, entries):
+        import subprocess, shutil
+        tmp = tempfile.mkdtemp(prefix="align_test_")
+        os.makedirs(os.path.join(tmp, "pages"))
+        json.dump({"entries": entries}, open(os.path.join(tmp, "page-map.json"), "w"))
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "weread_pipeline.py"), "align",
+                            "--workdir", tmp], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.load(open(os.path.join(tmp, "page-align.json")))
+        shutil.rmtree(tmp)
+        return out
+
+    def test_offset_applied_and_duplicate_flagged(self):
+        entries = [
+            {"file": "page_021-022.png", "expected": [21, 22],
+             "detected_left": [21], "detected_right": [22]},
+            {"file": "page_023-024.png", "expected": [23, 24],
+             "detected_left": [21], "detected_right": [22]},   # 批间重叠
+            {"file": "page_025-026.png", "expected": [25, 26],
+             "detected_left": [23], "detected_right": [24]},
+        ]
+        out = self._run(entries)
+        rows = {r["file"]: r for r in out["rows"]}
+        self.assertEqual(rows["page_025-026.png"]["printed"], [23, 24])
+        self.assertIn("page_023-024.png", out["duplicates"])
+
+    def test_absurd_detection_ignored(self):
+        entries = [
+            {"file": "page_001-002.png", "expected": [1, 2],
+             "detected_left": [1], "detected_right": [2]},
+            {"file": "page_003-004.png", "expected": [3, 4],
+             "detected_left": [1572], "detected_right": [4]},  # OCR 读花
+        ]
+        out = self._run(entries)
+        rows = {r["file"]: r for r in out["rows"]}
+        self.assertEqual(rows["page_003-004.png"]["printed"], [3, 4])
+
+
+class TestIngestOutPath(unittest.TestCase):
+    """--out 传目录时不该再套一层 ingest/，传 .json 时不该当目录。"""
+
+    def test_out_dir_writes_flat(self):
+        tmp = tempfile.mkdtemp(prefix="ingest_out_")
+        md = os.path.join(tmp, "a.md")
+        open(md, "w", encoding="utf-8").write("# 标题\n\n正文若干。\n")
+        out = os.path.join(tmp, "ingest")
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "ingest_source.py"),
+                            "--in", md, "--out", out],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(out, "chunks.json")))
+        self.assertFalse(os.path.isdir(os.path.join(out, "ingest")))
 
 
 class TestMediaPathResolution(unittest.TestCase):

@@ -132,7 +132,7 @@ img {
 
 /* ---------- 配图与点击放大 ---------- */
 .figure { display: block; margin: 14px 0 0; }
-.figure img { margin: 0; display: block; }
+.figure img { margin: 0; display: block; max-height: 62vh; width: auto; max-width: 100%; }
 .figure .hint { display: block; margin-top: 6px; font-size: 11px; color: #8a97a8; letter-spacing: .02em; }
 .card img { cursor: zoom-in; }
 img.zoomed {
