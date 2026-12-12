@@ -123,7 +123,7 @@ python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段
 ```
 
 - 手机优先：竖排、宽 ≤1080px、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；生成后必须打开图复核（中文无方框、字没被裁）。
-- 自绘图图注以「自绘：」开头，卡片写 `image_origin: "self"`，不得冒充原书插图；书中裁图写 `book`，工程结构图写 `code`。
+- 自绘图图注以「自绘：」开头，卡片写 `image_origin: "self"`，不得冒充原书插图；书中裁图写 `book`，工程结构图写 `code`，网页/公众号原文里的截图写 `web`（媒体来源是文章而不是书，别混用 `book`）。
 - 口径与失败模式见 `references/weread-interpretation.md` 第五节。
 
 写法：

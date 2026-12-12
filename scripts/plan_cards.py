@@ -270,6 +270,48 @@ def anchors_of(text):
     return hits
 
 
+def image_meta(path):
+    """(宽, 高, 体积KB)；Pillow 缺失时只给体积。"""
+    try:
+        size_kb = os.path.getsize(path) / 1024.0
+    except OSError:
+        return None
+    w = h = 0
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+    except Exception:
+        pass
+    return w, h, size_kb
+
+
+def image_note(w, h, kb):
+    """一句话提示：这张图值不值得挂卡。"""
+    if w and h:
+        if w < 200 or h < 120:
+            return "疑似图标/表情，通常不挂"
+        if max(w, h) / max(1, min(w, h)) > 6:
+            return "超宽条幅（多为截图里的表头/分割），挂卡前先裁"
+        if h / w > 2.2:
+            return "竖长图，手机端要缩放，建议裁到重点区"
+        if min(w, h) >= 400:
+            return "大图，适合挂卡"
+        return "小图（贴边截图/局部），确认字够大再挂"
+    if kb < 20:
+        return "体积很小，可能是图标，确认后再挂"
+    return ""
+
+
+def media_matches(path, text):
+    """ingest 会把图改名成「文档KEY-原名」，正文里引用的还是原名。"""
+    base = os.path.basename(path)
+    cands = {base}
+    if "-" in base:
+        cands.add(base.split("-", 1)[1])
+    return any(("media/" + c) in text or c in text for c in cands if c)
+
+
 def cmd_split(args):
     data = json.load(open(args.chunks, encoding="utf-8"))
     chunks = data["chunks"]
@@ -328,18 +370,38 @@ def cmd_split(args):
             for m in media_by_rel.get(c["rel"], []):
                 if m not in part_media:
                     part_media.append(m)
+        # 哪张图出现在哪些块：同一张图可能跨块复用，挂卡前先看上下文
+        media_chunks = {}
+        for c in part:
+            for m in media_by_rel.get(c["rel"], []):
+                if media_matches(m, c["text"]):
+                    media_chunks.setdefault(m, [])
+                    if c["id"] not in media_chunks[m]:
+                        media_chunks[m].append(c["id"])
         if part_media:
             md += ["## 本批可用配图（按需选用，非必配）", "",
-                   "共 %d 张，全部来自本批原文；不用就忽略。" % len(part_media), ""]
-            for m in part_media[:24]:
-                md.append("- `%s`" % m)
-            if len(part_media) > 24:
-                md.append("- …其余 %d 张见 `ingest/media/`" % (len(part_media) - 24))
+                   "共 %d 张，全部来自本批原文；不用就忽略。" % len(part_media),
+                   "格式：`路径` ｜ 像素 ｜ 体积 ｜ 出现在哪些块 ｜ 提示", ""]
+            for m in part_media[:60]:
+                meta = image_meta(m)
+                dims = "%d×%d" % (meta[0], meta[1]) if meta and meta[0] else "尺寸未知"
+                kb = "%.0fKB" % meta[2] if meta else "?"
+                where = ",".join(media_chunks.get(m, [])) or "未在正文定位"
+                tail = image_note(*meta) if meta else ""
+                md.append("- `%s` ｜ %s ｜ %s ｜ %s ｜ %s" % (m, dims, kb, where, tail or "—"))
+            if len(part_media) > 60:
+                md.append("- …其余 %d 张见 `ingest/media/`" % (len(part_media) - 60))
             md.append("")
+            json_media = [{"path": m,
+                           "dims": ("%d×%d" % (image_meta(m)[0], image_meta(m)[1])
+                                    if image_meta(m) and image_meta(m)[0] else ""),
+                           "chunks": media_chunks.get(m, [])} for m in part_media]
         open(os.path.join(args.out, "part-%s.md" % pid), "w", encoding="utf-8").write("\n".join(md))
         tmpl = {"part": pid, "topic": topic, "type_mix": args.type_mix,
                 "chunk_ids": [c["id"] for c in part], "budget_cards": budget_cards,
                 "media": part_media, "atoms": []}
+        if part_media:
+            tmpl["media_meta"] = json_media
         json.dump(tmpl, open(os.path.join(args.out, "part-%s.json" % pid), "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
         index.append({"part": pid, "chunks": len(part), "chars": sum(c["chars"] for c in part),
@@ -384,13 +446,23 @@ def load_atoms(patterns):
     return atoms
 
 
-def build_card(a, chunk, gen_at, deck_default_cat):
+def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=()):
     typ = a.get("type") or "qa"
     if typ not in TYPES:
         typ = "qa"
     cat = a.get("category") or deck_default_cat or "未分类"
     heads = chunk.get("heading") or []
-    head = " > ".join(heads[-2:]) if heads else ""
+    # 文档级标题（只有一个层级的那种 H1）不进出处：单篇长文档的第一级就是文章标题，
+    # 带上它信息条会被撑爆，而且对「回查原文哪一节」没有增量信息
+    if len(heads) > 1 and heads[0] in doc_titles:
+        heads = heads[1:]
+    # 取最后两级，但从最深一级往上拼、总长压到 42 字内
+    head = ""
+    for h in reversed(heads):
+        cand = h if not head else h + " > " + head
+        if head and len(cand) > 42:
+            break
+        head = cand
     src = "%s §%s" % (chunk["rel"], head) if head else chunk["rel"]
     meta = (chunk.get("meta") or {})
     if meta.get("原文地址"):
@@ -526,12 +598,14 @@ def cmd_merge(args):
     gen_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     cards, unknown = [], []
     order = {cid: i for i, cid in enumerate(chunks)}
+    # 只有一个层级的标题＝文档标题（H1），不作为出处前缀
+    doc_titles = {c["heading"][0] for c in chunks.values() if len(c.get("heading") or []) == 1}
     for a in atoms:
         cid = a.get("chunk_id")
         if cid not in chunks:
             unknown.append(cid)
             continue
-        cards.append(build_card(a, chunks[cid], gen_at, args.category))
+        cards.append(build_card(a, chunks[cid], gen_at, args.category, doc_titles))
     cards.sort(key=lambda c: order.get(c["chunk_id"], 10 ** 6))
     for i, c in enumerate(cards, 1):
         c["kid"] = "K-%04d" % i

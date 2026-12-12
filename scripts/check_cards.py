@@ -18,7 +18,7 @@ from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 LAYERS = {"source", "read", "mine"}
-IMAGE_ORIGINS = {"book", "self", "code"}
+IMAGE_ORIGINS = {"book", "self", "code", "web"}
 QUOTE_MAX = 80
 EVAL_WORDS = ["我认为", "我觉得", "我看", "其实", "应该", "更好", "显然", "我判断"]
 EMPTY_WORDS = ["整体良好", "注意规范", "很重要", "详见原文", "如上所述", "众所周知", "总而言之"]
@@ -79,11 +79,12 @@ def cn_num_norm(text):
 
 
 def extract_quotes(raw):
-    """抽出卡面里的直接引用：<q>…</q> 与「…」。"""
+    """抽出卡面里的直接引用：<q>…</q> 与「…」。同一句被正反面各写一次只算一处。"""
     out = []
     out += re.findall(r"(?is)<q[^>]*>(.*?)</q>", raw or "")
     out += re.findall(r"「([^」\n]{1,200})」", raw or "")
-    return [re.sub(r"(?is)<[^>]+>", "", q).strip() for q in out if q.strip()]
+    cleaned = [re.sub(r"(?is)<[^>]+>", "", q).strip() for q in out if q.strip()]
+    return list(dict.fromkeys(cleaned))
 
 
 def load_quote_source(path):
@@ -217,6 +218,7 @@ def main():
     missing_stamp = 0
     quote_cards = 0
     image_origins = {}
+    image_use = {}
     for i, c in enumerate(cards, 1):
         kid = c.get("kid") or "K-%04d" % i
         typ = c.get("type") or "qa"
@@ -278,6 +280,7 @@ def main():
 
         img = c.get("image")
         if img:
+            image_use.setdefault(os.path.normpath(img), []).append(kid)
             # 图片路径可能是相对 cards.json 的，也可能是相对任务根目录的
             # （weread_figures 写回的就是 figs/xxx.png）。两处都找，避免误报。
             base = os.path.dirname(os.path.abspath(args.cards))
@@ -455,6 +458,13 @@ def main():
              "配图卡仅 %.1f%%，低于建议下限 %.0f%%：技术/教材章节的流程图、架构图、"
              "表格、代码块应挂到对应卡（见 weread_figures.py）" % (
                  img_ratio * 100, args.min_image_ratio * 100))
+    # 一图最多 3 卡：超过就是把牌组做成图册了
+    overused = {p: ks for p, ks in image_use.items() if len(ks) > 3}
+    result["image"]["files"] = {os.path.basename(p): len(ks) for p, ks in image_use.items()}
+    for p, ks in sorted(overused.items(), key=lambda x: -len(x[1])):
+        warn("image_overused", ",".join(ks[:6]),
+             "同一张图挂了 %d 张卡（上限 3）：%s；请拆成不同图或改成文字判据"
+             % (len(ks), os.path.basename(p)))
 
     mix_target = (cfg.get("type_mix") or "")
     if mix_target and total >= 10:

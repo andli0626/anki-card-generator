@@ -91,6 +91,16 @@ def plain(h):
     return re.sub(r"<[^>]+>", "", h.replace("<br>", "\n"))
 
 
+def md_body(h):
+    """归档 md 用：把 <ul><li> 还原成「- 」列表，别让判据粘成一行。"""
+    s = re.sub(r"(?is)<li[^>]*>", "\n- ", h or "")
+    s = re.sub(r"(?is)<br\s*/?>", "\n", s)
+    s = re.sub(r"(?is)</(p|div|li|ul|ol|h[1-6])>", "\n", s)
+    s = plain(s)
+    lines = [ln.rstrip() for ln in s.split("\n")]
+    return "\n".join(ln for ln in lines if ln.strip())
+
+
 STYLE_HTML = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>__TITLE__ · 样式预览（__KEY__）</title><style>
@@ -225,7 +235,7 @@ def main():
         for i, (c, dname) in enumerate(items, 1):
             _, cn = card_format.normalize_card(c)
             md += [f"**{i}. {cn.get('front') or cn.get('text','')}**", "",
-                   plain(cn.get("back") or cn.get("extra", "")).replace("\n", "  \n"), ""]
+                   md_body(cn.get("back") or cn.get("extra", "")).replace("\n", "  \n"), ""]
             deck_note = ("牌组：`%s`　｜　" % dname) if (
                 multi_deck and dname and dname != parent_deck) else ""
             md += [f"*{deck_note}分类：{cn.get('category','')}　｜　生成：{gen_at}　｜　出处：{cn.get('source','')}*", ""]
