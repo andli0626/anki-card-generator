@@ -46,6 +46,25 @@ def bullets(back):
 CN_NUM = {"十四": "14", "十三": "13", "十二": "12", "十一": "11", "十": "10",
           "两": "2", "二十": "20", "十五": "15"}
 
+# 代码解读模式：从 source 文本里抽相对文件路径（去掉 URL 后使用）
+CODE_PATH_RE = re.compile(
+    r"(?:[\w.\-]+/)*[\w.\-]+\.(?:java|py|vue|ts|tsx|js|jsx|go|kt|kts|swift|sql|sh|"
+    r"xml|yml|yaml|properties|gradle|md|markdown|txt|json)")
+CODE_LINE_RE = re.compile(
+    r"((?:[\w.\-]+/)*[\w.\-]+\.(?:java|py|vue|ts|tsx|js|jsx|go|kt|swift|sql|xml|yml|yaml))"
+    r"[:#L]+(\d+)")
+
+
+def source_paths(source):
+    """从「文件 §章节（原文：url）」「path:12」中提取本地相对路径（去重保序）。"""
+    text = re.sub(r"https?://\S+", " ", source or "")
+    out = []
+    for m in CODE_PATH_RE.finditer(text):
+        p = m.group(0).rstrip(".:#)）】]")
+        if p and p not in out:
+            out.append(p)
+    return out
+
 
 def cn_num_norm(text):
     """中文数字归一，避免「十四周岁」被当成找不到的 14。"""
@@ -65,11 +84,38 @@ def main():
                     help="配图卡比例下限，低于则告警（技术/教材类章节建议 0.15–0.40）")
     ap.add_argument("--max-image-ratio", type=float, default=0.45,
                     help="配图卡比例上限，高于则告警（超过就成图册）")
+    ap.add_argument("--code-root", dest="code_root", default=None,
+                    help="代码工程根目录；给了就校验 source/refs 里的文件路径是否存在")
+    ap.add_argument("--code-map", dest="code_map", default=None,
+                    help="code_scan.py 产出的 code-map.json；给了就做模块覆盖检查")
     args = ap.parse_args()
 
     cfg = json.load(open(args.cards, encoding="utf-8"))
     cards = cfg.get("cards") or []
     problems, warnings = [], []
+
+    # 代码解读模式：根目录与 code-map（未显式指定时在 cards 同目录/上级 gen 找）
+    code_root = os.path.abspath(os.path.expanduser(args.code_root)) if args.code_root else None
+    code_map = None
+    cm_path = args.code_map
+    if not cm_path:
+        cdir = os.path.dirname(os.path.abspath(args.cards))
+        for cand in (os.path.join(cdir, "code-map.json"),
+                     os.path.join(cdir, "..", "code-map.json"),
+                     os.path.join(cdir, "..", "gen", "code-map.json")):
+            if os.path.isfile(cand):
+                cm_path = cand
+                break
+    if cm_path and os.path.isfile(cm_path):
+        try:
+            code_map = json.load(open(cm_path, encoding="utf-8"))
+        except ValueError:
+            code_map = None
+    if code_root and not os.path.isdir(code_root):
+        warnings.append({"code": "code_root_missing", "card": "-",
+                         "msg": "--code-root 目录不存在：%s（跳过文件溯源）" % code_root})
+        code_root = None
+    file_line_cache = {}
 
     def bad(code, kid, msg):
         problems.append({"code": code, "card": kid, "msg": msg})
@@ -86,6 +132,8 @@ def main():
     parent_deck = cfg.get("deck") or ""
     declared_decks = {d.get("name") for d in (cfg.get("decks") or []) if isinstance(d, dict)}
     deck_counts = {}
+    code_ref_cards = 0
+    card_code_files = []
 
     chunks = {}
     if args.chunks:
@@ -119,6 +167,40 @@ def main():
             if raw_deck != parent_deck and "::" not in raw_deck:
                 warn("deck_not_hierarchical", kid,
                      "子牌组建议用 `%s::章节名` 的 :: 分层命名" % parent_deck)
+
+        # 代码解读模式：source/refs 中的文件应能在 --code-root 下找到
+        if code_root:
+            refs = [r.get("path") for r in (c.get("refs") or [])
+                    if isinstance(r, dict) and r.get("path")]
+            paths, missing, existed = [], [], []
+            for p in refs + source_paths(c.get("source")):
+                if not p or p.startswith("http") or p in paths:
+                    continue
+                paths.append(p)
+                full = os.path.join(code_root, p)
+                if os.path.isfile(full):
+                    existed.append(p)
+                    lm = CODE_LINE_RE.search(c.get("source") or "")
+                    if lm and lm.group(1).endswith(os.path.splitext(p)[1]):
+                        try:
+                            if p not in file_line_cache:
+                                with open(full, "rb") as fh:
+                                    file_line_cache[p] = sum(1 for _ in fh)
+                            if int(lm.group(2)) > file_line_cache[p]:
+                                warn("code_line_out_of_range", kid,
+                                     "%s 只有 %d 行，却引用到第 %s 行"
+                                     % (p, file_line_cache[p], lm.group(2)))
+                        except OSError:
+                            pass
+                else:
+                    missing.append(p)
+            if existed:
+                code_ref_cards += 1
+                card_code_files.append((c, existed))
+            if missing:
+                warn("code_source_missing", kid,
+                     "来源文件在代码工程中找不到：%s（若来源是文档/网页可忽略，或去掉 --code-root）"
+                     % "、".join(missing[:3]))
 
         img = c.get("image")
         if img:
@@ -253,6 +335,38 @@ def main():
     if missing_stamp:
         warnings.append({"code": "no_timestamp", "card": "%d 张" % missing_stamp,
                          "msg": "未写生成时间，出包时由 build_apkg 统一补（-生成于 YYYY-MM-DD HH:MM）"})
+
+    # 模块覆盖（基于 source/refs 路径前缀与牌组名匹配；只对建议拆套/子牌组的模块告警）
+    code_result = None
+    if code_map:
+        coverage_mods = []
+        for m in code_map.get("modules") or []:
+            mp = (m.get("path") or ".").rstrip("/")
+            if mp == ".":
+                continue
+            name = m.get("name") or os.path.basename(mp)
+
+            def in_module(c):
+                refs = [r.get("path", "") for r in (c.get("refs") or []) if isinstance(r, dict)]
+                files = refs + source_paths(c.get("source"))
+                if any(f == mp or f.startswith(mp + "/") for f in files):
+                    return True
+                deckstr = "%s %s" % (c.get("deck") or "", cfg.get("deck") or "")
+                return bool(name) and name in deckstr
+
+            hit = sum(1 for c in cards if in_module(c))
+            suggested = bool(m.get("suggest_subdeck")) or (m.get("est_cards") or 0) >= 10
+            coverage_mods.append({"module": name, "path": mp, "cards": hit,
+                                  "suggested_subdeck": suggested})
+            if suggested and hit == 0:
+                warn("module_no_cards", name,
+                     "建议覆盖的模块「%s」暂无溯源到它的卡片；本期不做请在解读计划标注范围，"
+                     "避免被当成漏读" % name)
+        code_result = {"root": code_root, "map": cm_path or args.code_map,
+                       "cards_with_existing_code_ref": code_ref_cards,
+                       "modules": coverage_mods}
+
+    result["code"] = code_result
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(0 if not problems else 1)

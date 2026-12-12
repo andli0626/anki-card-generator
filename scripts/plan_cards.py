@@ -404,6 +404,11 @@ def build_card(a, chunk, gen_at, deck_default_cat):
             # 子牌组覆盖：deck=完整牌组名（最高优先），chapter=按章节标题匹配
             "deck": (a.get("deck") or "").strip(),
             "chapter": (a.get("chapter") or "").strip()}
+    # 代码解读轨道：原子可自带代码出处（file:line）与结构化 refs，覆盖 chunk 来源
+    if a.get("source"):
+        card["source"] = a["source"]
+    if a.get("refs"):
+        card["refs"] = a["refs"]
     if typ == "cloze":
         card["text"] = a.get("text", "")
         card["extra"] = a.get("extra", "")
