@@ -297,7 +297,8 @@ MAX_IMAGE_W = 1440
 MAIN_ATTR = re.compile(
     r'(?is)<(div|article|section)\b[^>]*(?:id|class)\s*=\s*"[^"]*'
     r'(?:article|content-intro|doc-content|markdown|post-content|entry-content'
-    r'|rich_media_content|main-content|detail-content|article-content)'
+    r'|rich_media_content|main-content|detail-content|article-content'
+    r'|vp-doc)'          # VitePress/VuePress 文档站正文容器
     r'[^"]*"[^>]*>')
 TAGNAME = re.compile(r"(?is)</?(div|article|section)\b")
 
@@ -514,11 +515,15 @@ def to_markdown(html, media_dir, promote=False, links_log=None, images_log=None)
         attrs, inner = m.group(1), TAG.sub("", m.group(2))
         inner = html_lib.unescape(inner).replace("\r\n", "\n").strip("\n")
         lang = ""
-        lm = re.search(r'(?i)(?:lang|class)\s*=\s*"([^"]*)"', attrs)
+        # Shiki（VitePress）不在 pre/code 上放语言 class，语言在外层容器
+        # <div class="language-xxx">——从 pre 往前回溯一小段找它；找不到就留空，
+        # 别把 vp-code/tabindex 这类容器属性误当成语言。
+        back = html[max(0, m.start() - 300):m.start()]
+        lm = re.search(r'(?i)language-([\w+#-]+)"', back) or \
+            re.search(r'(?i)language-([\w+#-]+)', inner[:200]) or \
+            re.search(r'(?i)language-([\w+#-]+)', attrs)
         if lm:
-            words = re.findall(r"[A-Za-z+#]+", lm.group(1))
-            if words:
-                lang = words[-1].lower()
+            lang = lm.group(1).lower()
         pres.append((lang, inner))
         return "\n\x02P%d\x02\n" % (len(pres) - 1)
 
@@ -557,6 +562,20 @@ def to_markdown(html, media_dir, promote=False, links_log=None, images_log=None)
         return "[%s](%s)" % (text, href)
 
     html = A_TAG.sub(a_sub, html)
+
+    # 文档站/博客的 h1-h6 先转成 markdown 标题再拍平，否则小节层级全丢，
+    # 拆出来的卡出处会全部一样。锚点链接（VitePress header-anchor）已被 a_sub
+    # 还原成纯文本 #，尾部的残留一起清掉。
+    def h_rep(lvl):
+        def rep(m):
+            inner = re.sub(r"^#+\s*|\s*#+\s*$", "", TAG.sub("", m.group(1)).strip())
+            if not inner:
+                return ""
+            return "\n\n%s %s\n\n" % ("#" * lvl, inner)
+        return rep
+
+    for lvl in range(1, 7):
+        html = re.sub(r"(?is)<h%d\b[^>]*>(.*?)</h%d>" % (lvl, lvl), h_rep(lvl), html)
 
     # 块级标签 → 换行
     html = re.sub(r"(?is)<br\s*/?>", "\n", html)

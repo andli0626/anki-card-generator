@@ -93,6 +93,36 @@ python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --nam
 - 公众号尾部固定模块（「预览时标签不可点」「不喜欢」「点赞三连」）与断掉的开标签会被丢弃，不必再手工清；文件头现在写的是 `> 原文地址：…` 这类 META_KEYS 键，会被 ingest 抽进元信息、**不再变成一个只有「来源」一行的碎块**。
 - 装饰图（头像、二维码、公众号尾部 banner）也在 media 里，拆点时按 A3 的「不看图说不清」原则挑，不要全挂。
 
+### A0.D. 文档站批量抓取（脚本，整站/板块场景）
+
+用户给的是**技术文档站的一个板块**（如 `https://form-create.com/v3/ant-design-vue/`），要「按左侧菜单逐页解读」时，别一页页跑 fetch_web.py：
+
+```bash
+python3 $SKILL_DIR/scripts/fetch_docsite.py --url "<板块入口页>" --out $OUT/source     [--limit 2]      # 先抓前 2 页小样验证，确认后再去掉 --limit 全量抓
+```
+
+- 从入口页 HTML 解析**侧边栏菜单**（同路径前缀的链接，按 href 去重），页序即菜单序；产出 `NN-<slug>.md`（两位序号保证 ingest 排序）+ `media/` + `docsite.json`（菜单结构与每页状态清单）。
+- 正文容器识别已加入 VitePress 的 `vp-doc`；`fetch_web.to_markdown` 会把 h1–h6 转成 `#` 标题（不然小节层级全丢、出卡出处全一样），Shiki 代码块语言从外层 `<div class="language-x">` 回溯识别。
+- 每页写元信息头（原文地址/所属平台/导出时间）；抓空页（<80 字）显式报错跳过，人工检查后再补。
+- **交互式示例抓不全**是常态（tab 演示靠 JS 渲染，静态 HTML 只有标题）：配置表格、命令、代码块都在；演示效果用 A0.U 截图补。
+
+### A0.U. UI 效果截图（脚本，把示例代码变成真实 UI 配图）
+
+文档里的示例多数只有代码块没有效果图（或效果图是别的 UI 框架的）。给卡片配「代码对应的真实 UI」截图：
+
+```bash
+# 给 form-create rule JSON（可含 option 字段），自动生成 demo 页并截图
+python3 $SKILL_DIR/scripts/ui_snapshot.py --rule rule.json --out $OUT/media --name demo-xxx [--wait-ms 3500]
+
+# 给写好的 HTML demo（CDN 引入 Vue3/antd/form-create 等皆可）
+python3 $SKILL_DIR/scripts/ui_snapshot.py --html demo.html --out $OUT/media --name demo-xxx
+```
+
+- 渲染走**宿主浏览器**（`paw browser-action`，环境变量 `CATPAW_CLI_COMMAND`），无需装 playwright；截图自动裁白边、宽 >1080px 缩放、>900KB 转 JPEG。
+- **挂载自检**：截图前先 evaluate `#app` 是否渲染出内容，没挂载显式失败（退出码 2），**绝不产出空白图冒充 UI 效果**。
+- 已趟坑：antd UMD 全局名是 `antd` 不是 `Antd`；其 UMD 依赖 9 个 dayjs 插件全局（脚本 demo 模板已内置），缺插件则全局注册不上、`#app` 挂载失败。
+- 截图落 `$OUT/media` 后，在 source md 对应小节插 `![UI示例-x](media/demo-xxx.png)` 再走 A1，图就会进「本批可用配图」，merge 时挂到对应卡（`image` + `image_caption` 字段）。
+
 ### A0.5. 一图流 / 长图文章补文字（脚本，命中才跑）
 
 公众号「一图流」文章正文只有几行字、信息全在长图里，抓完没有可拆点的文字。先跑：
