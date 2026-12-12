@@ -13,8 +13,8 @@
   python3 scripts/fetch_web.py --url "https://example.com/post" --out ./tmp --name 某文章
 
 产出：
-  OUT/<标题>.md          正文（保留 01/（一）这类层级，转成 ## / ###）
-  OUT/media/<n>.<ext>    文中图片，按出现顺序命名
+  OUT/<标题>.md          正文（保留 01/（一）/一、/第X章 这类层级，转成 ## / ###）
+  OUT/media/<n>.<ext>    文中图片，按出现顺序命名，正文里写成 ![图NN](media/NN.jpg)
 """
 
 import argparse
@@ -32,7 +32,41 @@ IMG_TAG = re.compile(r"(?is)<img\b[^>]*>")
 SRC_ATTR = re.compile(r"""(?is)(?:data-src|data-original|src)\s*=\s*("[^"]*"|'[^']*')""")
 SCRIPT_BLOCK = re.compile(r"(?is)<(script|style|noscript)\b.*?</\1>")
 TAG = re.compile(r"(?is)<[^>]+>")
-SPACE = re.compile(r"[ \t\u00a0]+")
+SPACE = re.compile(r"[ \t\u00a0\u200b\u200c\u200d\ufeff]+")
+
+# 公众号尾部固定模块：不是正文，留着会把「点赞三连」写进知识块
+NOISE_LINES = {
+    "预览时标签不可点", "不喜欢", "赞", "在看", "分享", "收藏", "听过", "阅读原文",
+    "更多", "写下你的留言", "分享到朋友圈", "朋友圈", "发送", "取消", "确定",
+    "点击上方蓝字关注我们", "点个在看", "点赞", "推荐", "已关注", "关注",
+    "长按识别二维码关注", "微信扫一扫关注该公众号",
+}
+NOISE_PREFIX = ("预览时", "微信扫一扫", "长按识别", "关注该公众号", "点击上方", "点击下方",
+                "点击“", "点击蓝字", "点个", "喜欢此内容", "内容质量", "写下你的", "分享到")
+# 纯标点/emoji/分隔符行（公众号里用来断句的「...」「——」「·」）
+PUNCT_ONLY = re.compile(r"^[\W_]+$", re.U)
+# 中文数字章节号：一、 / 二. / 三．/ 第十一章
+CN_NUM = "一二三四五六七八九十百零〇两"
+CN_HEADING = re.compile(r"^(?:[%s]{1,3}[、.．]\s*\S|第[0-9%s]{1,3}[章节部篇讲]\s*\S)" % (CN_NUM, CN_NUM))
+# 常见小节标题（整行就是标题，没有标点）
+PLAIN_HEADINGS = {"写在最后", "写在前面", "写在开头", "前言", "序言", "序", "引子", "结语",
+                  "后记", "尾声", "总结", "小结", "附录", "致谢", "参考", "参考文献"}
+
+
+def is_noise(line):
+    """这一行是不是公众号尾部/模板噪声或残留标签。"""
+    s = line.strip()
+    if not s:
+        return False
+    if s in NOISE_LINES:
+        return True
+    if any(s.startswith(p) for p in NOISE_PREFIX):
+        return True
+    if s.startswith("<") and (len(s) <= 3 or not TAG.search(s)):
+        return True          # 断掉的开标签，如行尾孤立的 `<div`
+    if len(s) <= 12 and PUNCT_ONLY.match(s):
+        return True
+    return False
 
 
 def fetch(url, referer=None):
@@ -127,7 +161,8 @@ def to_markdown(html, media_dir):
         name = save_image(sa.group(1).strip("\"'"), media_dir, counter[0])
         if not name:
             return ""
-        return "\n\n![图片](media/%s)\n\n" % name
+        # alt 带序号：part-XX.md 里的原文和「本批可用配图」能按编号对上
+        return "\n\n![图%02d](media/%s)\n\n" % (counter[0], name)
 
     html = IMG_TAG.sub(img_sub, html)
     # 块级标签 → 换行
@@ -143,15 +178,23 @@ def to_markdown(html, media_dir):
             if lines and lines[-1] != "":
                 lines.append("")
             continue
+        if is_noise(ln):
+            continue
         lines.append(ln)
-    # 公众号常见标题：01XXX / （一）XXX
+    # 公众号常见标题：01XXX / （一）XXX / 一、XXX / 第X章 / 写在最后
     out = []
     for ln in lines:
-        if re.match(r"^0\d\s*[^\d]", ln) and len(ln) <= 30:
-            ln = re.sub(r"^(0\d)\s*", r"\1 ", ln)
-            out.extend(["", "## " + ln, ""])
-        elif re.match(r"^（[一二三四五六七八九十]+）", ln) and len(ln) <= 30:
-            out.extend(["", "### " + ln, ""])
+        title = ln.strip()
+        if re.match(r"^0\d\s*[^\d]", title) and len(title) <= 30:
+            title = re.sub(r"^(0\d)\s*", r"\1 ", title)
+            out.extend(["", "## " + title, ""])
+        elif re.match(r"^（[一二三四五六七八九十]+）", title) and len(title) <= 30:
+            out.extend(["", "### " + title, ""])
+        elif (CN_HEADING.match(title) and len(title) <= 40
+              and not title.endswith(("。", "！", "？", "…", ".", "!", "?"))):
+            out.extend(["", "## " + title, ""])
+        elif title in PLAIN_HEADINGS:
+            out.extend(["", "## " + title, ""])
         else:
             out.append(ln)
     md = "\n".join(out)
@@ -181,6 +224,7 @@ def main():
     print("md: %s" % path)
     print("title: %s" % title)
     print("images: %d" % n_img)
+    print("headings: %d" % sum(1 for ln in md.split("\n") if ln.startswith("## ")))
     print("chars: %d" % len(md))
 
 
