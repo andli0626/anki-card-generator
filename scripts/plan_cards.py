@@ -205,11 +205,24 @@ def analyze_chapters(chunks, level=1, min_chapters=3, min_cards=6, min_chars=500
                        % (len(substantive), len(rich), min_cards))
     if toc:
         reasons.append("原文检测到目录/章节列表，章节边界明确")
-    return {"level": level, "toc_detected": toc,
-            "chapter_count": len(chapters), "substantive_count": len(substantive),
-            "thresholds": {"min_chapters": min_chapters, "min_cards_per_chapter": min_cards,
-                           "min_chars": min_chars, "rich_ratio": 0.6},
-            "recommend_subdeck": recommend, "reasons": reasons, "chapters": chapters}
+    result = {"level": level, "toc_detected": toc,
+              "chapter_count": len(chapters), "substantive_count": len(substantive),
+              "thresholds": {"min_chapters": min_chapters, "min_cards_per_chapter": min_cards,
+                             "min_chars": min_chars, "rich_ratio": 0.6},
+              "recommend_subdeck": recommend, "reasons": reasons, "chapters": chapters}
+    # 单篇长文（网页/公众号最常见的形态）：第 1 级只有文章标题，章节在第 2 级
+    # 不自动改默认值（旧流程不变），只把「下一层能看到几节」告诉人
+    if level == 1 and len(chapters) <= 1:
+        deeper = analyze_chapters(chunks, level + 1, min_chapters, min_cards, min_chars)
+        if deeper["chapter_count"] > 1:
+            reasons.append("第 1 级只有文档标题；用 --heading-level %d 能看到 %d 个小节"
+                           "（实质 %d 个），长文按节拆子牌组请先看这一级"
+                           % (level + 1, deeper["chapter_count"], deeper["substantive_count"]))
+            result["deeper"] = {"level": level + 1,
+                                "chapter_count": deeper["chapter_count"],
+                                "substantive_count": deeper["substantive_count"],
+                                "recommend_subdeck": deeper["recommend_subdeck"]}
+    return result
 
 
 def sanitize_deck_title(title):
