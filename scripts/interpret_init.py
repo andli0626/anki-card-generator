@@ -51,8 +51,8 @@ def src_ref(items, limit=20):
 
 
 def module_block(m, mode):
-    head = "## %s\n\n- 路径：`%s`　规模：%d 行 / %d 文件；接口 %d、表 %d、任务 %d、页面 %d\n" % (
-        m["name"], m.get("path", "."), m["loc"], m["files"], m["apis"],
+    head = "- 路径：`%s`　规模：%d 行 / %d 文件；接口 %d、表 %d、任务 %d、页面 %d\n" % (
+        m.get("path", "."), m["loc"], m["files"], m["apis"],
         m["entities"], m["jobs"], m["pages"])
     if mode == "business":
         return head + """
@@ -96,21 +96,32 @@ def module_block(m, mode):
 """
     if mode == "tech":
         return head + """
-### 分层与职责
+### 入口、参数与产物
 
-> 待确认：Controller/Service/Mapper/领域模型/前端页面的边界与调用方向。
+> 待确认：可执行入口/CLI 子命令/导出函数/页面路由；输入参数、环境变量、输出文件或副作用。
+
+### 核心流程与数据流
+
+> 待确认：数据从哪里来（文件/接口/剪贴板/网络）、经过哪些函数或阶段、写到哪里去；
+> 按「入口 → 关键函数 → 数据结构 → 产物」列调用链，标 `file:line`。
+
+### 模块边界与复用关系
+
+> 待确认：本目录/模块对外暴露什么、依赖哪些其他脚本或库；哪些函数被多处复用。
+> Web 工程再补：Controller→Service→Mapper、前端路由→页面→API 封装。
 
 ### 典型代码模式（可出精讲卡）
 
-> 待确认：贴 5–20 行真实代码，说明为什么这么写、删了会怎样、换写法。
+> 待确认：贴 5–20 行真实代码，说明为什么这么写、删了会怎样、换写法；
+> 优先选正则解析、状态流转、文件/媒体处理、兼容兜底、幂等与 ID 生成等有判据的片段。
 
-### 配置与中间件
+### 配置、外部依赖与运行环境
 
-> 待确认：数据源、缓存、消息、定时、外部 HTTP、开关与环境差异。
+> 待确认：第三方库/二进制、网络服务、配置项与默认值、操作系统差异（如 macOS textutil）。
 
 ### 报错、兼容与坑
 
-> 待确认：异常处理、事务/幂等/锁、版本兼容、常见报错与修复。
+> 待确认：异常处理、退出码、重试/超时、历史数据兼容、常见报错与修复。
 
 """
     return head + """
@@ -138,6 +149,22 @@ def build_docs(theme, d, mode):
     langs = "、".join("%s(%d行)" % (e, v["loc"]) for e, v in
                      list(d.get("languages", {}).items())[:6]) or "待识别"
     dp = d.get("deck_plan", {})
+    emitted = {s.get("module") for s in dp.get("subdecks", [])}
+    if mode == "business":
+        read_first = """## 业务主流程（先读这里）
+
+> 待确认：用 5–8 步写清主链路（如：下单 → 校验 → 支付 → 履约 → 结算），
+> 每步标注入口页面/接口/任务，详见 [01-业务主流程](01-业务主流程.md)。"""
+    elif mode == "tech":
+        read_first = """## 核心执行链路（先读这里）
+
+> 待确认：选 2–4 条主链路，按「入口/CLI → 关键函数 → 数据结构/外部调用 → 产物」描述，
+> 详见 [02-核心机制与调用链](02-核心机制与调用链.md) 与 [01-分层架构与技术栈](01-分层架构与技术栈.md)。"""
+    else:
+        read_first = """## 资产盘点总表（先读这里）
+
+> 先看 [01-资产盘点表](01-资产盘点表.md)，再按模块读 `02-模块详解/`；
+> 每个工具/项目的定位、技术栈、能力边界与差异在盘点表中补齐。"""
     docs = {}
 
     docs["00-全景与导航.md"] = f"""# {theme} · 解读笔记 · 00 全景与导航
@@ -163,13 +190,12 @@ def build_docs(theme, d, mode):
         "| [{n}](02-模块详解/{s}.md) | {loc} | {apis} | {ent} | {jobs} | {pages} | {sug} |".format(
             n=m["name"], s=slug(m["name"]), loc=m["loc"], apis=m["apis"],
             ent=m["entities"], jobs=m["jobs"], pages=m["pages"],
-            sug="子牌组" if m.get("suggest_subdeck") else "父级/分组")
+            sug=("建议子牌组" if m["name"] in emitted
+                 else "内容较多，可按章/组拆" if m.get("suggest_subdeck")
+                 else "父级/分组"))
         for m in d.get("modules", [])) + f"""
 
-## 业务主流程（先读这里）
-
-> 待确认：用 5–8 步写清主链路（如：导入资料 → 预处理 → AI 生成 → 校验 → 评审 → 归档），
-> 每步标注入口页面/接口/任务，详见 [01-业务主流程](01-业务主流程.md)。
+{read_first}
 
 ## 拆牌组建议
 
@@ -325,16 +351,24 @@ def usage_md(theme, root, mode, d):
 
 ```bash
 SK=~/.agents/skills/anki-card-generator
+TOP=<本目录>   # {root}/anki/{theme}
+# 1) 侦察与骨架（已生成可跳过；重跑加 --force，使用说明不会被覆盖）
 python3 $SK/scripts/code_scan.py --root "{root}" --theme "{theme}"
-python3 $SK/scripts/interpret_init.py --root "{root}" --theme "{theme}" --mode {mode}
-# 写 atoms 后：
-python3 $SK/scripts/plan_cards.py merge --chunks <文档chunks或留空> --atoms plan/atoms/part-*.json \
-  --out . --deck "{theme}" --subdeck none
+python3 $SK/scripts/interpret_init.py --root "{root}" --theme "{theme}" --mode {mode} \
+  --code-map "$TOP/gen/code-map.json"
+# 2) 把解读笔记作为 chunks 来源（--out 传本目录，生成 ingest/chunks.json）
+python3 $SK/scripts/ingest_source.py --in "$TOP/解读笔记" --out "$TOP"
+# 3) 在 plan/atoms/*.json 写卡后合并（--out 同样传本目录，生成 gen/cards.json）
+python3 $SK/scripts/plan_cards.py merge --chunks "$TOP/ingest/chunks.json" \
+  --atoms "$TOP"/plan/atoms/*.json --out "$TOP" --deck "{theme}" --style paper
+# 4) 代码溯源/模块覆盖校验
+python3 $SK/scripts/check_cards.py --cards "$TOP/gen/cards.json" \
+  --chunks "$TOP/ingest/chunks.json" --code-root "{root}" --code-map "$TOP/gen/code-map.json"
 ```
 
-> 纯代码解读没有文档 chunks：merge 当前要求 `--chunks`，可对 README/解读笔记跑 ingest 生成；
-> atoms 的 `chunk_id` 必须存在于该 chunks.json（建议把解读笔记作为 chunks 来源）。
-> 技术精讲（Category/Chapter 字段、固定 6 子牌组）改用 `build_codewalk.py`，见 SKILL.md 轨道 B。
+> atoms 的 `chunk_id` 必须存在于 `ingest/chunks.json`，因此先对 `解读笔记/`（或 README）跑 ingest；
+> 代码出处写在 atom 的 `source`/`refs`，由 check 的 `--code-root` 校验。
+> 框架教学型、要 Category/Chapter 与固定 6 子牌组的代码走读改用 `build_codewalk.py`（轨道 B）。
 
 ## 维护
 
@@ -390,11 +424,21 @@ def main():
     os.makedirs(os.path.join(out, "plan", "atoms"), exist_ok=True)
     os.makedirs(os.path.join(out, "gen"), exist_ok=True)
     dp = d.get("deck_plan", {})
-    plan_lines = ["# 子牌组规划（建议）", "", dp.get("advice", ""), "",
-                  "| 子牌组全名 | 模块 | 建议 id | 预估卡 |", "|---|---|---:|---:|"]
-    for s in dp.get("subdecks", []):
-        plan_lines.append("| `%s` | %s | %d | ~%d |" % (
-            s["name"], s["module"], s["id"], s["est_cards"]))
+    plan_lines = ["# 子牌组规划（建议）", "", dp.get("advice", ""), ""]
+    subs = dp.get("subdecks", [])
+    if subs:
+        plan_lines += ["| 子牌组全名 | 模块 | 建议 id | 预估卡 |", "|---|---|---:|---:|"]
+        for s in subs:
+            plan_lines.append("| `%s` | %s | %d | ~%d |" % (
+                s["name"], s["module"], s["id"], s["est_cards"]))
+    else:
+        plan_lines += [
+            "当前没有达到拆分阈值的独立模块，建议先保持**单牌组**：",
+            "",
+            "- 用 atoms 的 `category`/标签或预览 `group` 做分组；",
+            "- 若解读笔记本身有清晰目录/章节，merge 时加 `--subdeck chapter` 按章节拆；",
+            "- 若后续补读的模块预估 ≥10 卡（或 ≥3000 行、≥12 个接口），再回到本文件更新拆分。",
+        ]
     write_if_absent(os.path.join(out, "plan", "deck-plan.md"),
                     "\n".join(plan_lines) + "\n", args.force)
     # 放在 atoms/ 目录外，避免被 merge 的 plan/atoms/*.json 通配当成真实原子（占位 chunk_id 会报错）
