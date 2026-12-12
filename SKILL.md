@@ -24,6 +24,20 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 
 > 外置归档盘（如 `/Volumes/SanDis1TB/anki笔记`）是迁移快照，可能缺 `config.json` 与新脚本，**只能增量 `rsync` 本次改动文件，禁止 `--delete` 全量镜像**。
 
+## 自更新（用户说「更新技能 / 有没有新版」）
+
+版本源是仓库根的 `VERSION`，发布走 GitHub Release（推 `v<版本号>` tag 自动打包）。更新器就是本技能里的脚本：
+
+```bash
+python3 $SKILL_DIR/scripts/update_skill.py --check    # 只看：有新版退出码 10，已最新 11
+python3 $SKILL_DIR/scripts/update_skill.py            # 有新版就装（自动备份，默认不删本地多出来的文件）
+python3 $SKILL_DIR/scripts/update_skill.py --rollback # 装坏了退回上一份快照
+```
+
+- 先 `--check` 汇报「本地 x.y.z → 远端 a.b.c」，用户同意再执行更新；不要不问就改用户装好的目录。
+- 国内网络下载卡住时加 `--mirror https://ghfast.top`；API 限流时加 `--token`（或 `GITHUB_TOKEN`）。
+- 细节、参数表、发版流程见 `references/update.md`。**注意**：运行副本与仓库是两份，`update_skill.py` 更新的是它自己所在的那一份。
+
 ## 全局配置（本机默认）
 
 技能根目录 `config.json` 是本机唯一的全局默认源，当前内容：
