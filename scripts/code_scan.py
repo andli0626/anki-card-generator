@@ -48,6 +48,57 @@ CONFIG_NAMES = (
 )
 ENTRY_HINTS = ("@SpringBootApplication", "public static void main", "if __name__ ==")
 
+# 目录职责启发式：按目录名/路径片段给「这块是干什么的」，只用于骨架表与拆章，
+# 结论仍要读码确认。顺序有意义（越靠前优先），例如 epoint-bug-vue 归前端、
+# epoint-bug-component 归后端。
+DIR_ROLE_RULES = (
+    (("sql", "ddl", "dml", "migration"), "数据脚本"),
+    (("test", "tests", "__tests__", "spec"), "测试"),
+    (("doc", "docs", "manual", "wiki"), "文档"),
+    (("script", "scripts", "tools", "tool", "bin"), "脚本/工具"),
+    (("deploy", "docker", "k8s", "helm", "jenkins", ".github", "ci"), "部署/CI"),
+    (("vue", "web", "front", "ui", "views", "pages", "components"), "前端"),
+    (("component", "service", "server", "api", "backend", "src/main/java"), "后端/服务"),
+)
+BUILD_FILES = ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle",
+               "settings.gradle.kts", "package.json", "requirements.txt",
+               "pyproject.toml", "go.mod", "Cargo.toml", "gradle.properties")
+TEST_FILE_RE = re.compile(r"(Test\.java|Tests\.java|_test\.py|\.spec\.(ts|js|tsx|jsx)$|\.test\.(ts|js|tsx|jsx)$)")
+DEPLOY_FILE_RE = re.compile(
+    r"(^Dockerfile$|^docker-compose.*\.ya?ml$|^Jenkinsfile$|^\.gitlab-ci\.yml$|^Chart\.yaml$"
+    r"|/\.github/workflows/|/k8s/|/helm/|/deploy/)", re.I)
+PORT_RE = re.compile(r"(?i)\b(?:server\.)?port\b\s*[:=]\s*[\"']?(\d{2,5})")
+
+
+def dir_role(path):
+    low = path.lower()
+    tokens = {t for t in re.split(r"[/_.\-]+", low) if t}
+    for keys, role in DIR_ROLE_RULES:
+        for k in keys:
+            if ("/" in k and k in low) or ("/" not in k and k in tokens):
+                return role
+    return "其他/资源"
+
+
+def render_tree(nodes, root_label="."):
+    """把前两层目录统计渲染成等宽文本树（贴 Markdown 用；图版走 tree_diagram.py）。"""
+    tops = [n for n in nodes if n["depth"] == 1]
+    lines = [root_label]
+    for i, t in enumerate(tops):
+        last = i == len(tops) - 1
+        lines.append(("└── " if last else "├── ") + t["path"] + "/" + _tree_summary(t))
+        kids = [n for n in nodes if n["depth"] == 2 and n["path"].startswith(t["path"] + "/")]
+        for j, k in enumerate(kids):
+            kl = j == len(kids) - 1
+            lines.append(("    " if last else "│   ") + ("└── " if kl else "├── ")
+                         + k["path"].split("/")[-1] + "/" + _tree_summary(k))
+    return "\n".join(lines)
+
+
+def _tree_summary(n):
+    loc = (" · %s 行" % format(n["loc"], ",")) if n.get("loc") else ""
+    return "　[%s] %d 文件%s" % (n.get("role", ""), n.get("files", 0), loc)
+
 JAVA_MAP_RE = re.compile(
     r"@(RequestMapping|GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping)"
     r"\s*(?:\((?P<args>[^)]*)\))?", re.S)
@@ -414,6 +465,9 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
     languages = {}
     apis, entities, jobs, listeners, pages, routes = [], [], [], [], [], []
     configs, docs, entries, mapper_xml = [], [], [], []
+    build_files, script_files, test_files, deploy_files = [], [], [], []
+    ports = []
+    dir_stats = {}
     scanned = skipped_size = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
@@ -466,6 +520,30 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
                 configs.append(rp)
             if fn == "Dockerfile" or low.startswith("docker-compose"):
                 configs.append(rp)
+
+            # ---- 目录骨架：只统计前两层，文件数含文档，行数只算代码 ----
+            parts = rp.split("/")[:-1]
+            for depth in range(1, min(2, len(parts)) + 1):
+                pref = "/".join(parts[:depth])
+                st = dir_stats.setdefault(pref, {"files": 0, "loc": 0})
+                st["files"] += 1
+                if ext in LOC_EXTS:
+                    st["loc"] += loc
+
+            # ---- 生命周期线索：构建/脚本/测试/部署/端口（启发式，需复核） ----
+            if fn in BUILD_FILES or low.endswith(".gradle") or low.endswith(".gradle.kts"):
+                build_files.append(rp)
+            if ext in (".sh", ".bat", ".ps1"):
+                script_files.append(rp)
+            if DEPLOY_FILE_RE.search("/" + rp):
+                deploy_files.append(rp)
+            if TEST_FILE_RE.search(fn) or "/test/" in "/" + rp.lower() or "/tests/" in "/" + rp.lower():
+                test_files.append(rp)
+            if low.startswith(".env") or ext in (".properties", ".yml", ".yaml", ".json"):
+                for m in PORT_RE.finditer(text):
+                    val = int(m.group(1))
+                    if 1 <= val <= 65535 and (rp, val) not in ports:
+                        ports.append((rp, val))
             if ext in DOC_EXTS:
                 docs.append(rp)
             if any(h in text for h in ENTRY_HINTS):
@@ -522,12 +600,32 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
     module_list.sort(key=lambda m: m["loc"], reverse=True)
     suggestion = build_suggestion(module_list, theme, deck_id)
 
+    tree_nodes = [
+        {"path": p, "depth": p.count("/") + 1, "files": st["files"],
+         "loc": st["loc"], "role": dir_role(p)}
+        for p, st in sorted(dir_stats.items(), key=lambda kv: (kv[0].count("/"), kv[0]))
+    ]
+    structure = {"tree": tree_nodes, "text": render_tree(tree_nodes),
+                 "note": "前两层目录统计（文件数含文档，行数只算代码）；职责标签为目录名启发式，需读码确认。"}
+    lifecycle = {
+        "build": sorted(set(build_files))[:40],
+        "scripts": sorted(set(script_files))[:40],
+        "tests": sorted(set(test_files))[:60],
+        "deploy": sorted(set(deploy_files))[:40],
+        "configs": sorted(set(configs))[:60],
+        "entries": sorted(set(entries))[:30],
+        "ports": [{"file": f, "port": p} for f, p in ports[:40]],
+        "note": "构建/测试/部署/端口线索来自文件名与配置文本，属启发式；端口要回配置文件确认用途。",
+    }
+
     return {
         "root": root, "theme": theme,
         "scanned_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "scanned_files": scanned, "skipped_oversize": skipped_size,
         "languages": dict(sorted(languages.items(), key=lambda kv: -kv[1]["loc"])),
         "modules": module_list,
+        "structure": structure,
+        "lifecycle": lifecycle,
         "counts": {"apis": len(apis), "entities": len(uniq_entities), "jobs": len(jobs),
                    "listeners": len(listeners), "pages": len(pages), "routes": len(routes),
                    "mapper_xml": len(mapper_xml), "docs": len(docs)},
@@ -640,6 +738,34 @@ def md_report(d):
         L.append("> merge 时可在 atoms 逐卡写 `\"deck\": \"<上表全名>\"`；"
                  "或文档型分块用 `--subdeck chapter`。id 为建议值，落定前用 `id_alloc.py` 查重。")
         L.append("")
+
+    st = d.get("structure") or {}
+    if st.get("text"):
+        L += ["## 目录骨架（前两层）", "", "```text", st["text"], "```", "",
+              "> 图版：`tree_diagram.py --from-dir <工程根> --depth 2 "
+              "--expand \"<重点模块>\"`，出 PNG 后挂到「目录结构」卡；一张图最多 3 张卡。", ""]
+    lc = d.get("lifecycle") or {}
+
+    def _lc(title, key, hint):
+        items = lc.get(key) or []
+        if not items:
+            return []
+        lines = ["### %s（%d）" % (title, len(items)), ""]
+        lines += ["- `%s`" % (x if isinstance(x, str) else "%s:%s" % (x["file"], x["port"]))
+                  for x in items[:25]]
+        if len(items) > 25:
+            lines.append("- …其余见 `code-map.json` 的 `lifecycle.%s`" % key)
+        lines += ["", "> %s" % hint, ""]
+        return lines
+
+    body = []
+    body += _lc("构建入口", "build", "版本/命令/产物目录要回文件确认，别按文件名猜。")
+    body += _lc("运行脚本", "scripts", "启动顺序、依赖服务、失败重试写进「环境搭建」章。")
+    body += _lc("测试线索", "tests", "分清单测/集成/冒烟；没有测试就写「当前无自动化测试」。")
+    body += _lc("部署与 CI", "deploy", "部署形态（jar/容器/静态包）、环境差异、回滚方式。")
+    body += _lc("端口线索", "ports", "端口用途要对照配置与启动日志，避免与其他服务冲突。")
+    if body:
+        L += ["## 生命周期线索（构建 / 运行 / 测试 / 部署）", ""] + body
 
     def table(title, rows, headers, limit=60):
         if not rows:
