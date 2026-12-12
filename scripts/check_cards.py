@@ -61,6 +61,10 @@ def main():
     ap.add_argument("--chunks", default=None, help="给了就做 grounding 与覆盖检查")
     ap.add_argument("--max-front", type=int, default=70)
     ap.add_argument("--dup-threshold", type=float, default=0.86)
+    ap.add_argument("--min-image-ratio", type=float, default=0.15,
+                    help="配图卡比例下限，低于则告警（技术/教材类章节建议 0.15–0.40）")
+    ap.add_argument("--max-image-ratio", type=float, default=0.45,
+                    help="配图卡比例上限，高于则告警（超过就成图册）")
     args = ap.parse_args()
 
     cfg = json.load(open(args.cards, encoding="utf-8"))
@@ -78,6 +82,10 @@ def main():
     qa = cfg.get("model") or {}
     if len(qa.get("fields") or ["正面", "背面"]) != 2:
         bad("model_fields", "-", "问答模型必须两字段（正面/背面）")
+
+    parent_deck = cfg.get("deck") or ""
+    declared_decks = {d.get("name") for d in (cfg.get("decks") or []) if isinstance(d, dict)}
+    deck_counts = {}
 
     chunks = {}
     if args.chunks:
@@ -99,6 +107,18 @@ def main():
             bad("no_source", kid, "缺 source（来源）")
         if not re.search(r"\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}", str(c.get("source")) + str(c.get("generated_at"))):
             missing_stamp += 1
+
+        raw_deck = (c.get("deck") or "").strip()
+        cdeck = raw_deck or parent_deck
+        if cdeck:
+            deck_counts[cdeck] = deck_counts.get(cdeck, 0) + 1
+        if raw_deck:
+            if raw_deck != parent_deck and raw_deck not in declared_decks:
+                bad("deck_not_declared", kid,
+                    "卡级 deck「%s」不在 cards.json 顶层 decks 清单（出包会缺 id/路由）" % raw_deck)
+            if raw_deck != parent_deck and "::" not in raw_deck:
+                warn("deck_not_hierarchical", kid,
+                     "子牌组建议用 `%s::章节名` 的 :: 分层命名" % parent_deck)
 
         img = c.get("image")
         if img:
@@ -184,14 +204,34 @@ def main():
                 100 * len(uncovered) / max(1, len(chunks))))
 
     total = len(cards)
+    # 子牌组碎片：总量不小但某章只有 1–3 张，建议并回上一级（仅警告）
+    child_decks = {n: k for n, k in deck_counts.items() if n != parent_deck}
+    if total >= 20:
+        for dname, dcnt in child_decks.items():
+            if dcnt < 4:
+                warn("subdeck_too_fragmented", dname,
+                     "子牌组仅 %d 张卡（<4），考虑并入上一级，避免牌组过碎" % dcnt)
+
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
+              "decks": {"parent": parent_deck, "declared": sorted(n for n in declared_decks if n),
+                        "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,
               "ok": not problems}
+    # 配图比例：太低说明把原文里的流程图/表格/代码块漏挂了；太高就是图册
     img_cards = sum(1 for c in cards if c.get("image"))
-    if cards and img_cards > max(1, int(len(cards) * 0.3)):
+    img_ratio = round(img_cards / max(1, len(cards)), 3)
+    result["image"] = {"cards": img_cards, "total": len(cards), "ratio": img_ratio,
+                       "min": args.min_image_ratio, "max": args.max_image_ratio}
+    if cards and img_ratio > args.max_image_ratio:
         warn("image_too_many", "%d/%d" % (img_cards, len(cards)),
-             "配图卡超过 30%，除非原文以图为主，否则按需再砍")
+             "配图卡 %.1f%% 超过上限 %.0f%%，除非原文以图为主，否则按需再砍" % (
+                 img_ratio * 100, args.max_image_ratio * 100))
+    if len(cards) >= 10 and img_ratio < args.min_image_ratio:
+        warn("image_too_few", "%d/%d" % (img_cards, len(cards)),
+             "配图卡仅 %.1f%%，低于建议下限 %.0f%%：技术/教材章节的流程图、架构图、"
+             "表格、代码块应挂到对应卡（见 weread_figures.py）" % (
+                 img_ratio * 100, args.min_image_ratio * 100))
 
     mix_target = (cfg.get("type_mix") or "")
     if mix_target and total >= 10:

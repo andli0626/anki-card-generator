@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化）。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书场景：「读取微信读书第 X 章/指定页 → 输出章节笔记 → 自动出 Anki」通过 GUI 逐屏截图、Vision OCR、页码复核生成 Markdown，再无缝续接轨道 A 完成制卡。
 ---
 
 # Anki 卡片生成
@@ -10,10 +10,36 @@ description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 
 ## 目录约定
 
 ```bash
-SKILL_DIR=~/.agents/skills/anki-card-generator      # 符号链接，指向全局安装目录
-REPO=~/Nutstore\ Files/我的待办/anki笔记              # 本机牌组仓库
+SKILL_DIR=~/.agents/skills/anki-card-generator      # 软链 → Doubao 运行副本 .user_skills/anki-card-generator
+REPO=~/我的待办/Soft/anki笔记                         # 本机牌组仓库（权威源在 Soft/ 下）
 OUT=<用户项目目录>/anki                              # 一次任务的产物落点
+
+# 权威 git 仓库（含微信读书轨道 C 与全部最新脚本）：
+#   ~/我的待办/Soft/anki笔记/20-脚本/skills/anki-card-generator
+# 本机以仓库版为权威源；改完仓库版后同步到运行副本（~/.agents 软链穿透到同一目录）：
+#   rsync -a --delete --exclude '.git' --exclude '__pycache__' --exclude '*.apkg' \
+#     ~/我的待办/Soft/anki笔记/20-脚本/skills/anki-card-generator/ \
+#     ~/Library/Application\ Support/DoubaoWork/Default/.doubaowork/agent_mode/workspace/.user_skills/anki-card-generator/
 ```
+
+> 外置归档盘（如 `/Volumes/SanDis1TB/anki笔记`）是迁移快照，可能缺 `config.json` 与新脚本，**只能增量 `rsync` 本次改动文件，禁止 `--delete` 全量镜像**。
+
+## 全局配置（本机默认）
+
+技能根目录 `config.json` 是本机唯一的全局默认源，当前内容：
+
+```json
+{
+  "default_style": "paper",
+  "styles": ["classic", "paper", "cornell", "code", "dark"],
+  "note": "优先级：命令行 --style > cards.json 的 style 字段 > 本文件的 default_style"
+}
+```
+
+- **默认显示样式 = 纸张（paper）**：不传 `--style` 时，`plan_cards.py merge` 与
+  `build_apkg.py` 都取 `config.json` 的 `default_style`（未配则回退 paper）。
+- 改了 `default_style` 即改本机所有后续出卡的默认样式；单任务要临时换样式仍可用 `--style` 覆盖。
+- `card_format.default_style()` 负责读取并校验取值，非法值一律回退 paper。
 
 两条轨道，先判断再动手：
 
@@ -21,6 +47,7 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 |---|---|---|
 | **A. 文档拆点（默认）** | 给一篇文档/一个文件夹，要笔记 + 新卡 | 摄取报告 + 分批任务包 + cards.json + 康奈尔笔记 + Obsidian 双链 + apkg + 总表 |
 | B. 仓库续写 | 代码精讲、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
+| **C. 微信读书章节（macOS）** | 用户说「读取微信读书第 X 章 / 指定页，输出笔记和 Anki」 | 逐屏截图 + Vision OCR + 页码复核 + 章节 Markdown + **续接轨道 A 出卡** |
 
 脚本一律用 `python3` 执行，依赖由脚本自行准备，不要手写 `PYTHONPATH` 或改系统 Python。
 
@@ -56,6 +83,23 @@ python3 $SKILL_DIR/scripts/ingest_source.py --in <文档或文件夹> --out $OUT
 - 网页正文先走 A0 的 `fetch_web.py` 落成本地 md，再喂 A1；直接把网页文字粘成 md 会丢图。
 - **图片会一起抽出来**：md/html 里引用的本地图、docx/pptx/pdf 的内嵌图，都落到 `ingest/media/`（命名 `文档key-原名`、按内容哈希去重），清单在 `manifest.json` 每个文件的 `media` 字段。
 
+### A1.5 章节结构判定与子牌组建议（脚本，有目录/章节时必跑）
+
+文档有目录、章节标题（`第X章`、`Chapter N`、多级 `heading`）时，先跑结构检测，再决定单牌组还是按章拆子牌组：
+
+```bash
+python3 $SKILL_DIR/scripts/plan_cards.py chapters \
+  --chunks $OUT/ingest/chunks.json --out $OUT/plan
+```
+
+产出 `plan/chapters.json` / `chapters.md`，并在 stdout 给出 `recommend_subdeck` 与理由。判定口径（保守，防碎片）：
+
+- 按标题栈第 N 级聚合（`--heading-level`，默认 1）；自动识别目录页（「目录/目次」标题，或 ≥5 行「章节名 + 页码/点引导线」），目录只作佐证。
+- **建议拆**：实质章节（默认 ≥500 字）≥3 个，且其中 ≥60% 预估卡量（`字数/1000×3.5`）≥6 张。
+- 不满足（短文、章节多但每章没几张卡）就保持单牌组；阈值可用 `--min-chapters` / `--min-cards` 调。
+
+**建议不等于自动拆**：把结论（几章、每章预估多少卡、是否建议）告诉用户并确认；用户同意后在 A4 的 merge 加 `--subdeck chapter`。用户明确说「按章节建子牌组」时可直接拆，但仍要在交付时说明牌组结构。
+
 ### A2. 分批（脚本）
 
 ```bash
@@ -79,25 +123,56 @@ python3 $SKILL_DIR/scripts/plan_cards.py split \
 
 七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
 
-**按需配图**（不是每张都配）：
+**按需配图**（技术／教材类章节要主动提高比例，不是可省则省）：
 
-- 只有「不看图就说不清」的卡才配：界面/布局、架构流程、状态变化、对比示意、报错截图、趋势图。
-- 定义、命令、阈值、观点这类纯文字能讲清的，不配图；配图卡控制在 20% 以内（`check_cards.py` 超 30% 会警告）。
-- 图片只能来自 `part-XX.md` 的「本批可用配图」或原文已有图片，不生成装饰图、不找网图。
-- atoms 里写 `"image": "<绝对路径>"`（任务包已给出绝对路径）+ `"image_caption": "这张图要看什么"`；图注不要写「图片」「示意图」这类空话。
-- 同一张图最多挂 2 张卡，且问法必须不同；一张图配五张卡就是图册，不是记忆卡。
+- **配图比例目标 20–35%**：`check_cards.py` 默认下限 15%、上限 45%，低于下限报 `image_too_few`（说明原文里的图/表/代码块漏挂了），高于上限报 `image_too_many`（成图册）。章节笔记 0 配图通常就是漏挂，不要默认「纯文字就够」。
+- 该配的：界面/布局、架构流程、状态变化、对比示意、报错截图、趋势图，**以及原文里的表格、公式块、关键代码段**（微信读书场景一律从 `pages/` 裁出来，见 C3.5）。
+- 纯定义、纯观点、纯阈值且原文确实无图的，不硬凑装饰图，也不找网图。
+- 图片只能来自 `part-XX.md` 的「本批可用配图」或原文已有图片；atoms 里写 `"image": "<路径>"` + `"image_caption": "这张图要看什么"`，图注要写清图里的步骤/维度/数值，别写「图片」「示意图」这类空话。
+- 同一张图最多挂 **3 张卡**，且问法必须不同；一张图配五张卡就是图册，不是记忆卡。
+- **章节配图用 `scripts/weread_figures.py`**（C3.5）：从页面截图裁图 → `figs/` → 按卡号写回 `image`/`image_caption` → 输出 `figure-map.json` 与配图比例。
 - **敏感图先筛**：儿童/学生正脸、身份证件、聊天记录里的手机号、家庭住址、成绩单，一律不挂卡；要用就裁到只剩界面/流程部分，或改用不含个人信息的架构图、示意图。
 - 预览与出包同一套渲染：`build_preview.py` 会把 `image` 一起收进 HTML（`media` 字段会显示实际图片数），预览里看不到图就说明 `cards.json` 的 `image` 路径不对。
+
+### A3.6 工程结构图（目录 / 模块 / 包结构，脚本）
+
+代码工程、系统架构类笔记，原文往往没有图，但「目录怎么分、模块怎么层、包怎么组织」看图比读字快得多。用 `scripts/tree_diagram.py` 现画，默认 `paper` 配色与卡片同色系。
+
+```bash
+# ① 自动扫描目录树（src/main/java 这类外壳目录自动跳过，节点自动标 java N / N 项）
+python3 scripts/tree_diagram.py --from-dir <工程根> --depth 2 \
+  --out "$OUT/img/01-repo-tree.png" --title "code/ 13 个工程" --expand epoint-igs-web
+
+# ② 声明式（模块分层、想把关键文件写进图里）
+python3 scripts/tree_diagram.py --spec tree.json --out "$OUT/img/02-war-tree.png"
+
+# ③ 画完挂卡（1-based 卡号，只改 image/image_caption，并回打印 image_ratio）
+python3 scripts/tree_diagram.py --attach "$OUT/cards.json" --image img/02-war-tree.png \
+  --cards 3,7 --caption "看三个分支与各自的职责"
+```
+
+- `tree.json` 结构：`{"title","theme","root":{"label","note","rows"},"nodes":[{"id","parent","label","note","rows"}]}`；`rows` 是「名称 + 弱化注释」两列，适合列关键文件。
+- 参数：`--theme paper|classic|code`、`--rankdir LR|TB`、`--font`（中文方框时指定）、`--dpi`、`--mermaid`（另出 `.mmd` 贴文档）。
+- **画完必须看图复核**：Read 打开 PNG（大图先 `sips -Z 900`），确认中文无方框、文字没被裁、父子关系一眼懂；节点数超 ~25 或高 > 3000 就拆图或降 `--depth`。
+- 一张结构图最多挂 3 张卡，问法要不同（分几组 / 这层放什么 / 改动落在哪）；工程类笔记建议 2–3 张（总览 / 内部 / 包结构），正好把配图比例带到 20% 左右。
+- 完整规则、schema、坑表见 `references/diagram-trees.md`。
 
 ### A4. 合并成笔记 + cards.json（脚本）
 
 ```bash
 python3 $SKILL_DIR/scripts/plan_cards.py merge \
   --chunks $OUT/ingest/chunks.json --atoms $OUT/plan/atoms/part-*.json \
-  --out $OUT --deck "<牌组名>" --deck-id <稳定id> \
-  --category "<默认分类>" --style classic \
+  --out $OUT --deck "<父牌组名>" --deck-id <稳定id> \
+  --category "<默认分类>" --style paper \
   --type-mix "qa:65,cloze:25,judge:5,mcq:5" --notes both
+# 章节检测建议拆、且用户确认后追加（默认 none=单牌组，旧行为不变）：
+#   --subdeck chapter                 按标题栈第 1 级派生「父::01 章名」
+#   --subdeck-level 2                 用第 2 级标题
+#   --deck-template "{parent}::{idx:02d} {title}"
+#   --subdeck-id-start 1800000000301  缺省 deck_id+100；已分配 id 以 gen/deck.json 为准
 ```
+
+atoms 也可逐卡覆盖归属：`"deck": "父::指定子牌组全名"`（最高优先，短名自动挂父级），或 `"chapter": "第3章 xxx"`（按标题匹配）。前言、无标题块、匹配不到章节的卡**留父牌组且不写 `deck` 字段**。
 
 产出：
 
@@ -108,11 +183,13 @@ python3 $SKILL_DIR/scripts/plan_cards.py merge \
 | `obsidian/source-<文档>.md` | 资料摘要页，卡按章节分组，`来源：[[…]]` 可回溯 |
 | `obsidian/<概念>.md` | 概念页，frontmatter 带 `tags/type/source/created/category`，`> [!summary]` + 判据 + 关联 |
 | `obsidian/index.snippet.md` / `log.snippet.md` | 贴进 vault 的索引与日志片段 |
-| `plan/type-mix-report.json`、`plan/coverage.json` | 题型实际比例、章节覆盖率（哪些块没出卡） |
+| `plan/type-mix-report.json`、`plan/coverage.json` | 题型实际比例、章节覆盖率（哪些块没出卡）；拆子牌组时含 `cards_by_deck` |
+| `gen/deck.json` | 拆子牌组时含 `subdecks`（稳定 id+全名）与 `cards_by_deck`，重跑 merge 复用旧 id |
 
 - `--vault <vault路径/主题>` 时直接写进 Obsidian vault（先读该 vault 的 `index.md` 口径再落笔）。
 - `concept` 填了才建概念页；`links` 里的目标必须真实存在或本次新建，别造空链。
 - 覆盖率报告里 `uncovered` 是「这一节没出卡」，要么补卡要么在交付说明里写清为什么不值得出。
+- **子牌组与 guid 红线（旧专题尤其注意）**：没有卡级 `deck` 字段时，guid 仍按顶层牌组名计算，旧包重导是更新；一旦把原来的单牌组专题改成 `父::章节` 子牌组，**牌组名变化会使 guid 变化、Anki 把它当新卡（旧卡仍留在原牌组，看起来像翻倍）**。新专题可直接按章拆；已导入过的旧专题要拆，先在 Anki 内用 `createDeck`+`changeDeck` 迁移卡片（或接受一次性重建并清理旧牌组），不要直接重导改名后的包。
 
 ### A5. 硬校验（脚本，不过不许出包）
 
@@ -120,17 +197,24 @@ python3 $SKILL_DIR/scripts/plan_cards.py merge \
 python3 $SKILL_DIR/scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
 ```
 
-查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。`problems` 非空即退出码 1，修完再跑。
+查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。多子牌组时另查：卡级 `deck` 必须在顶层 `decks` 清单或等于父牌组（`deck_not_declared`，硬错误）、子牌组建议 `::` 分层；总量 ≥20 时某子牌组仅 1–3 张给 `subdeck_too_fragmented` 警告（建议并回上一级，不阻断）。结果里的 `decks.cards_by_deck` 是各牌组张数（父级无 `deck` 字段的卡计入父名）。`problems` 非空即退出码 1，修完再跑。
 
 ### A6. 出包 + 预览 + 交付（脚本）
 
 ```bash
-python3 $SKILL_DIR/scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg --style classic
+python3 $SKILL_DIR/scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg --style paper
+python3 $SKILL_DIR/scripts/verify_apkg.py --apkg $OUT/<牌组>.apkg --expect-cards <张数> --deck "<父牌组名>"   # 出包体检，不过不许交付
+# 多子牌组包可加：--expect-deck-count <父+子总数>；--deck 传父名时按前缀匹配其全部 :: 子牌组
 python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/gen/cards.json --out $OUT/卡片总表 --style all
 ```
 
+`verify_apkg.py` 是出包后的硬闸门：查包结构、Default 残留、牌组层级完整（父牌组缺失会让 Anki 主界面整支不显示）、卡片数、模型字段、媒体清单与绝对路径。退出码 1 表示有问题，修完再交付。`--deck` 支持前缀：传父牌组名时，包内所有 `父::子` 都算匹配（结果 `deck_match=prefix`）；传完整子牌组名且包内仅一个承载牌组时为精确匹配。新版 `build_apkg.py` 按卡级 `deck` 路由到多个 deck（未声明的牌组用稳定 hash id 自动注册），自动为每个 `::` 牌组补建父级，返回 `cards_by_deck`、`parent_decks_added` 与 `missing_parent_decks`；只删除 genanki 的 id=1/Default，不会再误删多子牌组。
+
+`build_preview.py` 在检测到多张不同卡级 `deck` 时，筛选 chips 自动改为按子牌组叶子名聚合、卡片顶部显示完整 `父::章` 路径，Markdown 总表也按章分组并标注每卡牌组；单牌组保持原 `group` 分组不变。预览 HTML 与五套样式页都带 `viewport-fit=cover`，手机浏览器直接打开即可滑动看宽表、点大图。
+
 - `build_apkg.py` 按 `type` 路由模型：qa/judge/mcq/code/img 走两字段问答模型，cloze 走 CLOZE 模型；再把 `category/date/source` 渲成背面底部 `div.meta` 信息条。
-- 任意题型都能带 `image`：渲染成 `.figure`（图 + 图注），自动进包、改名为包内哈希名；模板自带点击放大脚本（点图全屏、再点或 Esc 还原）。
+- 任意题型都能带 `image`（**含 `cloze`**，其图渲染到 `Extra` 答案面，不干扰挖空题干）：渲染成 `.figure`（图 + 图注），自动进包、改名为包内哈希名；模板自带点击放大脚本（点图全屏、再点或 Esc 还原）。
+- `build_apkg.py` 出包时自动把 `styles/_align.css` 拼到模型 CSS 末尾；`card_format.py` 负责 `basic/vocab` 题型归一、术语卡字段转换与编号答案逐行。历史包迁移可把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段，重导即为更新而非新增。
 - `--style` 选显示样式；`build_preview.py --style all` 额外产出 5 个 `卡片总表-style-<key>.html`，先让用户挑样式再定稿。预览会渲染 `image`（`.figure` + 图注），并把图片复制到 HTML 同目录，`media` 数应等于配图卡数。
 - 交付四件：`<牌组>.apkg`（双击导入）、`<牌组>.tsv`（并进既有类型时用）、`卡片总表.html`（先看再导）、`卡片总表.md`（归档）；轨道 A 额外给康奈尔笔记与 Obsidian 目录。
 - 首次合作先出 3–5 张让用户确认口径（题型配比、样式、文案风格），确认后再跑全量。
@@ -142,8 +226,14 @@ python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/gen/cards.json --out $O
 ```bash
 python3 $SKILL_DIR/scripts/anki_import.py --ping          # 探测：Anki 是否在跑、插件是否就绪
 python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
-  --deck "<牌组名>" --expect <张数>                       # 导入并校验张数
+  --deck "<牌组名>" --expect <张数>                       # 导入 + 张数/层级校验 + 内容级校验
+python3 $SKILL_DIR/scripts/anki_import.py --apkg $OUT/<牌组>.apkg \
+  --check-only --deck "<牌组名>" --expect <张数>           # 不导入，只复核已导入牌组的内容
+python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
+  --deck "<牌组名>" --expect <张数> --sync-styling         # 旧模型 CSS 残留时补共享排版规范
 ```
+
+**张数对 ≠ 内容对**：`--import` 默认跑内容级校验（`--no-content-check` 可关），退出码 5 表示内容不符。校验项：包内每条笔记字段与本机逐条比对（防「包导进去了但界面还是旧内容」）、模型 CSS 是否含 `全局共享排版规范`、实际渲染卡片的 CSS、`.figure`/`.enum-item` 标记、图片引用是否落到 `collection.media`、字段里有无绝对路径。只用 `getDeckStats` 查张数会漏掉这些最隐蔽的故障。
 
 三种探测结果对应三种动作：
 
@@ -155,11 +245,78 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 
 硬规则：
 
-- **牌组名必须用 `::` 分层**（`主题::子牌组`），不要用 `>`、`/`、`-`，否则 Anki 里不是层级而是普通字符。
-- `--expect` 与实际不符时退出码 4：先查是不是牌组名不一致导致进错牌组，或重复导入了两套。
-- 稳定 guid = 牌组名 + 正面文本：同一 `deck_id` 重复导入是**更新字段**，不会翻倍；改了牌组名会被当成新卡，改名要在 Anki 里改牌组（`createDeck` + `changeDeck` + `deleteDecks`），别重出包。
+- **牌组名必须用 `::` 分层**（`主题::子牌组`），不要用 `>`、`/`、`-`，否则 Anki 里不是层级而是普通字符。多子牌组包导入后，`--deck "<父牌组>" --expect <总数>` 即可：Anki 查询 `deck:"父"` 天然包含全部 `::` 子牌组（`findCards` 计数），内容级校验同样按父名覆盖子级；`getDeckStats` 只统计父牌组自身的直接卡，不能用它的 `total_in_deck` 当总数。
+- 退出码：**2** 连不上 / **3** 导入失败 / **4** 张数或牌组层级不符 / **5** 内容级不符。`--expect` 不符时先查是不是牌组名不一致导致进错牌组，或重复导入了两套。
+- 稳定 guid = 牌组名 + 正面文本：同一 `deck_id` 重复导入是**更新字段**，不会翻倍；改了牌组名会被当成新卡，改名要在 Anki 里改牌组（`createDeck` + `changeDeck` + `deleteDecks`），别重出包。重制包（补配图、改排版）后重导是安全的，但**重导完仍要跑一次 `--check-only`**，确认字段真的被更新（`fields_missing_in_anki` 必须为 0）。
+- **本机同名的旧模型不会被 apkg 自动覆盖 CSS**：Anki 导入遇到同 id 模型时可能保留旧样式，导致「新包进去了，卡片还是居中、编号挤成一团」。内容级校验会检查 `modelStyling` 与 `cardsInfo.css` 是否含 `全局共享排版规范`；缺了就加 `--sync-styling`，它只把 `_align.css` 追加到同名模型（不覆盖用户自定义 CSS）。
+- **图片是否落地要看 `collection.media`**：`verify_apkg.py` 只证明图在包里，导入后还要确认 `<img src>` 引用的文件在 `getMediaDirPath` 目录下，否则是破图。
+- **新牌组用 `::` 分层时，出包前必须让父牌组也作为独立 deck 存在**。genanki 只写完整名 `本体论笔记::第3章 …`，Anki 导入后 decks 表里只有子级、没有父级，主界面牌组树因此**整支不显示**（AnkiConnect 却能查到全部卡片，极易误判为导入失败）。出包后调一次 `createDeck("父牌组名")` 补建即可；`check_cards`/`anki_import.py` 的 `--expect` 通过不代表界面可见，导入后要再确认父级在 `deckNames` 里。
 - 装插件是对用户环境的**持久改动**，必须显式征得同意；未同意只交付 apkg + 一句「双击导入」。
 - 导入不写用户的 `collection.anki2` 本体，也不用关 Anki；导完提醒一句「要上 AnkiWeb 就点同步」。
+
+## 轨道 C：微信读书章节 → 文档 → Anki（仅 macOS）
+
+用户给出微信读书截图，或说「读取微信读书第 X 章」「从第 N 页到 M 页，输出笔记和 Anki」时走这里。**C3 完成后不停顿，自动续接轨道 A1–A7 完成制卡**。详细判定规则、参数与踩坑见 `references/weread-workflow.md`。
+
+### C0. 定位与前置检查
+
+```bash
+python3 -c "import Quartz, AppKit, PIL; print('gui deps ok')"   # 缺依赖按报错安装 pyobjc / Pillow
+```
+
+- 从用户截图或桌面控制能力读取当前页码，确认起始**双页屏**（如 `54/55` 写作 `--start 54`）。
+- 微信读书一屏 = 2 页，方向键一次翻一屏；当前不在起始屏时用 `--rewind N` 回翻 N 屏，或直接用 `--start` 从该屏开始截。
+- 章节终点靠向前多截几屏探测：正文最后一屏之后紧接「整页只有一个大标题的绿色扉页」。
+
+### C1. 逐屏截图
+
+```bash
+python3 $SKILL_DIR/scripts/weread_capture.py --start 54 --screens 16 \
+  --out "$OUT/pages" --delay 0.55
+```
+
+- 缺省自动探测窗口 id；探测失败时传桌面控制能力拿到的 `--window-id`。
+- 先用 `--dry-run` 确认页码换算，再真跑。
+- `--crop auto` 自动去黑边；深色主题或切错时显式 `--crop x,y,w,h`（x,y,宽,高）。
+- 文件名中的页码是**预期值**，必须用 C2 复核，禁止只看拼图缩略图判定章节边界。
+
+### C2. 拆分 / OCR / 页码复核 / 汇总
+
+```bash
+python3 $SKILL_DIR/scripts/weread_pipeline.py all --workdir "$OUT"
+```
+
+产出 `text/`（拆开的单页）、`text2/`（增强图）、`text/*.txt`（OCR 文本）、`page-map.json`（页码复核）、`all_raw.txt`（按页汇总）、`contact_sheet.png`（快速浏览）。
+
+- **边界判定以 `page-map.json` 为准**：`ok=false` 时用增强截图人工复核；扉页右半无页码且 OCR 到章标题属正常（`right_absent_chapter_title=true`）。
+- 删除越界截图后必须 `rm -rf text text2 all_raw.txt` 再重跑 `all`，否则旧页文本会残留。
+- 缩略图曾把 `82/83` 肉眼误读为 `92/93`，多截 11 张越界图——不要重复这个错误。
+
+### C3. 整理 Markdown 并自动出卡
+
+- 阅读 `all_raw.txt`，按小节还原结构；表格、代码块对照原截图重建，不照抄错位 OCR。
+- 逐节嵌入截图 `![第 X-Y 页 …](pages/page_XXX-YYY.png)`，并逐个校验引用文件存在。
+- 人工校对行尾断字、形近字、专有名词；图片与代码以原截图为准。
+- 清理 `text/`、`text2/`、`all_raw.txt` 与临时 png，保留 `pages/` 和 `page-map.json`。
+- 立即把生成的 Markdown 作为 A1 输入，按 A1→A7 出卡并交付；牌组名沿用 `本体论笔记::第X章 <章节名>` 这类 `::` 分层格式。
+
+### C3.5 章节配图（提升配图比例，章节类必做）
+
+章节 Markdown 整理完不等于可以出卡：原文里的**流程图、架构图、表格、公式块、关键代码段**都要裁出来挂到对应卡片。把整屏截图直接挂上去是错的——字太小、大半是无关正文。
+
+```bash
+# 1) 写 $OUT/figures.json：每条给 page / half(L|R) / box / caption / cards(1-based 卡号)
+# 2) 裁图并复核（看 figs/_contact.png；图注或表格边线被切就调 box 重跑）
+python3 $SKILL_DIR/scripts/weread_figures.py --spec $OUT/figures.json --preview
+# 3) 写回 cards.json（自动加 image/image_caption，统计配图比例）
+python3 $SKILL_DIR/scripts/weread_figures.py --spec $OUT/figures.json --apply
+```
+
+- 一屏 = 双页：`half: L` 取文件名里的前一页，`R` 取后一页；`box` 用**相对比例** `[x0,y0,x1,y1]`，不同章节的 Retina 尺寸略有差异也能复用。
+- 裁图只留「图本身 + 图注」，表格/代码块放大 1.7–2.0×；脚本会做轻度 autocontrast + 锐化。
+- `figs/figure-map.json` 记下每张图的来源页、图注、挂卡号与 `ratio`，文档改版后按它回改；`--apply` 会先备份 `cards.pre-figures.json`（若由外部脚本做）。
+- 目标比例 20–35%，再用 `check_cards.py --cards ...` 复核 `image.ratio` 落在 15–45% 区间。
+- 挑图靠放大看原半页，别靠拼图缩略图（曾用缩略图把 82/83 误读成 92/93，多截 11 张）。
 
 ## 题型配比与显示样式
 
@@ -180,8 +337,8 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 
 | key | 风格 | 适合 |
 |---|---|---|
-| `classic` | 清爽学术，深蓝标题 + 浅灰判据块 | 默认，通用 |
-| `paper` | 暖纸底 + 左侧竖线 + 衬线 | 阅读型、人文类 |
+| `classic` | 清爽学术，深蓝标题 + 浅灰判据块 | 通用 |
+| `paper` | 暖纸底 + 左侧竖线 + 衬线 | **本机全局默认**（config.json），阅读型、人文类 |
 | `cornell` | 康奈尔三区（线索/笔记/总结） | 教学、课堂笔记 |
 | `code` | 深色 `#0d1117` + 荧光绿代码 | 技术、代码精讲 |
 | `dark` | 深灰大字距 | 夜间、手机刷卡 |
@@ -193,6 +350,16 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 ```
 
 三要素必填且顺序固定：**分类 → 生成日期（到分钟）→ 来源（文件 §章节）**。这是用户固定要求，`check_cards.py` 会拦缺失。
+
+### 固定排版规范（用户要求，五套样式共用）
+
+由 `styles/_align.css` + `scripts/card_format.py` 统一实现，`build_apkg.py` 出包与 `build_preview.py` 预览都自动加载，做到「预览即所得」：
+
+- **问题与答案默认左对齐、靠左显示**。`.card/.q/.front/.a/.back` 全部 `text-align:left !important`，并用 `.card > *{margin-left:0;margin-right:auto}` 压住旧模板的 `margin:0 auto` 居中。旧包里写死的 `text-align:center` 导入后也不会再居中。
+- **答案里的编号按序号一行一条**：`card_format.normalize_answer()` 把 `①…；②…；③…` 拆成 `.enum-item`（编号用 `.enum-mark` 着色），编号后的总结句落到 `.enum-tail`；已是 `<ul>/<li>` 的答案保持原样但统一左对齐。
+- **配图靠左**：`.figure` 左对齐；`cloze` 卡的 `image` 渲染到 `Extra`（答案面），其他题型渲染到正面。
+- **手机阅读不横向溢出**（`_align.css` 全局，五套样式共用）：长 URL/英文串 `overflow-wrap:anywhere` 自动断行；宽表格与代码块在卡内横向滑动（`display:block;overflow-x:auto`），不把整页撑宽、不把字号压成蚂蚁；图片/视频/ SVG 不超过卡宽，超宽截图可横滑查看；点图放大上限提到 `96vw/92vh`（密字截图尽量占满屏）；`≤480px` 时按刘海/手势条加 `env(safe-area-inset-*)` 安全区、表格字号与内边距收紧。预览 HTML 同样带 viewport 与手机头部（搜索框 16px 防 iOS 自动放大）。
+- 换样式只换 CSS 与模板，这套规范始终拼在末尾，不会被五套样式覆盖；不要在字段里再手写 `text-align` / `align="center"`。
 
 ## 轨道 B：已有牌组续写 / 代码精讲（第 6–12 节）
 
@@ -259,16 +426,22 @@ python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/test.json --out $OUT/�
   "title": "全栈交付 · 卡片总表",
   "deck": "全栈交付",
   "deck_id": 1800000000003,
+  "decks": [
+    {"id": 1800000000301, "name": "全栈交付::01 基础"},
+    {"id": 1800000000302, "name": "全栈交付::02 进阶"}
+  ],
   "model": {"name": "全栈交付·问答", "id": 1800000000001, "fields": ["正面", "背面"]},
   "cards": [
-    {"front": "为什么 controller 不放业务逻辑？", "back": "<b>①</b> 职责边界…<br><b>②</b> 事务…", "source": "02 §2.2", "tags": ["后端", "L2"], "group": "后端与数据"}
+    {"front": "为什么 controller 不放业务逻辑？", "back": "<b>①</b> 职责边界…<br><b>②</b> 事务…", "source": "02 §2.2", "tags": ["后端", "L2"], "group": "后端与数据"},
+    {"front": "子牌组卡示例？", "back": "…", "deck": "全栈交付::01 基础"}
   ]
 }
 ```
 
-- `group` 可选，用于预览分组；不给就取第一个标签。
-- `deck_id` / `model.id` 必须稳定：同 id 重复导入是更新，不会长出新类型或新牌组。
-- 已有牌组续写：复用上次的 `deck` 与 `deck_id`，否则会分裂成两个同名不同 id 的牌组。
+- `group` 可选，用于预览分组；不给就取第一个标签。**多子牌组时预览优先按卡级 `deck` 的叶子名聚合。**
+- `decks` 可选：子牌组清单（稳定 `id` + 全名）；每张卡可用 `deck`（完整 `::` 名）路由，**父级卡不写 `deck` 字段**。没有任何卡级 `deck` 时就是旧的单牌组格式，guid 计算与旧版完全一致。
+- `deck_id` / `model.id` 必须稳定：同 id 重复导入是更新，不会长出新类型或新牌组；子 deck id 由 merge 分配并记录在 `gen/deck.json`，重跑复用。
+- 已有牌组续写：复用上次的 `deck` 与 `deck_id`，否则会分裂成两个同名不同 id 的牌组。**已导入的单牌组不要直接改拆 `::` 子牌组**（牌组名变 → guid 变 → 被识别为新卡），先在 Anki 内迁移，详见 A4 红线。
 
 ### 图片与音频写法
 
@@ -348,7 +521,11 @@ PY
 | 导入后图片不显示 / 显示「缺失媒体文件」 | ① 图片没进包（`media` 为空或重打包时漏掉数字序号文件）② 字段里留了本地路径，Anki 只认 `collection.media` 里的文件名 ③ CSS 里 `img` 没设宽度，图撑破卡片 | 用现在的 `build_apkg.py`：自动收集、改名、写入 `media`、重打包全量条目；校验看 `media.in_package` 与 `absent_local_path`；CSS 已内置 `img{max-width:100%}` |
 | 图片显示成破图但 `media.count` 正常 | 两个源文件同名被覆盖，或引用名与包内名不一致 | 脚本已用「哈希前缀-原名」防重名；手改过 `front/back` 就别再手写文件名，重跑脚本 |
 | 图片点不动 / 放不大 | ① 模型模板里没有放大脚本（旧包导入的模型）② 字段里手写了 `<img>` 且被 CSS 裁掉 | 用 `build_apkg.py` 重出包并重导（同 deck+front 只更新字段）；脚本在 `qfmt/afmt` 末尾注入点击放大逻辑，点图全屏、再点/按 Esc 还原 |
-| 配图太多、卡片变图册 | 把原文里的图全挂上了 | 只保留「不看图说不清」的卡，配图卡 ≤20%；`check_cards.py` 的 `image_too_many` 会提示 |
+| 想画工程目录/模块/包结构图，手画太乱 | 没有绘图能力 | 用 `scripts/tree_diagram.py --from-dir <根> --depth 2` 自动扫描；要把关键文件写进图里用 `--spec tree.json`；画完 `--attach cards.json --cards 3,7` 直接挂卡 |
+| 结构图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
+| 结构图太宽/太高，手机看不清 | 节点过多或层深 + 横向布局 | 降 `--depth`、拆成 2–3 张（总览/内部/包结构）、或 `--rankdir TB`；节点 >25 一律拆 |
+| 一张结构图挂了 5 张卡 | 图册化，不是记忆卡 | 一图最多 3 卡且问法不同（分几组/这层放什么/改动落哪）；超了就把图拆细 |
+| 配图卡比例过高／过低 | 把原文图全挂上，或一张没挂 | `check_cards.py` 输出 `image.ratio`，默认建议 15–45%（目标 20–35%）；太低用 `weread_figures.py` 从章节截图补裁图，太高按「不看图说不清」砍 |
 | 同内容出现两张 | 更换了 `front` 文案 | 稳定 guid 依赖 `front`，改写文案即视为新卡 |
 | `ingest` 报 `low_text` | 扫描件/图片型 PDF，抽不出正文 | 先 OCR（`verified-image-ocr` / mediakit），再喂 md |
 | 切块把整节吞进表格 | 段落紧贴表格行，没有空行 | 源文件表格前后留空行；脚本已做「短引导句并入表格」的兜底 |
@@ -363,8 +540,26 @@ PY
 | 卡片背面只有一句散文 | 拆点没做判据化 | 按 `references/note-methods.md` 补 2–4 条可勾选判据 |
 | `anki_import.py --ping` 退出码 2 | Anki 没开 / 插件没装 / 装了没重启 | 先 `open -a Anki` 等 5–10 秒；确认 `addons21/2055492159/__init__.py` 在；刚装完必须完整退出 Anki 再打开（`open -a` 连点两次只会开两个窗口，不会加载新插件） |
 | 导入后牌组不在「F10 开发」下面 | 牌组名用了 `>` 或 `-` | 牌组名统一 `::`；已导入的用 `createDeck` + `changeDeck` 迁移卡片，再 `deleteDecks` 删旧牌组，别重新出包 |
-| 导入后卡片翻倍 | 牌组名变了，guid（牌组名+正面）跟着变 | 改名前先迁移牌组再删旧包；同名的重复导入只会更新字段 |
+| 导入后卡片翻倍 | 牌组名变了，guid（牌组名+正面）跟着变 | 改名前先迁移牌组再删旧包；同名的重复导入只会更新字段。**把旧的单牌组专题直接改成 `父::章节` 子牌组同样会翻倍**：先在 Anki 内 `createDeck`+`changeDeck` 迁移，或接受一次性重建并清理旧牌组；新专题无此历史包袱 |
+| 手机上宽表格/长链接把卡片撑出屏幕 | 旧 CSS 无断词与横滑容器，预览页也缺 viewport | 已修：`_align.css` 加 `overflow-wrap:anywhere`、表格/代码块卡内横滑、安全区；预览模板加 `viewport-fit=cover`。重出包/重新生成预览即可；写作上仍应把超宽表拆成多条列表卡（见 `note-methods.md` 手机写作规则） |
+| 子牌组只有两三张卡、牌组树很碎 | 章节切得太细或该章内容本来就少 | `check_cards.py` 的 `subdeck_too_fragmented` 仅警告不阻断；把该章并回上一级（merge 用 `--subdeck-level` 调高层级，或 atoms 用 `deck` 指定父名），不要为凑章节硬拆 |
 | 装插件后「工具 → 插件」里多一条 | AnkiConnect 已生效 | 不需要就删掉该插件并重启；已导入的卡不受影响 |
+| 导入成功、张数也对，但 Anki 主界面看不到新牌组 | 牌组名用了 `::`，但父牌组没有独立 deck 条目，牌组树整支不显示 | 用 `createDeck("父牌组名")` 补建父级；验证要看 `deckNames` 里父子两级都在，不能只看 `--expect` 通过 |
+| 刚装完 AnkiConnect，端口仍连不上 | 插件需重启 Anki 才加载；`osascript ... to quit` 常被权限违例 (-10004) 拦截 | 用 `kill -TERM <PID>` 优雅退出（SIGTERM 让 Anki 自行保存），再 `open -a Anki`，等 8765 监听后 ping |
+| 微信读书按键后页码不变 | 后台 HID 事件被丢弃 / 窗口未前置 / osascript 权限违例 | 用 C1 的 `weread_capture.py`（NSWorkspace 前置 + `CGEventPost(kCGHIDEventTap)`），不要走 osascript |
+| 截图带粗黑边或切掉正文 | Retina 窗口边框 / 深色主题导致自动检测失效 | `--crop auto` 失败时显式 `--crop x,y,w,h`，或 `--crop none` 后手工裁 |
+| 章节边界判断错、多截一章 | 拼图缩略图误读页码 | 只用 `page-map.json` 的 OCR 复核 + 全尺寸图判定；删越界图后清 text/text2 重跑 |
+| OCR 行尾断字、形近字、表格错位 | Vision 对低分辨率/多列排版识别有限 | 放大 2× + autocontrast + SHARPEN 已内置；仍错就对照原截图人工校对，表格/代码直接重建 |
+| 图片引用 MISSING | 页码补零位数不一致（2 位 vs 3 位） | 截图统一 `--pad 3`，并逐个修正 Markdown 引用 |
+| 体检报「media 清单中的文件未进包」但图其实在包里 | 旧版 `verify_apkg.py` 拿 media 的**值**（文件名）比对 zip，而 genanki 用**键**（数字序号 0/1/2…）命名文件 | 已修：键/值两种命名都兼容；并新增「字段引用了包内找不到的图片」检查（`dangling_refs`） |
+| 填空卡配了图却不显示 | 旧版 `build_apkg.py` 只在非 cloze 分支处理 `image`，cloze 的 `_image` 没设置 | 已修：cloze 也收集媒体，图渲染到 `Extra` 答案面 |
+| 重出包导入后卡片翻倍 | guid 基准被从「原始 front」改成「包装后的 HTML front」 | guid 固定用原始 `front`（cloze 用原始 `text`）；迁移历史包时把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段 |
+| 问题/答案仍然居中、①②③ 挤成一段 | 旧模板 CSS 写死 `text-align:center`；答案用分号连写不换行 | 已修：`styles/_align.css` 强制左对齐（`!important`）+ `card_format.normalize_answer()` 编号逐行；重出包即生效 |
+| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5 `weread_figures.py`，按图/表/代码块裁出 `figs/` 并挂到对应卡号 |
+| 重导后张数对，但卡片还是旧内容/旧样式 | 只查了 `getDeckStats`；同 id 旧模型 CSS 没被覆盖、字段没更新 | `--import` 默认内容级校验会报 `fields_missing_in_anki` 或「CSS 缺共享排版规范」；CSS 残留加 `--sync-styling`，字段没更新查 guid 是否漂移 |
+| 导完图是破图 | 图在 apkg 里，但没落到 `collection.media` | 内容级校验的 `media.missing` 会列出缺的文件；重新导入包（Anki 会补媒体），别手工改字段 |
+| 想复核已导入的牌组、但不想再导一次 | — | `--apkg <包> --check-only --deck "<牌组名>" --expect <张数>`，退出码 5 即内容不符 |
+| Anki 里找不到第 X 章、以为「导入失败」 | 换过配置档/清空过牌组，本机 collection 与上次会话不是同一份 | 先 `findNotes` 按内容关键词全局找，再看 `deckNames`；确认确实没有再按全新导入处理，别凭记忆判断「会翻倍」 |
 
 
 ## 6. 仓库模式：目录、命名与备份
@@ -402,6 +597,8 @@ cd "$REPO" && tar -czf "90-备份/10-牌组-整理前-$(date +%Y%m%d-%H%M).tar.g
 ```
 
 ## 7. 多子牌组 + 多笔记类型
+
+> 轨道 A（文档拆点）的按章子牌组用 `plan_cards.py chapters` + `merge --subdeck chapter`，数据模型是顶层 `decks` + 卡级 `deck`（见 A1.5/A4、cards.json 结构）；本节是轨道 B 代码精讲的独立 `build_codewalk.py` schema（`decks` 字典 + 卡级 `deck` 代号 + Category/Chapter 字段）。两套流程不要混用脚本。
 
 代码精讲固定 6 个子牌组，最后一个是改错题；每套 45–65 条笔记：
 
@@ -551,9 +748,11 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 
 ## 细节参考
 
+- 微信读书轨道 C 的双页换算、章节边界判定、页码复核规则、OCR 校对清单与实战数据：`references/weread-workflow.md`
 - 笔记方法、七类知识点问法、题型规则、原子性自检、正反例：`references/note-methods.md`
 - 支持的格式矩阵、分块规则、文件夹遍历、出处生成、失败处置：`references/ingest-formats.md`
 - 五套样式对照、信息条规格、新增样式的步骤：`styles/README.md`
 - 包结构、schema、字段分隔符、媒体映射：`references/anki-format.md`
 - 仓库分类、完整 ID 台账、模型字段、CSS、历史坑与校验矩阵：`references/repo-mode.md`
+- 工程结构图（目录树/模块分层/包结构）的两种模式、schema、参数、坑表与验图回路：`references/diagram-trees.md`
 - 只在需要排查包结构、跨平台路径或整理仓库时读对应文件。

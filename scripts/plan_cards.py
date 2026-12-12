@@ -121,6 +121,147 @@ def parse_mix(mix):
 
 # ---------------------------------------------------------------- split
 
+# ---------------------------------------------------------------- chapters
+
+# 中文章节/英文 Chapter/Part 标题；目录页常见「第X章 …… 12」
+CHAPTER_TITLE_RE = re.compile(
+    r"^\s*(?:第\s*[0-9０-９一二三四五六七八九十百千]+\s*[章部篇节回讲]"
+    r"|chapter\s+\d+|part\s+[0-9一二三四五六七八九十]+)\b", re.I)
+TOC_HEAD_RE = re.compile(r"^\s*(?:目\s*录|目\s*次|contents|table\s+of\s+contents)\s*$", re.I)
+TOC_LINE_RE = re.compile(
+    r"(?:第\s*[0-9０-９一二三四五六七八九十百千]+\s*[章部篇节回讲]|chapter\s+\d+"
+    r"|^\d+(?:\.\d+)*[\s、.．]\s*\S).*(?:\.{3,}\s*\d+|\s\d{1,4})$", re.I | re.M)
+
+
+def chapter_of(chunk, level=1):
+    """取标题栈第 level 级（1-based）；层级不足时取最末一级；无标题返回空串。"""
+    heads = chunk.get("heading") or []
+    if not heads:
+        return ""
+    i = min(max(int(level) - 1, 0), len(heads) - 1)
+    return (heads[i] or "").strip()
+
+
+def detect_toc(chunks, scan_chunks=12, max_chars=4000):
+    """目录页判定：前若干块出现「目录/目次」标题，或密集的「章节名+页码/点引导线」行。"""
+    head_text = "\n".join(c.get("text", "") for c in chunks[:scan_chunks])[:max_chars]
+    if TOC_HEAD_RE.search(head_text):
+        return True
+    lines = [ln.strip() for ln in head_text.splitlines() if ln.strip()]
+    hits = 0
+    for ln in lines:
+        if CHAPTER_TITLE_RE.match(ln) and (re.search(r"\d{1,4}\s*$", ln) or "..." in ln or "…" in ln):
+            hits += 1
+        elif TOC_LINE_RE.search(ln):
+            hits += 1
+    return hits >= 5
+
+
+def analyze_chapters(chunks, level=1, min_chapters=3, min_cards=6, min_chars=500):
+    """按标题层级聚合章节，估算每章卡量并给出是否建议拆子牌组。
+
+    建议口径（保守，避免碎片牌组）：
+    - 实质章节（≥min_chars 字）≥min_chapters 个；
+    - 其中 ≥60% 预估卡量 ≥min_cards 张；
+    - 检测到目录会在理由中说明，但不单独作为拆分依据（短文目录也常见）。
+    """
+    order, info = [], {}
+    for c in chunks:
+        title = chapter_of(c, level)
+        key = title or "__front__"
+        if key not in info:
+            info[key] = {"title": title, "chunks": 0, "chars": 0,
+                         "first_chunk_id": c.get("id", "")}
+            order.append(key)
+        info[key]["chunks"] += 1
+        info[key]["chars"] += int(c.get("chars") or len(c.get("text", "")))
+
+    chapters = []
+    idx = 0
+    for key in order:
+        ch = info[key]
+        if not ch["title"]:
+            continue  # 无标题的前言/附录块不单独成章，出卡时留父牌组
+        idx += 1
+        est = max(0, round(ch["chars"] / 1000.0 * 3.5))
+        chapters.append({"idx": idx, "title": ch["title"], "chunks": ch["chunks"],
+                         "chars": ch["chars"], "est_cards": est,
+                         "substantive": ch["chars"] >= min_chars,
+                         "first_chunk_id": ch["first_chunk_id"]})
+
+    substantive = [c for c in chapters if c["substantive"]]
+    rich = [c for c in substantive if c["est_cards"] >= min_cards]
+    toc = detect_toc(chunks)
+    reasons = []
+    if len(substantive) < min_chapters:
+        recommend = False
+        reasons.append("实质章节仅 %d 个（阈值 %d），单牌组更合适" % (len(substantive), min_chapters))
+    elif len(rich) < max(1, round(len(substantive) * 0.6)):
+        recommend = False
+        reasons.append("多数章节预估不足 %d 张卡，拆子牌组容易碎片化" % min_cards)
+    else:
+        recommend = True
+        reasons.append("共 %d 个实质章节，其中 %d 个预估 ≥%d 张卡，适合按章建子牌组"
+                       % (len(substantive), len(rich), min_cards))
+    if toc:
+        reasons.append("原文检测到目录/章节列表，章节边界明确")
+    return {"level": level, "toc_detected": toc,
+            "chapter_count": len(chapters), "substantive_count": len(substantive),
+            "thresholds": {"min_chapters": min_chapters, "min_cards_per_chapter": min_cards,
+                           "min_chars": min_chars, "rich_ratio": 0.6},
+            "recommend_subdeck": recommend, "reasons": reasons, "chapters": chapters}
+
+
+def sanitize_deck_title(title):
+    """清洗章节标题里会破坏 Anki 牌组层级/文件名的字符（不动父牌组名）。"""
+    t = (title or "").strip()
+    t = t.replace("::", "：").replace("/", "／").replace("\\", "＼")
+    t = t.replace(":", "：")
+    t = re.sub(r'[*?"<>|]', "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:40]
+
+
+def render_deck_name(template, parent, idx, title):
+    """渲染子牌组全名；占位符 {parent} {idx} {title}，idx 按两位序号。"""
+    title = sanitize_deck_title(title)
+    name = (template or "{parent}::{idx:02d} {title}")
+    name = name.replace("{parent}", parent).replace("{title}", title)
+    name = name.replace("{idx:02d}", "%02d" % idx).replace("{idx}", str(idx))
+    name = re.sub(r"\s+", " ", name).strip()
+    return name[:80]
+
+
+def cmd_chapters(args):
+    data = json.load(open(args.chunks, encoding="utf-8"))
+    chunks = data.get("chunks") or []
+    if not chunks:
+        raise SystemExit("chunks.json 为空，先跑 ingest_source.py")
+    report = analyze_chapters(chunks, level=args.heading_level,
+                              min_chapters=args.min_chapters,
+                              min_cards=args.min_cards)
+    report["source"] = args.chunks
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        with open(os.path.join(args.out, "chapters.json"), "w", encoding="utf-8") as f:
+            f.write(text)
+        lines = ["# 章节结构与子牌组建议", "",
+                 "- 检测到目录：%s" % ("是" if report["toc_detected"] else "否"),
+                 "- 章节数：%d（实质章节 %d）" % (report["chapter_count"], report["substantive_count"]),
+                 "- 建议拆子牌组：**%s**" % ("是" if report["recommend_subdeck"] else "否"), ""]
+        lines += ["理由：" + r for r in report["reasons"]]
+        lines += ["", "| # | 章节 | 块数 | 字数 | 预估卡量 |", "|---|---|---|---|---|"]
+        for ch in report["chapters"]:
+            lines.append("| %d | %s | %d | %d | ~%d |" % (
+                ch["idx"], ch["title"].replace("|", "\\|"), ch["chunks"], ch["chars"], ch["est_cards"]))
+        lines += ["", "确认拆分后在 `plan_cards.py merge` 加：`--subdeck chapter`（可配 "
+                      "`--subdeck-level` / `--deck-template`）。"]
+        with open(os.path.join(args.out, "chapters.md"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+    print(text)
+
+
 def anchors_of(text):
     hits = []
     for name, rx in ANCHORS:
@@ -259,12 +400,18 @@ def build_card(a, chunk, gen_at, deck_default_cat):
             "level": a.get("level") or "L2", "chunk_id": a.get("chunk_id"),
             "chunks": a.get("chunks") or ([a.get("chunk_id")] if a.get("chunk_id") else []),
             "summary": a.get("summary") or "", "concept": a.get("concept") or "",
-            "links": a.get("links") or []}
+            "links": a.get("links") or [],
+            # 子牌组覆盖：deck=完整牌组名（最高优先），chapter=按章节标题匹配
+            "deck": (a.get("deck") or "").strip(),
+            "chapter": (a.get("chapter") or "").strip()}
     if typ == "cloze":
         card["text"] = a.get("text", "")
         card["extra"] = a.get("extra", "")
         card["front"] = plain(card["text"])
         card["back"] = plain(card["extra"])
+        # 填空卡也支持配图（build_apkg 渲染到 Extra 答案面），需透传
+        card["image"] = a.get("image", "")
+        card["image_caption"] = a.get("image_caption", "")
     else:
         card["front"] = a.get("front", "")
         card["back"] = a.get("back", "")
@@ -361,6 +508,8 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
 
 
 def cmd_merge(args):
+    import card_format  # 同目录脚本；提供本机全局默认样式
+    style = args.style or card_format.default_style()
     data = json.load(open(args.chunks, encoding="utf-8"))
     chunks = {c["id"]: c for c in data["chunks"]}
     files_meta = {r["rel"]: r.get("meta") or {} for r in data.get("files", []) if r.get("status") == "ok"}
@@ -406,6 +555,63 @@ def cmd_merge(args):
     plan_dir = os.path.join(out, "plan")
     os.makedirs(plan_dir, exist_ok=True)
 
+    # ---- 子牌组分配：atoms 显式 deck/chapter 优先；否则按章节层级自动派生 ----
+    # 仅在产生子牌组时给卡写 deck；全部留父牌组时不写该字段，
+    # 使旧 cards.json 的 guid 计算路径完全不变（重导=更新而非新增）。
+    prior_ids = {}
+    deck_json_path = os.path.join(gen_dir, "deck.json")
+    if os.path.exists(deck_json_path):
+        try:
+            old_deck_json = json.load(open(deck_json_path, encoding="utf-8"))
+            for d in old_deck_json.get("subdecks") or []:
+                if isinstance(d, dict) and d.get("name") and d.get("id") is not None:
+                    prior_ids[d["name"]] = int(d["id"])
+        except (ValueError, OSError):
+            pass
+    next_subdeck_id = int(args.subdeck_id_start or (args.deck_id + 100))
+    used_deck_ids = {int(args.deck_id)} | set(prior_ids.values())
+    chap_index, chap_title = {}, {}
+    sub_decks, deck_id_by_name, deck_counts = [], {}, {}
+
+    for c in cards:
+        explicit_deck = (c.get("deck") or "").strip()
+        chapter_hint = (c.get("chapter") or "").strip()
+        name = ""
+        if explicit_deck:
+            if explicit_deck == args.deck or "::" in explicit_deck:
+                name = explicit_deck
+            else:
+                # atoms 里写了短名（如「第3章」），统一挂到父牌组下
+                name = "%s::%s" % (args.deck, sanitize_deck_title(explicit_deck))
+        elif args.subdeck == "chapter":
+            title = chapter_hint or chapter_of(chunks[c["chunk_id"]], args.subdeck_level)
+            if title:
+                key = norm(title)
+                if key not in chap_index:
+                    chap_index[key] = len(chap_index) + 1
+                    chap_title[key] = title
+                name = render_deck_name(args.deck_template, args.deck,
+                                       chap_index[key], chap_title[key])
+        if not name or name == args.deck:
+            c.pop("deck", None)
+            c.pop("chapter", None)
+            deck_counts[args.deck] = deck_counts.get(args.deck, 0) + 1
+            continue
+
+        if name not in deck_id_by_name:
+            did = prior_ids.get(name)
+            if did is None:
+                while next_subdeck_id in used_deck_ids:
+                    next_subdeck_id += 1
+                did = next_subdeck_id
+                next_subdeck_id += 1
+            used_deck_ids.add(did)
+            deck_id_by_name[name] = did
+            sub_decks.append({"id": did, "name": name})
+        c["deck"] = name
+        c.pop("chapter", None)
+        deck_counts[name] = deck_counts.get(name, 0) + 1
+
     qa_cards = [{k: v for k, v in c.items() if k not in ("kid", "concept", "links", "level")}
                 for c in cards if c["type"] != "cloze"]
     cloze_cards = [{k: v for k, v in c.items() if k not in ("kid", "concept", "links", "level")}
@@ -414,7 +620,7 @@ def cmd_merge(args):
         "title": "%s · 卡片总表" % args.deck,
         "deck": args.deck,
         "deck_id": args.deck_id,
-        "style": args.style,
+        "style": style,
         "type_mix": args.type_mix,
         "category": args.category,
         "model": {"name": "%s·问答" % args.deck, "id": args.model_id, "fields": ["正面", "背面"]},
@@ -423,15 +629,21 @@ def cmd_merge(args):
         "generated_at": gen_at,
         "cards": qa_cards + cloze_cards,
     }
+    if sub_decks:
+        cfg["decks"] = sub_decks
     json.dump(cfg, open(os.path.join(gen_dir, "cards.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
-    json.dump({"deck": args.deck, "deck_id": args.deck_id, "model_id": args.model_id,
-               "cloze_model_id": args.cloze_model_id, "style": args.style,
-               "type_mix": args.type_mix, "category": args.category, "generated_at": gen_at},
-              open(os.path.join(gen_dir, "deck.json"), "w", encoding="utf-8"),
+    deck_meta = {"deck": args.deck, "deck_id": args.deck_id, "model_id": args.model_id,
+                 "cloze_model_id": args.cloze_model_id, "style": style,
+                 "type_mix": args.type_mix, "category": args.category, "generated_at": gen_at}
+    if sub_decks:
+        deck_meta["subdecks"] = sub_decks
+        deck_meta["cards_by_deck"] = deck_counts
+    json.dump(deck_meta, open(os.path.join(gen_dir, "deck.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
     json.dump(report, open(os.path.join(plan_dir, "type-mix-report.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
+    cov["cards_by_deck"] = deck_counts
     json.dump(cov, open(os.path.join(plan_dir, "coverage.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
 
@@ -450,6 +662,7 @@ def cmd_merge(args):
 
     print(json.dumps({"cards": total, "actual": actual, "deviation_pp": report["deviation_pp"],
                       "coverage": cov["coverage_rate"], "notes": len(notes),
+                      "subdecks": sub_decks, "cards_by_deck": deck_counts,
                       "cards_json": os.path.join(gen_dir, "cards.json"),
                       "obsidian": obs}, ensure_ascii=False, indent=2))
 
@@ -467,6 +680,15 @@ def main():
     sp.add_argument("--budget-chars", dest="budget_chars", type=int, default=4000)
     sp.add_argument("--type-mix", dest="type_mix", default="qa:65,cloze:25,judge:5,mcq:5")
 
+    cp = sub.add_parser("chapters", help="检测目录/章节结构，给出是否拆子牌组的建议")
+    cp.add_argument("--chunks", required=True)
+    cp.add_argument("--out", default=None, help="给了就写 chapters.json/chapters.md 到该目录（通常是 plan/）")
+    cp.add_argument("--heading-level", dest="heading_level", type=int, default=1,
+                    help="用标题栈第几级作为章（默认 1）")
+    cp.add_argument("--min-chapters", dest="min_chapters", type=int, default=3)
+    cp.add_argument("--min-cards", dest="min_cards", type=int, default=6,
+                    help="单章预估卡量达到该值视为适合独立子牌组")
+
     mg = sub.add_parser("merge")
     mg.add_argument("--chunks", required=True)
     mg.add_argument("--atoms", nargs="+", required=True)
@@ -476,15 +698,27 @@ def main():
     mg.add_argument("--model-id", dest="model_id", type=int, default=1800000000200)
     mg.add_argument("--cloze-model-id", dest="cloze_model_id", type=int, default=1800000000202)
     mg.add_argument("--category", default="")
-    mg.add_argument("--style", default="classic")
+    mg.add_argument("--style", default=None,
+                    help="显示样式：classic/paper/cornell/code/dark；不传取本机全局 config.json（默认 paper）")
     mg.add_argument("--type-mix", dest="type_mix", default="qa:65,cloze:25,judge:5,mcq:5")
     mg.add_argument("--notes", choices=["both", "cornell", "obsidian", "none"], default="both")
     mg.add_argument("--vault", default=None)
     mg.add_argument("--stamp-time", dest="stamp_time", action="store_true", default=True)
+    mg.add_argument("--subdeck", choices=["none", "chapter"], default="none",
+                    help="chapter=按章节标题自动建 `父牌组::序号 章名` 子牌组；none=单牌组（默认）")
+    mg.add_argument("--subdeck-level", dest="subdeck_level", type=int, default=1,
+                    help="用标题栈第几级作为子牌组名（默认 1）")
+    mg.add_argument("--deck-template", dest="deck_template",
+                    default="{parent}::{idx:02d} {title}",
+                    help="子牌组全名模板，占位符 {parent} {idx} {title}")
+    mg.add_argument("--subdeck-id-start", dest="subdeck_id_start", type=int, default=0,
+                    help="子牌组起始 deck id；默认 deck_id+100，已分配 id 以 gen/deck.json 为准")
 
     args = ap.parse_args()
     if args.cmd == "split":
         cmd_split(args)
+    elif args.cmd == "chapters":
+        cmd_chapters(args)
     else:
         cmd_merge(args)
 

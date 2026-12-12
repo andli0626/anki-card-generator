@@ -51,5 +51,7 @@ styles/<key>/
 ## 配图与放大（5 套共用）
 
 - 卡面带图时统一走 `.figure`：`<div class="figure"><img ...><span class="hint">图注</span></div>`，图注 11px 浅灰。
-- 点击图片：`img.zoomed` 全屏居中（94vw / 88vh 上限），底部加 `#imgzoom-mask` 暗色遮罩；再点图片、点遮罩或按 Esc 还原。脚本由 `build_apkg.py` 注入 `qfmt/afmt`，样式只管外观。
+- 点击图片：`img.zoomed` 全屏居中（`_align.css` 统一提到 96vw / 92vh 上限，覆盖各主题旧值），底部加 `#imgzoom-mask` 暗色遮罩；再点图片、点遮罩或按 Esc 还原。脚本由 `build_apkg.py` 注入 `qfmt/afmt`，样式只管外观。
 - 手机端排版：`.typetag` 缩到 11px、靠左单独一行，不挤题干；`.q` 22px/700，`.a` 20px/1.8；`.meta` 改浅灰虚线信息条，退到末位。480px 以下再降一档。
+- 防横向溢出（`_align.css`）：正文 `overflow-wrap:anywhere`；裸表格与 `<pre>` 在卡内横滑（`display:block;overflow-x:auto`），`≤480px` 表格字号/内边距收紧；图片、视频、SVG 不超过卡宽；左右内边距用 `max(16px, env(safe-area-inset-*))` 兼容刘海/手势条。预览 HTML（`build_preview.py`）带 `viewport-fit=cover`，搜索框手机端 16px 防 iOS 自动放大。
+- 内容侧规则（一卡一屏、宽表转列表、代码行宽、结构图竖向）见 `references/note-methods.md` 第十一节；CSS 只兜底，超宽表/超长答案仍应在拆卡阶段处理。
