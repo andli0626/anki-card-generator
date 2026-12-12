@@ -350,7 +350,15 @@ def main():
                     warn("image_not_in_figure_map", kid,
                          "image_origin=book 但 figure-map.json 里没有这张图：%s" % img)
             elif origin == "web" and web_media_root:
-                if not os.path.isfile(os.path.join(web_media_root, os.path.basename(img))):
+                base_name = os.path.basename(img)
+                # ingest 会把媒体改名为「文档key-原名」，所以除了全名相等，
+                # 还接受「原文名是 basename 的后缀」（如 …-03.jpg ← 03.jpg）
+                try:
+                    names = os.listdir(web_media_root)
+                except OSError:
+                    names = []
+                hit = base_name in names or any(base_name.endswith("-" + n) for n in names)
+                if not hit:
                     warn("image_origin_web_missing", kid,
                          "image_origin=web 但原文媒体目录里没有这张图：%s（已查 %s）"
                          % (img, web_media_root))
