@@ -696,6 +696,8 @@ PY
 | 图片引用 MISSING | 页码补零位数不一致（2 位 vs 3 位） | 截图统一 `--pad 3`，并逐个修正 Markdown 引用 |
 | 体检报「media 清单中的文件未进包」但图其实在包里 | 旧版 `verify_apkg.py` 拿 media 的**值**（文件名）比对 zip，而 genanki 用**键**（数字序号 0/1/2…）命名文件 | 已修：键/值两种命名都兼容；并新增「字段引用了包内找不到的图片」检查（`dangling_refs`） |
 | 填空卡配了图却不显示 | 旧版 `build_apkg.py` 只在非 cloze 分支处理 `image`，cloze 的 `_image` 没设置 | 已修：cloze 也收集媒体，图渲染到 `Extra` 答案面 |
+| 填空卡面只有一个空【】、看不到答案 | 挖空内容本身是标签名（`{{c1::<applet>}}`），渲染前 `plain()` 先跑 `<[^>]+>` 去标签，把挖空整段吃掉 | 已修（1.2.4）：`plain()` 先把 `{{cN::…}}` 抽成占位符，处理完再还原，挖空里的 `< >` 转成 `&lt; &gt;` 按字面显示；`check_cards.py` 新增 `cloze_blank_vanished`，挖空为空或只剩排版标签就报错 |
+| 技术站抓下来的 md 里出现 `## public void start()`、`## 序号 方法描述` 这类脏标题 | `--promote-candidates` 只按「短句 + 后接长段」判形状，代码行与表头形状相同 | 已修（1.2.4）：候选过滤新增字符集拦截（括号、尖括号、等号、分号、箭头、竖线）、代码关键字开头、表头词 + 空格；仍有残留就剥掉 `##` 只留 H1，页级溯源足够 |
 | 重出包导入后卡片翻倍 | guid 基准被从「原始 front」改成「包装后的 HTML front」 | guid 固定用原始 `front`（cloze 用原始 `text`）；迁移历史包时把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段 |
 | 问题/答案仍然居中、①②③ 挤成一段 | 旧模板 CSS 写死 `text-align:center`；答案用分号连写不换行 | 已修：`styles/_align.css` 强制左对齐（`!important`）+ `card_format.normalize_answer()` 编号逐行；重出包即生效 |
 | 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5：`weread_figures.py --detect` 找书中图 + `concept_diagram.py` 自绘结构图 |

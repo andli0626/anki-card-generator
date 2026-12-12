@@ -318,7 +318,15 @@ def main():
                 bad("cloze_count", kid, "填空一句必须恰好 1 个挖空，实际 %d 个" % text.count("{{c"))
             if "{{c" not in text:
                 bad("cloze_empty", kid, "填空卡没有 {{c1::}} 挖空")
+            # 挖空内容本身是 `<applet>` 这类标签名时，若渲染前就被当标签剥掉，
+            # 卡面只剩一个空的【】，学员看不到答案。这里按「渲染后的题干」拦。
             front_text, back_text = plain(text.replace("{{c1::", "").replace("}}", "")), plain(c.get("extra"))
+            _fmt = re.compile(r"(?i)</?(?:code|b|i|em|strong|span|br|sub|sup|u|mark)(?:\s[^>]*)?>")
+            for _inner in re.findall(r"{{c\d+::(.*?)}}", text, flags=re.S):
+                if not _fmt.sub("", _inner).strip():
+                    bad("cloze_blank_vanished", kid,
+                        "挖空内容为空（或只有排版标签），卡面会留一个空【】；改成可读的文字判据")
+                    break
         else:
             front_text, back_text = plain(c.get("front")), plain(c.get("back"))
             if not front_text.strip():

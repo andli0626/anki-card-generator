@@ -278,6 +278,15 @@ def looks_like_heading(line):
         return False
     if re.search(r"(?i)https?://|^[0-9.]+$", t):
         return False
+    # 代码行 / 表格单元格 / 泛型声明：技术站正文里的 `public void start()`、
+    # `类名 -> vehicle.Car`、`序号 方法描述` 形状与裸短句标题一致，靠形状分不开，
+    # 只能按字符集拦掉——标题里几乎不会出现括号、尖括号、等号、分号与箭头。
+    if re.search(r"[(){}\[\];=<>]|->|=>|::|\|", t):
+        return False
+    if re.match(r"^(序号|编号|名称|参数|返回|类型|描述|方法|字段|索引|属性)\s+\S", t):
+        return False
+    if re.match(r"^(public|private|protected|static|final|void|class|interface|enum|import|package|return|if|for|while|switch|try|catch)\b", t):
+        return False
     return True
 
 

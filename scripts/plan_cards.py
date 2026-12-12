@@ -94,13 +94,38 @@ def norm(s):
     return s
 
 
+CLOZE_RE = re.compile(r"{{c(\d+)::(.*?)}}", re.S)
+# 挖空内容里允许保留的排版标签；其余尖括号内容视为「要原样显示的文本」
+FMT_TAG_RE = re.compile(r"(?i)</?(?:code|b|i|em|strong|span|br|sub|sup|u|mark)(?:\s[^>]*)?>")
+
+
 def plain(s):
-    s = re.sub(r"(?is)<pre[^>]*>(.*?)</pre>", lambda m: "\n```\n" + re.sub(r"<[^>]+>", "", m.group(1)) + "\n```\n", s or "")
+    """把富文本字段拍平成纯文本（正面/背面、填空题干都过这里）。
+
+    挖空里的内容必须先抽走再处理：`{{c1::<applet>}}` 这种「挖空就是一个标签名」的写法，
+    如果先跑 `<[^>]+>` 去标签，会把挖空内容整段吃掉，最后只剩一个空的【】。
+    """
+    s = s or ""
+    blanks = []
+
+    def _stash(m):
+        blanks.append(m.group(2))
+        return "\x01%d\x01" % (len(blanks) - 1)
+
+    s = CLOZE_RE.sub(_stash, s)
+    s = re.sub(r"(?is)<pre[^>]*>(.*?)</pre>", lambda m: "\n```\n" + re.sub(r"<[^>]+>", "", m.group(1)) + "\n```\n", s)
     s = re.sub(r"(?i)<br\s*/?>", "\n", s)
     s = re.sub(r"(?i)</li>", "\n", s)
     s = re.sub(r"<[^>]+>", "", s)
-    s = re.sub(r"{{c\d+::(.*?)}}", r"【\1】", s)
-    return html.unescape(s).strip()
+    s = html.unescape(s).strip()
+
+    def _restore(m):
+        inner = FMT_TAG_RE.sub("", blanks[int(m.group(1))])
+        # 去掉排版标签后仍带尖括号的，按字面显示（&lt;applet&gt;），不能再被当标签吃掉
+        inner = html.escape(html.unescape(inner), quote=False).strip()
+        return "【%s】" % inner
+
+    return re.sub("\x01(\\d+)\x01", _restore, s)
 
 
 def parse_mix(mix):
