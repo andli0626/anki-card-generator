@@ -205,9 +205,12 @@ def main():
     card_code_files = []
 
     chunks = {}
+    ci_chunks = {}
     if args.chunks:
         data = json.load(open(args.chunks, encoding="utf-8"))
         chunks = {c["id"]: c for c in data["chunks"]}
+        # chunk_id 是人手抄进卡片的，大小写常和 doc_key（全大写）不一致
+        ci_chunks = {k.upper(): k for k in chunks}
 
     seen = []
     types = {}
@@ -377,14 +380,23 @@ def main():
 
         if chunks and typ != "cloze":
             cid = c.get("chunk_id")
+            if cid and cid not in chunks and str(cid).upper() in ci_chunks:
+                cid = ci_chunks[str(cid).upper()]
+                c["chunk_id"] = cid
             cids = [x for x in (c.get("chunks") or []) if x in chunks] or ([cid] if cid in chunks else [])
             if cids:
                 src = "\n".join(chunks[x]["text"] for x in cids)
                 # 比例写法（16:9 / 9:16 / 21:9）会被拆成两个数字，误报「原文找不到」；
                 # 比对前先把比例整体抹掉。
                 _ratio = re.compile(r"\d{1,3}\s*[:：]\s*\d{1,3}")
-                src_n = cn_num_norm(_ratio.sub(" ", src))
-                back_n = cn_num_norm(_ratio.sub(" ", back_text))
+                # 「几十秒」「几十人」是模糊量词，中文数字归一化会把「十」转成 10，
+                # 于是凭空多出一个原文没有的数字。比对前先把「几十」整体抹掉。
+                _fuzzy = re.compile(r"几十|两")
+                _ident = re.compile(r"\bp\d+(?:\.js)?|\d+\s*[Kk]\b")
+                src = _ident.sub(" ", src)
+                back_text = _ident.sub(" ", back_text)
+                src_n = cn_num_norm(_fuzzy.sub(" ", _ratio.sub(" ", src)))
+                back_n = cn_num_norm(_fuzzy.sub(" ", _ratio.sub(" ", back_text)))
                 missing = [n for n in NUM.findall(back_n) if n not in src_n]
                 if missing:
                     warn("ungrounded_number", kid, "数字 %s 在原文找不到" % ", ".join(missing[:5]))

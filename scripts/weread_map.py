@@ -78,10 +78,14 @@ def from_chunks(path, min_chars=500):
     import re as _re
     for c in report["chapters"]:
         title = c["title"]
-        # 从标题里的「（p.12–22）」补页码：OCR 整理的原文常把页码范围写进标题，
-        # 旧版一律留空，章节地图上看不出读到哪。
+        # 文档级标题（「《书名》第 2–5 章 原文整理」）不是章节，跳过；否则会被
+        # 当成一章，还从「2–5」里解析出 p.2–5 这种假页码。
+        if _re.search(r"(原文整理|合集|全书)$", title) or title.startswith("《"):
+            continue
+        # 从标题里的「（p.12–22）」补页码。旧正则没要求括号，标题里的
+        # 「第 2–5 章」会被误读成页码，所以这里必须带括号才认。
         pages = []
-        m = _re.search(r"p?\.?\s*(\d{1,4})\s*[–\-~至]\s*(\d{1,4})", title)
+        m = _re.search(r"[（(]\s*p?\.?\s*(\d{1,4})\s*[–\-~至]\s*(\d{1,4})", title)
         if m:
             pages = [int(m.group(1)), int(m.group(2))]
         chars = int(c.get("chars", 0) or 0)
@@ -94,6 +98,11 @@ def from_chunks(path, min_chars=500):
             "chars": chars, "est_cards": est,
             "status": "已有正文", "note": "" if c.get("substantive") else "篇幅偏短",
         })
+    # 多文件素材（按章拆开的书稿）会先出后几章；按页码重新排序，
+    # 没页码的排在最后并按原顺序。
+    chapters.sort(key=lambda x: (x["pages"][0] if x["pages"] else 10 ** 6, x["idx"]))
+    for i, ch in enumerate(chapters, 1):
+        ch["idx"] = i
     return "", chapters
 
 
