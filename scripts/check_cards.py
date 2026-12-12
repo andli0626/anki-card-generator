@@ -25,6 +25,14 @@ EMPTY_WORDS = ["整体良好", "注意规范", "很重要", "详见原文", "如
 NUM = re.compile(r"\d+(?:\.\d+)?")
 IDENT = re.compile(r"[A-Za-z][A-Za-z0-9_.\-]{2,}")
 STOP_IDENT = {"the", "and", "for", "with", "this", "that", "www", "http", "https", "html", "css", "json"}
+# 知识点类型：六类解读知识点 + 七类技术知识点（article 档下必填）
+KPOINTS = {"claim", "chain", "concept", "case", "premise", "bound",
+           "def", "mech", "cmp", "flow", "num", "pit", "code"}
+# 事实清单状态：只标注、不联网核实，所以没有「已核实」这一档
+CLAIM_STATUSES = {"unverified", "self_contradict", "suspect", "ocr"}
+CLAIM_STATUS_LABEL = {"unverified": "原文声称·未核实", "self_contradict": "原文内部矛盾",
+                      "suspect": "存疑", "ocr": "OCR 待校对"}
+CLAIM_NEEDS_ADDRESS = {"self_contradict", "suspect", "ocr"}
 
 
 def plain(s):
@@ -120,10 +128,15 @@ def main():
                     help="配图卡比例下限，低于则告警（技术/教材类章节建议 0.15–0.40）")
     ap.add_argument("--max-image-ratio", type=float, default=0.45,
                     help="配图卡比例上限，高于则告警（超过就成图册）")
-    ap.add_argument("--profile", choices=["tech", "book"], default="tech",
-                    help="tech=技术/教材（15–45%%）；book=书籍解读（20–50%%）")
+    ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
+                    help="tech=技术/教材（15–45%%）；book=书籍解读（20–50%%）；"
+                         "article=文章解读（20–45%%，layer 必填、查知识点类型与事实标注）")
     ap.add_argument("--quote-source", dest="quote_source", default=None,
                     help="原文路径（md/txt 目录或 chunks.json）：校验卡内引用是否逐字可查")
+    ap.add_argument("--claims", default=None,
+                    help="plan/claims.json：校验卡上的 claim id 与事实清单状态（不给则不查）")
+    ap.add_argument("--web-media-root", dest="web_media_root", default=None,
+                    help="文章原文媒体目录（如 source/media）：校验 image_origin=web 的图确实来自原文")
     ap.add_argument("--figure-map", dest="figure_map", default=None,
                     help="figs/figure-map.json：校验 image_origin=book 的图确有来源")
     ap.add_argument("--code-root", dest="code_root", default=None,
@@ -138,6 +151,17 @@ def main():
             args.min_image_ratio = 0.20
         if args.max_image_ratio == 0.45:
             args.max_image_ratio = 0.50
+    elif args.profile == "article":
+        # 文章解读：原文配图（web）+ 自绘结构图，比例区间 20–45%
+        if args.min_image_ratio == 0.15:
+            args.min_image_ratio = 0.20
+        if args.max_image_ratio == 0.45:
+            args.max_image_ratio = 0.45
+    is_article = args.profile == "article"
+    web_media_root = os.path.abspath(os.path.expanduser(args.web_media_root)) if args.web_media_root else None
+    if web_media_root and not os.path.isdir(web_media_root):
+        print("提示：--web-media-root 不存在：%s（跳过 web 配图溯源）" % web_media_root, file=sys.stderr)
+        web_media_root = None
 
     quote_text, quote_path = (None, None)
     if args.quote_source:
@@ -163,6 +187,20 @@ def main():
     cfg = json.load(open(args.cards, encoding="utf-8"))
     cards = cfg.get("cards") or []
     problems, warnings = [], []
+
+    # 事实清单（可选）：article 档用它校验 claim id、状态与「是否被处理」
+    claims, claim_by_id, claims_path = [], {}, None
+    if args.claims:
+        claims_path = args.claims
+        try:
+            raw_claims = json.load(open(args.claims, encoding="utf-8"))
+            claims = raw_claims.get("claims") if isinstance(raw_claims, dict) else raw_claims
+            claims = [x for x in (claims or []) if isinstance(x, dict)]
+            claim_by_id = {str(x.get("id")): x for x in claims if x.get("id")}
+        except (ValueError, OSError) as e:
+            warnings.append({"code": "claims_unreadable", "card": "-",
+                             "msg": "claims 清单读不出来（%s）：%s" % (args.claims, e)})
+            claims, claim_by_id, claims_path = [], {}, None
 
     # 代码解读模式：根目录与 code-map（未显式指定时在 cards 同目录/上级 gen 找）
     code_root = os.path.abspath(os.path.expanduser(args.code_root)) if args.code_root else None
@@ -219,6 +257,9 @@ def main():
     quote_cards = 0
     image_origins = {}
     image_use = {}
+    kpoints = {}
+    layer_counts = {}
+    claim_refs = set()
     for i, c in enumerate(cards, 1):
         kid = c.get("kid") or "K-%04d" % i
         typ = c.get("type") or "qa"
@@ -308,6 +349,11 @@ def main():
                 if os.path.basename(img) not in figure_names:
                     warn("image_not_in_figure_map", kid,
                          "image_origin=book 但 figure-map.json 里没有这张图：%s" % img)
+            elif origin == "web" and web_media_root:
+                if not os.path.isfile(os.path.join(web_media_root, os.path.basename(img))):
+                    warn("image_origin_web_missing", kid,
+                         "image_origin=web 但原文媒体目录里没有这张图：%s（已查 %s）"
+                         % (img, web_media_root))
         else:
             if c.get("image_origin"):
                 warn("image_origin_without_image", kid, "写了 image_origin 却没有 image")
@@ -368,9 +414,45 @@ def main():
             warn("layer_invalid", kid, "layer=%s 不在 source/read/mine" % layer)
         elif not layer:
             hits = [w for w in EVAL_WORDS if w in joined]
-            if hits:
+            if is_article:
+                bad("layer_missing", kid,
+                    "article 档要求每张卡标 layer=source/read/mine（原文/我的转述/我的判断）")
+            elif hits:
                 warn("layer_missing", kid, "背面有评价性措辞（%s），请标 layer=source/read/mine"
                      % "、".join(hits[:3]))
+        if layer:
+            layer_counts[layer] = layer_counts.get(layer, 0) + 1
+
+        # 知识点类型：article 档下必填，并用于「是否只做了摘抄」的结构检查
+        kp = c.get("kpoint")
+        if kp:
+            kpoints[kp] = kpoints.get(kp, 0) + 1
+            if kp not in KPOINTS:
+                warn("kpoint_invalid", kid, "kpoint=%s 不在允许集合 %s"
+                     % (kp, "/".join(sorted(KPOINTS))))
+        elif is_article:
+            warn("kpoint_missing", kid,
+                 "article 档建议标 kpoint（主张 claim/论证链 chain/概念 concept/案例 case/"
+                 "前提假设 premise/边界 bound 等）")
+
+        # 事实标注：卡上的 claim id 必须能在清单里找到
+        cid_claim = c.get("claim")
+        if cid_claim:
+            claim_refs.add(str(cid_claim))
+            if claims_path and str(cid_claim) not in claim_by_id:
+                bad("claim_unknown", kid, "claim=%s 不在 %s" % (cid_claim, claims_path))
+        elif claims_path and re.search(r"\d", joined):
+            # 卡背有数字/统计却没标事实条目：看清单里有没有能对上的数字
+            nums = set(NUM.findall(plain(joined)))
+            matched = False
+            for cl in claims:
+                if nums and nums & set(NUM.findall(str(cl.get("text") or ""))):
+                    matched = True
+                    break
+            if not matched:
+                warn("claim_unmarked", kid,
+                     "卡背含数字/统计但没标 claim，事实清单里也找不到对应条目：%s"
+                     % "、".join(sorted(nums)[:4]))
 
         # 直接引用：逐字可查 + 长度上限（每卡 ≤1 处、≤80 字为写作口径）
         quotes = extract_quotes((c.get("front") or "") + (c.get("back") or "") + (c.get("extra") or ""))
@@ -413,9 +495,9 @@ def main():
                 missing = [n for n in NUM.findall(back_n) if n not in src_n]
                 if missing:
                     warn("ungrounded_number", kid, "数字 %s 在原文找不到" % ", ".join(missing[:5]))
-                # 书籍解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
+                # 书籍/文章解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
                 # 技术/教材 profile 才做术语落地检查。
-                if getattr(args, "profile", "tech") != "book":
+                if getattr(args, "profile", "tech") not in ("book", "article"):
                     idents = [w for w in IDENT.findall(back_text) if w.lower() not in STOP_IDENT]
                     miss2 = [w for w in idents if w not in src]
                     if len(miss2) >= 2:
@@ -443,6 +525,37 @@ def main():
                 warn("subdeck_too_fragmented", dname,
                      "子牌组仅 %d 张卡（<4），考虑并入上一级，避免牌组过碎" % dcnt)
 
+    # ---- 事实清单（可选）与 article 档的解读结构检查 ----
+    claims_result = None
+    if claims_path:
+        status_counts = {}
+        for cl in claims:
+            st = str(cl.get("status") or "")
+            status_counts[st] = status_counts.get(st, 0) + 1
+            if st not in CLAIM_STATUSES:
+                warn("claim_status_invalid", str(cl.get("id") or "-"),
+                     "status=%s 不在 %s（本流程不联网核实，没有「已核实」这一档）"
+                     % (st, "/".join(sorted(CLAIM_STATUSES))))
+            elif st in CLAIM_NEEDS_ADDRESS:
+                addressed = str(cl.get("addressed_in") or "").strip() or (str(cl.get("id")) in claim_refs)
+                if not addressed:
+                    warn("claim_unaddressed", str(cl.get("id") or "-"),
+                         "状态为「%s」的事实条目既没有卡引用，也没写 addressed_in"
+                         "（解读稿哪一节交代了它）" % CLAIM_STATUS_LABEL.get(st, st))
+        claims_result = {"path": claims_path, "total": len(claims),
+                         "by_status": status_counts, "referenced_by_cards": len(claim_refs)}
+    if is_article and cards:
+        if not kpoints.get("claim"):
+            warn("kpoint_structure", "-",
+                 "全篇没有 kpoint=claim（主张）类卡：只做了摘抄，解读不成立")
+        if not (kpoints.get("premise") or kpoints.get("bound")):
+            warn("kpoint_structure", "-",
+                 "全篇没有 kpoint=premise/bound（前提假设/边界）类卡：缺「作者默认了什么、边界在哪」")
+        own = layer_counts.get("read", 0) + layer_counts.get("mine", 0)
+        if own / max(1, len(cards)) < 0.15:
+            warn("layer_ratio_low", "-",
+                 "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
+
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
               "profile": args.profile,
@@ -454,6 +567,9 @@ def main():
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,
               "ok": not problems}
+    result["kpoints"] = kpoints
+    result["layers"] = layer_counts
+    result["claims"] = claims_result
     # 配图比例：太低说明把原文里的流程图/表格/代码块漏挂了；太高就是图册
     img_cards = sum(1 for c in cards if c.get("image"))
     img_ratio = round(img_cards / max(1, len(cards)), 3)

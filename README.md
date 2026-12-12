@@ -2,7 +2,7 @@
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
 问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；支持按需配图与图片点击放大；
-工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
+工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
 四条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
 
@@ -37,6 +37,11 @@ python3 scripts/build_preview.py --cards $OUT/gen/cards.json --out $OUT/卡片�
 # 工程结构图（目录树/模块/包结构），可自动扫描，也可 --spec 声明式，画完 --attach 挂卡
 python3 scripts/tree_diagram.py --from-dir <工程根> --depth 2 --out $OUT/img/tree.png
 python3 scripts/tree_diagram.py --attach $OUT/cards.json --image img/tree.png --cards 3,7 --caption "看模块分组"
+
+# 代码架构 / UML / 逻辑图（type: architecture|class|sequence|flow|er|state，从 tests/code_diagram/specs 改写）
+python3 scripts/code_diagram.py --spec figs/arch.json --out $OUT/figs/架构.png
+python3 scripts/code_diagram.py --spec figs/seq.json --out $OUT/figs/时序.png \
+  --attach $OUT/cards.json --cards 4,8 --caption "看同步调用与事务边界"
 ```
 
 导入本机 Anki（AnkiConnect，需用户同意装插件）：
@@ -100,18 +105,29 @@ python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲
 ```
 
 按模块建议拆套/`父::模块` 子牌组（单模块预估 ≥10 卡或 ≥3000 行或 ≥12 接口；整套 45–80 张、>80 或多业务域拆多套），结论需用户确认；`check_cards` 校验代码文件真实存在、行号不越界、建议模块是否有卡覆盖。
-解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。
+解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。`code-map.json` 的 `symbols/relations` 给类图候选，读码后按维度用 `code_diagram.py` 画 2–3 张正式图：
+
+```bash
+python3 scripts/code_diagram.py --spec figs/arch.json --out figs/架构.png        # 分层架构
+python3 scripts/code_diagram.py --spec figs/class.json --out figs/类图.png       # UML 类图
+python3 scripts/code_diagram.py --spec figs/seq.json --out figs/下单时序.png     # UML 时序图
+python3 scripts/code_diagram.py --spec figs/flow.json --out figs/扣减逻辑.png    # 逻辑流程图
+python3 scripts/code_diagram.py --spec figs/er.json --out figs/ER.png            # ER 图
+python3 scripts/code_diagram.py --spec figs/state.json --out figs/状态机.png     # 状态机
+# 六类 spec 字段与选型见 references/code-diagrams.md，可改样例 tests/code_diagram/specs/
+```
 
 ## 目录
 
 - `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D 入口）
-- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）**，微信读书笔记解析（weread_notes.py）/章节地图（weread_map.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/章节地图（weread_map.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
 - `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
 - `templates/`：解读笔记（全书层）、章节精读（章层）两套书籍解读模板
-- `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
+- `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
 - `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染）
+- `tests/code_diagram/specs/`：六类代码图合成 spec（architecture/class/sequence/flow/er/state），可直接改写复用
 - `docs/`：历次升级说明；**新手从 0 到 1 搭建与迭代的完整顺序见 `docs/新手从0到1开发指南.md`**（最小闭环、接线六处、三条兼容红线、回归三层）
 
 ## 依赖

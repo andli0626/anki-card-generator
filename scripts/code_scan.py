@@ -120,6 +120,37 @@ SQL_TABLE_RE = re.compile(
 VUE_ROUTE_RE = re.compile(r"[\"']?path[\"']?\s*:\s*[\"']([^\"']+)[\"']")
 APPJSON_PAGE_RE = re.compile(r"[\"']pages/[^\"']+\.(?:vue|wxml|js)[\"']")
 
+# ---- UML/架构线索（正则启发，为 code_diagram.py 的类图/架构图提供候选，需回源码复核）----
+# Java 类声明：捕获修饰符/类型/名/继承父类/实现接口
+JAVA_TYPE_DECL_RE = re.compile(
+    r"(?P<mods>(?:public\s+|protected\s+|abstract\s+|final\s+|static\s+)*)"
+    r"(?P<kind>class|interface|enum|record)\s+(?P<name>\w+)"
+    r"(?:\s+extends\s+(?P<ext>[\w.<>,\s]+?))?"
+    r"(?:\s+implements\s+(?P<impl>[\w.<>,\s]+?))?\s*[{]", re.S)
+# Java 方法签名（ public/protected/... 返回类型 方法名(参数) ）
+JAVA_METHOD_RE = re.compile(
+    r"^\s*(?:public|protected|private)\s+(?:static\s+|final\s+|abstract\s+|synchronized\s+)*"
+    r"(?:<[^>]+>\s+)?[\w.<>\[\],?]+\s+(?P<name>\w+)\s*\((?P<args>[^)]*)\)\s*(?:throws[\w,\s]+)?[{;]",
+    re.M)
+# Python 类声明 + 继承
+PY_CLASS_RE = re.compile(r"^class\s+(?P<name>\w+)\s*(?:\((?P<bases>[^)]*)\))?\s*:", re.M)
+PY_METHOD_RE = re.compile(r"^\s{4}def\s+(?P<name>\w+)\s*\((?P<args>[^)]*)\)", re.M)
+# TS/JS class + extends/implements
+TS_CLASS_RE = re.compile(
+    r"(?:export\s+)?(?:default\s+)?class\s+(?P<name>\w+)"
+    r"(?:\s+extends\s+(?P<ext>[\w.$]+))?"
+    r"(?:\s+implements\s+(?P<impl>[\w.,\s$]+?))?\s*[{]", re.S)
+# 前端状态管理线索
+STATE_HINT_RES = (
+    ("pinia", re.compile(r"\bdefineStore\s*\(")),
+    ("vuex", re.compile(r"\bcreateStore\s*\(|\bnew\s+Vuex\.Store")),
+    ("redux", re.compile(r"\bcreateSlice\s*\(|\bconfigureStore\s*\(")),
+    ("zustand", re.compile(r"\bcreate\s*\(\s*(?:\(|<)")),
+    ("mobx", re.compile(r"\bmakeObservable\s*\(|\bobservable\b")),
+)
+# Vue 组件 defineProps / emit（用于组件图候选）
+VUE_COMPONENT_RE = re.compile(r"\bdefineProps\s*\(|\bdefineEmits\s*\(|\bprops\s*:\s*\{")
+
 # ---------------------------------------------------------------- 工具
 
 
@@ -433,6 +464,87 @@ def parse_frontend(text, relp, pages, routes):
                            "line": line_of(text, m.start())})
 
 
+def _clean_types(raw):
+    """把 extends/implements 后的类型串切成干净的类型名列表。"""
+    if not raw:
+        return []
+    parts = re.split(r"[,]", raw)
+    out = []
+    for p in parts:
+        t = p.strip().split("<")[0].split(".")[-1].strip()
+        if t and re.fullmatch(r"\w+", t):
+            out.append(t)
+    return out[:6]
+
+
+def parse_symbols(text, relp, ext, symbols, state_hints):
+    """提取类/接口/继承/实现/方法签名与前端状态线索，供 UML/架构图选点。
+
+    每个类一条记录：{kind,name,module?,extends,implements,methods,file,line}。
+    只收事实，不推断业务含义；超量在 scan 层截断。
+    """
+    decls = []
+    if ext == ".java":
+        for m in JAVA_TYPE_DECL_RE.finditer(text):
+            mods = (m.group("mods") or "")
+            kind = m.group("kind")
+            decls.append({
+                "kind": kind,
+                "name": m.group("name"),
+                "stereotype": ("<<abstract>>" if "abstract" in mods else
+                               "<<interface>>" if kind == "interface" else
+                               "<<enum>>" if kind == "enum" else ""),
+                "extends": _clean_types(m.group("ext")),
+                "implements": _clean_types(m.group("impl")),
+                "line": line_of(text, m.start()),
+            })
+        for m in JAVA_METHOD_RE.finditer(text):
+            # 方法归属到最近的前一个类型声明
+            owner = None
+            for d in decls:
+                if d["line"] <= line_of(text, m.start()):
+                    owner = d
+            if owner is not None:
+                sig = "%s(%s)" % (m.group("name"), "…" if m.group("args").strip() else "")
+                if sig not in owner.setdefault("methods", []):
+                    owner["methods"].append(sig)
+    elif ext == ".py":
+        for m in PY_CLASS_RE.finditer(text):
+            decls.append({
+                "kind": "class", "name": m.group("name"), "stereotype": "",
+                "extends": _clean_types(m.group("bases")), "implements": [],
+                "line": line_of(text, m.start()),
+            })
+        for m in PY_METHOD_RE.finditer(text):
+            owner = None
+            for d in decls:
+                if d["line"] <= line_of(text, m.start()):
+                    owner = d
+            if owner is not None:
+                sig = "%s(%s)" % (m.group("name"), "…" if m.group("args").strip() else "")
+                if sig not in owner.setdefault("methods", []):
+                    owner["methods"].append(sig)
+    elif ext in (".ts", ".tsx", ".js", ".jsx", ".vue"):
+        for m in TS_CLASS_RE.finditer(text):
+            decls.append({
+                "kind": "class", "name": m.group("name"), "stereotype": "",
+                "extends": _clean_types(m.group("ext")),
+                "implements": _clean_types(m.group("impl")),
+                "line": line_of(text, m.start()),
+            })
+        if VUE_COMPONENT_RE.search(text):
+            state_hints.append({"kind": "vue-component", "file": relp,
+                                "line": line_of(text, VUE_COMPONENT_RE.search(text).start())})
+    for d in decls:
+        d["file"] = relp
+        d["methods"] = d.get("methods", [])[:10]
+        symbols.append(d)
+    for name, rx in STATE_HINT_RES:
+        m = rx.search(text)
+        if m:
+            state_hints.append({"kind": name, "file": relp, "line": line_of(text, m.start())})
+
+
 # ---------------------------------------------------------------- 扫描
 
 def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
@@ -464,6 +576,7 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
 
     languages = {}
     apis, entities, jobs, listeners, pages, routes = [], [], [], [], [], []
+    symbols, state_hints = [], []
     configs, docs, entries, mapper_xml = [], [], [], []
     build_files, script_files, test_files, deploy_files = [], [], [], []
     ports = []
@@ -561,6 +674,8 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
                 parse_sql(text, rp, entities)
             elif ext in (".vue", ".ts", ".js", ".tsx", ".jsx", ".json", ".wxml"):
                 parse_frontend(text, rp, pages, routes)
+            if ext in (".java", ".py", ".ts", ".tsx", ".js", ".jsx", ".vue"):
+                parse_symbols(text, rp, ext, symbols, state_hints)
             if mod:
                 mod["apis"] += len(apis) - before[0]
                 mod["entities"] += len(entities) - before[1]
@@ -618,6 +733,28 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
         "note": "构建/测试/部署/端口线索来自文件名与配置文本，属启发式；端口要回配置文件确认用途。",
     }
 
+    # UML 符号去重（同名同类只留首个）+ 截断；继承/实现关系单独汇总，便于画类图选点
+    uniq_symbols, seen_sym = [], set()
+    for s in symbols:
+        key = (s.get("kind"), s.get("name"), s.get("file"))
+        if s.get("name") and key not in seen_sym:
+            seen_sym.add(key)
+            uniq_symbols.append(s)
+    uniq_symbols = uniq_symbols[:600]
+    relations = []
+    for s in uniq_symbols:
+        for parent in s.get("extends", []):
+            relations.append({"from": s["name"], "to": parent, "kind": "inherit"})
+        for iface in s.get("implements", []):
+            relations.append({"from": s["name"], "to": iface, "kind": "implements"})
+    # 状态管理线索去重
+    uniq_state, seen_state = [], set()
+    for h in state_hints:
+        key = (h["kind"], h["file"])
+        if key not in seen_state:
+            seen_state.add(key)
+            uniq_state.append(h)
+
     return {
         "root": root, "theme": theme,
         "scanned_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -628,15 +765,18 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
         "lifecycle": lifecycle,
         "counts": {"apis": len(apis), "entities": len(uniq_entities), "jobs": len(jobs),
                    "listeners": len(listeners), "pages": len(pages), "routes": len(routes),
-                   "mapper_xml": len(mapper_xml), "docs": len(docs)},
+                   "mapper_xml": len(mapper_xml), "docs": len(docs),
+                   "classes": len(uniq_symbols), "relations": len(relations),
+                   "state_hints": len(uniq_state)},
         "apis": apis[:500], "entities": uniq_entities[:500], "jobs": jobs[:200],
         "listeners": listeners[:200], "pages": pages[:300], "routes": routes[:300],
+        "symbols": uniq_symbols, "relations": relations[:400], "state_hints": uniq_state[:200],
         "configs": sorted(set(configs))[:100], "entries": sorted(set(entries))[:50],
         "mapper_xml": mapper_xml[:200],
         "docs": sorted(docs)[:200],
         "deck_plan": suggestion,
         "heuristic": True,
-        "note": "正则/约定式扫描结果，接口路径与表名等需结合源码复核；未做编译级解析。",
+        "note": "正则/约定式扫描结果，接口路径、表名、继承实现关系需结合源码复核；未做编译级解析。",
     }
 
 
@@ -712,6 +852,10 @@ def md_report(d):
               "前端页面 **%d**、路由 %d、Mapper XML %d、文档 %d。"
           % (c["apis"], c["entities"], c["jobs"], c["listeners"], c["pages"],
              c["routes"], c["mapper_xml"], c["docs"]), ""]
+    if c.get("classes"):
+        L += ["> UML 线索：类/接口/枚举 **%d**、继承/实现关系 %d、状态管理线索 %d"
+              "（正则启发，画类图/架构图前回源码复核；见 `code-map.json` 的 `symbols`/`relations`）。"
+              % (c["classes"], c["relations"], c.get("state_hints", 0)), ""]
 
     dp = d["deck_plan"]
     emitted = {s["module"] for s in dp.get("subdecks", [])}
@@ -797,6 +941,20 @@ def md_report(d):
              ["- `%s`" % x for x in d["entries"]] + [""]
     if d["docs"]:
         L += ["## 已有文档（解读前先读）", ""] + ["- `%s`" % x for x in d["docs"][:60]] + [""]
+    # UML 符号表（类图候选）
+    syms = d.get("symbols") or []
+    if syms:
+        L += ["## 类 / 接口 / 枚举（UML 类图候选，需复核）", "",
+              "| 类型 | 名称 | 继承 | 实现 | 方法数 | 位置 |",
+              "|---|---|---|---|---:|---|"]
+        for s in syms[:80]:
+            L.append("| %s | %s | %s | %s | %d | `%s:%d` |" % (
+                s.get("kind", ""), s.get("name", ""),
+                ", ".join(s.get("extends") or []) or "—",
+                ", ".join(s.get("implements") or []) or "—",
+                len(s.get("methods") or []), s.get("file", ""), s.get("line", 0)))
+        L += ["", "> 画类图：`code_diagram.py --spec`（type=class）。先把核心类的 "
+              "attrs/methods 与关系补进 spec，正则只给方法名不给字段类型。", ""]
     return "\n".join(L)
 
 

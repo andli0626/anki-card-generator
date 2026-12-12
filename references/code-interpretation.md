@@ -128,6 +128,9 @@ python3 "$SKILL_DIR/scripts/tree_diagram.py" --from-dir <工程根> --depth 2 \
    不确定的写「待确认（file:line）」，不要编业务规则、金额、状态枚举。
 2. **文档与代码不一致要单列**（`06-现状坑与承接清单`）：README/需求文档怎么写、代码实际怎么做、以哪个为准、风险。
 3. 复杂流程画图（架构/时序/ER/状态机），图存 `figs/` 并在笔记里引用；成卡时把关键图挂到对应卡（`image` 字段）。
+   - **两类绘图脚本分工**：`tree_diagram.py` 画目录树/模块分层/包结构；`code_diagram.py` 画正式代码结构——`architecture`（分层架构/C4）、`class`（UML 类图）、`sequence`（时序图）、`flow`（逻辑流程）、`er`（ER）、`state`（状态机）。按维度选 2–3 张，别把架构/类/时序塞一张。
+   - `code-scan` 的 `symbols/relations`（类/接口/继承/实现候选）、`apis`（时序入口）、`entities`（ER 表）是选点线索，正则启发需回源码复核；`code_diagram.py --spec` 声明式出图，从 `tests/code_diagram/specs/` 改写。字段、选型、坑表见 `references/code-diagrams.md`。
+   - 画完必须打开 PNG 复核（中文无方框、文字不裁、关系可读），再 `--attach cards.json --cards N --caption` 挂卡（一图≤3 卡，`image_origin=code`）。
 4. 笔记面向「接手开发的人」：先全局与主流程，再逐模块；每模块给入口、核心表/接口、关键分支、改动落点、本地调试方法。
 5. 手机阅读友好：短段落、表格列数克制、宽表拆成「字段:说明」列表；细则见 `note-methods.md` 第十一节。
 

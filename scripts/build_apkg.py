@@ -243,8 +243,14 @@ def load_style(key):
     return card_format.with_align_css(css), qfmt, afmt, meta
 
 
+LAYER_LABEL = {"source": "原文", "read": "转述", "mine": "我的判断"}
+
+
 def meta_html(card, stamp_at, with_source=True):
-    """统一信息条：分类 / 生成时间 / 来源。三段都在，样式只换配色。"""
+    """统一信息条：分类 / 生成时间 / 来源（+ 解读分层）。前三段都在，样式只换配色。
+
+    layer 只在卡上有值时输出：无 layer 的旧卡渲染结果与改动前完全一致。
+    """
     parts = []
     cat = (card.get("category") or "").strip()
     if cat:
@@ -253,6 +259,9 @@ def meta_html(card, stamp_at, with_source=True):
         parts.append('<span class="date">生成：%s</span>' % stamp_at)
     if with_source and card.get("source"):
         parts.append('<span class="src">来源：%s</span>' % card["source"])
+    layer = (card.get("layer") or "").strip()
+    if layer in LAYER_LABEL:
+        parts.append('<span class="layer">%s</span>' % LAYER_LABEL[layer])
     if not parts:
         return ""
     return '<div class="meta">' + "".join(parts) + "</div>"

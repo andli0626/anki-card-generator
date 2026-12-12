@@ -75,6 +75,18 @@ img.zoomed {
 #imgzoom-mask { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 16, 28, .78); z-index: 60; }
 #imgzoom-mask.on { display: block; }
 
+/* ---------- 解读分层徽标（原文 / 转述 / 我的判断） ----------
+   与分类/时间/来源同层级、弱化处理，不抢题干视觉；卡上没有 layer 时不渲染。 */
+.meta .layer {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #6b7787;
+}
+
 /* ---------- 手机阅读适配（五套样式共用；不改变桌面端观感） ---------- */
 /* 长 URL/英文串在任意字符处可断，不撑破卡面；中文仍按正常规则换行 */
 .card, .q, .front, .a, .back, .cloze, .meta, .enum-item, .enum-tail {
