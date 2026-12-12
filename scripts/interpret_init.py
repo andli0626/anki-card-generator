@@ -73,6 +73,13 @@ def lifecycle_list(d, key, limit=20, empty="_（未扫描到，读 README / 构�
     return "\n".join(lines)
 
 
+def ports_inline(d):
+    items = (d.get("lifecycle") or {}).get("ports") or []
+    if not items:
+        return "待确认（配置文件/启动日志）"
+    return "；".join("%s（`%s`）" % (x.get("port"), x.get("file")) for x in items[:6])
+
+
 def module_block(m, mode):
     head = "- 路径：`%s`　规模：%d 行 / %d 文件；接口 %d、表 %d、任务 %d、页面 %d\n" % (
         m.get("path", "."), m["loc"], m["files"], m["apis"],
@@ -342,7 +349,7 @@ def build_docs(theme, d, mode):
 | 运行时（JDK/Node/Python…） | 待确认 | 构建文件 / README |
 | 包管理/构建工具 | 待确认 | 构建文件 |
 | 数据库/中间件 | 待确认 | 配置文件 / 初始化 SQL |
-| 端口 | {lifecycle_list(d, 'ports', 8, '待确认')} | 配置文件 / 启动日志 |
+| 端口 | {ports_inline(d)} | 配置文件 / 启动日志 |
 
 ## 构建入口与命令
 
@@ -518,7 +525,7 @@ def build_docs(theme, d, mode):
 |---|---|---|
 | 运行时 | 待确认 | 构建文件 |
 | 依赖服务 | 待确认 | 配置/README |
-| 端口 | {lifecycle_list(d, 'ports', 8, '待确认')} | 配置/启动日志 |
+| 端口 | {ports_inline(d)} | 配置/启动日志 |
 
 ## 构建与启动
 
