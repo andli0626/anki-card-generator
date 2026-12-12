@@ -26,7 +26,8 @@ python3 ~/.agents/skills/anki-card-generator/scripts/update_skill.py --dir ~/.ag
    - 否则（拷贝安装、软链装的运行副本、工作区有改动）→ 下载 Release 里的 `anki-card-generator-vX.Y.Z.zip` 覆盖。
 4. 覆盖前把当前目录完整备份到 `<技能目录>/.update-backup/<时间戳>-before/`。
 5. 校验包内 `VERSION` 与 Release tag 一致、包里有 `SKILL.md`，不通过就中止，一个文件都不改。
-6. 同步文件：新增、覆盖、删除旧文件；**保留** `config.json`（用户默认样式）、`.git`、`__pycache__`、`*.pyc`、`*.apkg`。
+6. 同步文件：新增与覆盖；**默认不删**你目录里上游没有的文件（自己加的脚本不会被清掉），要清旧文件加 `--prune`。
+   无论哪种方式都**保留** `config.json`（你的默认样式）、`.git`、`__pycache__`、`*.pyc`、`*.apkg`。
 7. 写回新 `VERSION`，打印「新增 / 覆盖 / 删除」的文件数。
 
 ## 常用参数
@@ -38,6 +39,7 @@ python3 ~/.agents/skills/anki-card-generator/scripts/update_skill.py --dir ~/.ag
 | `--dry-run` | 演练：只打印将用哪种方式、下哪个地址 |
 | `--rollback` | 用最近一次备份覆盖回来 |
 | `--reset-config` | 连 `config.json` 一起恢复成仓库默认（默认会保留你的样式设置） |
+| `--prune` | 清理上游已删除的本地文件（默认保留，宁可留旧文件也不误删你的东西） |
 | `--channel prerelease` | 连预发布版本一起看 |
 | `--mirror https://ghfast.top` | 下载走加速前缀（国内网络卡住时） |
 | `--token <gh-token>` | 传 GitHub token，避免 API 限流（也可用 `GITHUB_TOKEN` / `GH_TOKEN` 环境变量） |

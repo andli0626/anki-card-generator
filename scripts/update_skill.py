@@ -45,6 +45,16 @@ KEEP_DIRS = {".git", "__pycache__", ".update-backup", ".idea", ".vscode"}
 KEEP_GLOBS = ("*.pyc", "*.apkg", "*.tsv", "*.log")
 
 
+def _unescape(name):
+    """rsync 会把非打印/多字节字符写成 \\#ooo（八进制），这里还原成可读文本。"""
+    def rep(m):
+        try:
+            return chr(int(m.group(1), 8))
+        except ValueError:
+            return m.group(0)
+    return re.sub(r"\\#(\d{3})", rep, name).encode("latin-1", "ignore").decode("utf-8", "ignore") or name
+
+
 def log(msg=""):
     print(msg, flush=True)
 
@@ -193,33 +203,33 @@ def _is_kept(rel_path, reset_config):
     return any(fnmatch.fnmatch(name, g) for g in KEEP_GLOBS)
 
 
-def sync_tree(src, dest, reset_config=False, dry_run=False):
-    """把 src 内容同步到 dest：新增/覆盖，同时删掉 src 里已不存在的旧文件（保留 KEEP 名单）。"""
+def sync_tree(src, dest, reset_config=False, dry_run=False, keep_extra=False):
+    """把 src 内容同步到 dest：新增/覆盖；keep_extra=False 时删掉 src 里已不存在的旧文件（保留 KEEP 名单）。"""
     src, dest = Path(src), Path(dest)
-    changed = {"added": 0, "updated": 0, "removed": 0}
+    changed = {"added": 0, "updated": 0, "removed": 0, "removed_files": []}
     if shutil.which("rsync"):
-        cmd = ["rsync", "-a", "--delete", "--itemize-changes",
+        cmd = ["rsync", "-a", "--checksum", "--itemize-changes",
                "--exclude=.git", "--exclude=__pycache__", "--exclude=.update-backup",
                "--exclude=.idea", "--exclude=.vscode",
                "--exclude=*.pyc", "--exclude=*.apkg", "--exclude=*.tsv", "--exclude=*.log"]
+        if not keep_extra:
+            cmd.append("--delete")
         if not reset_config:
             cmd.append("--exclude=/config.json")
         if dry_run:
             cmd.append("--dry-run")
         cmd += [str(src) + "/", str(dest) + "/"]
-        out = subprocess.run(cmd, capture_output=True, text=True)
+        out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if out.returncode != 0:
             raise SystemExit("rsync 失败：%s" % out.stderr.strip())
         for line in out.stdout.splitlines():
-            if line.startswith(">f+++++++++") or line.startswith(">f++++++++"):
+            if line.startswith(">f+++++++++"):
                 changed["added"] += 1
             elif line.startswith(">f"):
                 changed["updated"] += 1
             elif line.startswith("*deleting"):
                 changed["removed"] += 1
-        if dry_run:
-            # dry-run 的 itemize 行以 >f+++++++++ 等出现，数量已统计
-            pass
+                changed["removed_files"].append(_unescape(line.split(" ", 1)[-1].strip()))
         return changed
 
     # 没有 rsync（Windows 常见）：手写同步
@@ -254,7 +264,8 @@ def is_git_repo(dest):
 def git_clean(dest):
     try:
         out = subprocess.run(["git", "-C", str(dest), "status", "--porcelain"],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=30)
         return out.returncode == 0 and not out.stdout.strip()
     except Exception:
         return False
@@ -264,7 +275,8 @@ def git_update(dest, tag, dry_run=False):
     """干净仓库走增量更新：fetch 指定 tag 后 checkout。返回 (ok, 说明)。"""
     def run(*args):
         return subprocess.run(["git", "-C", str(dest)] + list(args),
-                              capture_output=True, text=True, timeout=180)
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=180)
 
     if dry_run:
         return True, "会执行 git fetch --tags && git checkout %s" % tag
@@ -309,6 +321,8 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="演练，不落盘")
     ap.add_argument("--rollback", action="store_true", help="回滚到上次更新前的快照")
     ap.add_argument("--reset-config", action="store_true", help="连 config.json 一起覆盖为仓库默认")
+    ap.add_argument("--prune", action="store_true",
+                    help="清理上游已删除的本地文件（默认保留，避免误删你自己加的东西）")
     ap.add_argument("--channel", choices=["stable", "prerelease"], default="stable")
     ap.add_argument("--mirror", default=os.environ.get("ANKI_SKILL_MIRROR", ""),
                     help="下载加速前缀，如 https://ghfast.top")
@@ -317,6 +331,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     ap.add_argument("--quiet", action="store_true", help="只输出结论")
     args = ap.parse_args(argv)
+    if args.json:
+        args.quiet = True  # JSON 模式只吐一段结构化结果
 
     dest = Path(args.dir or Path(__file__).resolve().parent.parent).resolve()
     if not (dest / "SKILL.md").exists():
@@ -392,11 +408,16 @@ def main(argv=None):
             bak = snapshot(dest)
             result["backup"] = str(bak)
             log("已备份到：%s" % bak)
-            changed = sync_tree(src, dest, reset_config=args.reset_config)
+            changed = sync_tree(src, dest, reset_config=args.reset_config,
+                                keep_extra=not args.prune)
             (dest / "VERSION").write_text(remote_ver + "\n", encoding="utf-8")
             result["changed"] = changed
             log("已更新：新增 %d / 覆盖 %d / 删除 %d 个文件"
                 % (changed.get("added", 0), changed.get("updated", 0), changed.get("removed", 0)))
+            gone = changed.get("removed_files") or []
+            if gone:
+                log("被删除的旧文件（上游已不含）：%s%s"
+                    % (", ".join(gone[:12]), " …" if len(gone) > 12 else ""))
 
     after = read_version(dest)
     result["version"] = after
