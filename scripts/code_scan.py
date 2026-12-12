@@ -10,6 +10,8 @@
 用法：
   python3 code_scan.py --root <工程根> --out <目录> [--theme 名称] \
       [--deck-id 1800000000201] [--max-files 20000] [--max-file-kb 2048]
+  # 真实工程只解读自研模块时，先裁作用域，别让宿主框架/第三方包淹掉信号
+  python3 code_scan.py --root <工作空间> --only epoint-bug-component,epoint-bug-vue,sql,scripts
 
 设计目标：给「解读现有代码工程 → 业务/技术学习笔记 + Anki」（轨道 D）提供
 确定性的第一步；脚本不推断业务结论，只给线索与 file:line。
@@ -382,15 +384,30 @@ def parse_frontend(text, relp, pages, routes):
 
 # ---------------------------------------------------------------- 扫描
 
-def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None):
+def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
     exclude_abs = {os.path.normpath(x) for x in (exclude_abs or []) if x}
+    # --only：真实工作空间里常混着宿主框架、第三方子包、构建产物；
+    # 不裁作用域时 vue-web/node_modules 这类目录会把自研模块的信号淹掉（行数、页面数全被拉偏）。
+    only = [x.strip().strip("/") for x in (only or []) if x and x.strip()]
+    only_tops = {x.split("/")[0] for x in only}
     modules = detect_modules(root, theme, exclude_abs)
+    if only_tops:
+        kept = []
+        for d, name in modules:
+            pre = rel(d, root)
+            top = pre.split("/")[0]
+            if pre == "." or top in only_tops:
+                kept.append((d, name))
+        modules = kept
     prefixes = []
     mod_map = {}
     for d, name in modules:
         pre = rel(d, root)
         prefixes.append((pre, name))
         mod_map[name] = empty_module(name, pre)
+    if not prefixes:  # 兜底：--only 写错时退回根模块，避免后面索引空列表
+        prefixes = [(".", theme or os.path.basename(root.rstrip(os.sep)))]
+        mod_map[prefixes[0][1]] = empty_module(prefixes[0][1], ".")
     # 最长前缀优先
     prefixes.sort(key=lambda x: len(x[0]), reverse=True)
 
@@ -400,6 +417,13 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None):
     scanned = skipped_size = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = rel(dirpath, root)
+        if only_tops:
+            if rel_dir == ".":
+                dirnames[:] = [d for d in dirnames if d in only_tops]
+            elif rel_dir.split("/")[0] not in only_tops:
+                dirnames[:] = []
+                continue
         # 排除 Anki 产物目录（anki/<主题> 或自定义 --out），避免把自己生成的笔记/chunks 当源码
         dirnames[:] = [
             d for d in dirnames
@@ -659,6 +683,9 @@ def main():
     ap.add_argument("--deck-id", dest="deck_id", type=int, default=1800000000201)
     ap.add_argument("--max-files", dest="max_files", type=int, default=20000)
     ap.add_argument("--max-file-kb", dest="max_kb", type=int, default=2048)
+    ap.add_argument("--only", default=None,
+                    help="只扫这些相对路径（逗号分隔，如 epoint-bug-component,epoint-bug-vue,sql）；"
+                         "真实工作空间里宿主框架/第三方子包不必解读时用它裁作用域")
     args = ap.parse_args()
 
     root = os.path.abspath(os.path.expanduser(args.root))
@@ -673,7 +700,7 @@ def main():
     topic_dir = os.path.dirname(out) if os.path.basename(out) == "gen" else out
     exclude.append(topic_dir)
     data = scan(root, theme, args.max_files, args.max_kb, args.deck_id,
-                exclude_abs=exclude)
+                exclude_abs=exclude, only=[x for x in (args.only or "").split(",") if x.strip()])
     json_path = os.path.join(out, "code-map.json")
     md_path = os.path.join(out, "code-map.md")
     json.dump(data, open(json_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

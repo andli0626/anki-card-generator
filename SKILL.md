@@ -382,6 +382,9 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 
 五种图型：`flow`（机制/步骤）、`tree`（分类/层级）、`compare`（首列「维度」+ 最多 3 列对照，否则 ≤3 列）、`chain`（论证链，反驳边红色虚线）、`timeline`（演化）。
 
+- `--spec` 只在渲图时必填；只把已画好的图挂到卡上时，`--attach cards.json --image <路径> --cards 3,7` 即可，路径先按 cards.json 目录找、再按当前目录找，写回时统一存相对路径。
+- `tree` 的节点不要写 `"parent": "root"`：脚本已把它并入隐式根，但直接省略 `parent` 更稳（写错成别的字符串会多画一个孤立节点）。
+
 - 手机优先：竖排、宽 ≤1080px（不足 900px 自动提 dpi）、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；脚本会自检告警。
 - 折行只切中文，不切 ASCII 标识符：`RuntimeException`、`InputStreamReader` 这类长名字整体换行，宁可某行略超也不出现 `RuntimeExcepti on`。
 - **生成后必须打开图复核**：中文无方框、文字没被裁、箭头关系一眼懂；超宽就拆图。
@@ -461,6 +464,7 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
 # 1) 侦察：构建形态、模块规模、接口/表/任务/页面线索（正则启发，需回源码复核）
 python3 $SKILL_DIR/scripts/code_scan.py --root /path/to/repo --theme "<主题>"
 #    默认产物在 <root>/anki/<主题>/gen/code-map.{json,md}，可用 --out 改
+#    工作空间根下套着示例工程时：--only "模块A,模块B,scripts,docs" 只扫本次交付范围
 
 # 2) 生成解读笔记骨架（business 默认；另有 tech/inventory）
 python3 $SKILL_DIR/scripts/interpret_init.py --root /path/to/repo --theme "<主题>" \
@@ -710,6 +714,12 @@ PY
 | 导完图是破图 | 图在 apkg 里，但没落到 `collection.media` | 内容级校验的 `media.missing` 会列出缺的文件；重新导入包（Anki 会补媒体），别手工改字段 |
 | 想复核已导入的牌组、但不想再导一次 | — | `--apkg <包> --check-only --deck "<牌组名>" --expect <张数>`，退出码 5 即内容不符 |
 | Anki 里找不到第 X 章、以为「导入失败」 | 换过配置档/清空过牌组，本机 collection 与上次会话不是同一份 | 先 `findNotes` 按内容关键词全局找，再看 `deckNames`；确认确实没有再按全新导入处理，别凭记忆判断「会翻倍」 |
+| 子牌组名变成 `01 01 需求落地` | 章节标题自带序号，`merge` 又加了一次 `{idx:02d}` | 已修：与序号相同的前缀先剥掉再渲染；历史牌组改名会改 guid，别为了美化去动已导入的名字 |
+| `build_apkg` 报 `Tag "0 基" contains a space` | 标签里有空格（genanki 硬限制） | 标签去空格（`0基`、`Getset`），atoms 写完先扫一遍 `tags` |
+| `ingest_source.py` 报 `unrecognized arguments: --theme` | 该脚本没有 `--theme` 参数 | 主题只影响 `merge --deck` 与目录名，ingest 只收 `--in/--out` |
+| `code_scan` 把示例工程/子包全扫进来，页面数虚高 | 工作空间根下套着多个应用，`--root` 指到了父目录 | 用 `--only "模块A,模块B,scripts,docs"` 裁作用域；判据是模块数与 `estimated_cards` 落到可交付量级，不是越大越全 |
+| `check_cards` 报 `code_line_out_of_range`（宿主文件只有 13–25 行） | `refs` 按印象写了行号，真实逻辑在组件包文件里 | 以 Read 的行号为准，指向 `epoint-bug-vue/src/router/static.js` 这类承载逻辑的文件；宿主文件只在接入处引 1–2 行 |
+| 代码轨道一堆 `ungrounded_term/number` 警告 | chunks 是中文解读稿，术语/数字来自源码与 SQL | 属预期噪声，以 `problems` 为准；真要压掉就把关键词写进解读笔记原句 |
 
 
 ## 6. 仓库模式：目录、命名与备份

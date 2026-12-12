@@ -261,8 +261,15 @@ def sanitize_deck_title(title):
 
 
 def render_deck_name(template, parent, idx, title):
-    """渲染子牌组全名；占位符 {parent} {idx} {title}，idx 按两位序号。"""
+    """渲染子牌组全名；占位符 {parent} {idx} {title}，idx 按两位序号。
+
+    章节标题本身已带序号（如「01 需求落地」「2. 数据模型」）时先剥掉，
+    否则会渲染成「01 01 需求落地」这种重复序号。
+    """
     title = sanitize_deck_title(title)
+    m = re.match(r"^(\d{1,2})\s*(?:[.、)）]\s*|\s+)", title)
+    if m and int(m.group(1)) == idx:
+        title = title[m.end():].strip() or title
     name = (template or "{parent}::{idx:02d} {title}")
     name = name.replace("{parent}", parent).replace("{title}", title)
     name = name.replace("{idx:02d}", "%02d" % idx).replace("{idx}", str(idx))

@@ -97,6 +97,16 @@ def wrap_esc(text, limit=14):
 
 
 
+def wrap_esc(text, limit=14):
+    """先折行再逐段转义：折出的 <br/> 必须保留为真换行，不能转成 &lt;br/&gt;。"""
+    s = wrap(text, limit)
+    if not s:
+        return ""
+    return "<br/>".join(esc(part) for part in s.split("<br/>"))
+
+
+
+
 def html_rows(rows, theme, header=False):
     out = []
     for i, row in enumerate(rows):
@@ -147,7 +157,7 @@ def build_flow(spec, theme, font):
     for n in nodes:
         role = n.get("role") or "normal"
         fill = {"claim": theme["root"], "conclusion": theme["group"]}.get(role, theme["node"])
-        label = '<b>%s</b>' % wrap(n.get("label", n.get("id", "")), 14)
+        label = '<b>%s</b>' % wrap_esc(n.get("label", n.get("id", "")), 14)
         if n.get("note"):
             label += '<br/><font point-size="%d" color="%s">%s</font>' % (
                 NOTE_FONT, theme["muted"], wrap_esc(n["note"], 16))
@@ -158,7 +168,7 @@ def build_flow(spec, theme, font):
         lab = e.get("label") or ""
         if len(lab) > 10:
             print("WARN 边标签「%s」超过 10 字，手机上会挤" % lab, file=sys.stderr)
-        attrs = 'label="%s", fontsize=%d, style=%s, color="%s"' % (
+        attrs = 'label="%s", fontsize=%d, style=%s, color="%s"' % (lab.replace('"', '\\"'),
             esc(lab), EDGE_FONT, style, color)
         lines.append('  "%s" -> "%s" [%s];' % (e["from"], e["to"], attrs))
 
@@ -175,7 +185,7 @@ def build_flow(spec, theme, font):
             role = n.get("role") or "normal"
             fill = {"claim": theme["root"], "conclusion": theme["group"]}.get(
                 role, theme["node"])
-            label = '<b>%s</b>' % wrap(n.get("label", n.get("id", "")), 14)
+            label = '<b>%s</b>' % wrap_esc(n.get("label", n.get("id", "")), 14)
             if n.get("note"):
                 label += '<br/><font point-size="%d" color="%s">%s</font>' % (
                     NOTE_FONT, theme["muted"], wrap_esc(n["note"], 16))
@@ -186,7 +196,7 @@ def build_flow(spec, theme, font):
                 lines.append("  {rank=same; %s}" % "; ".join('"%s"' % x for x in r))
         for i in range(len(ids) - 1):
             lab = edges[i].get("label") or ""
-            attrs = 'label="%s", fontsize=%d, style=solid, color="%s"' % (
+            attrs = 'label="%s", fontsize=%d, style=solid, color="%s"' % (lab.replace('"', '\\"'),
                 esc(lab), EDGE_FONT, theme["edge"])
             lines.append('  "%s" -> "%s" [%s];' % (ids[i], ids[i + 1], attrs))
     return lines
@@ -207,7 +217,7 @@ def build_tree(spec, theme, font):
                          if root.get("note") else ""),
         theme["root"]))
     for n in nodes:
-        label = '<b>%s</b>' % wrap(n.get("label", n["id"]), 14)
+        label = '<b>%s</b>' % wrap_esc(n.get("label", n["id"]), 14)
         if n.get("note"):
             label += '<br/><font point-size="%d" color="%s">%s</font>' % (
                 NOTE_FONT, theme["muted"], wrap_esc(n["note"], 16))
@@ -220,9 +230,14 @@ def build_tree(spec, theme, font):
                          '<tr><td align="left"><b>%s</b></td></tr>%s</table>>, fillcolor="%s"];'
                          % (n["id"], wrap_esc(n["label"], 14), rows, theme["group"]))
     for n in nodes:
-        if n.get("parent"):
-            lines.append('  "%s" -> "%s";' % (n["parent"], n["id"]))
-        elif n.get("parent") is None and spec.get("implicit_root", True):
+        parent = n.get("parent")
+        if isinstance(parent, str) and parent.strip().lower() == "root":
+            # 显式写 "parent": "root" 是常见误用：它不是真实节点 id，
+            # 直接并入隐式根，避免多画一个名为 root 的孤立节点。
+            lines.append('  "%s" -> "%s";' % (rid, n["id"]))
+        elif parent:
+            lines.append('  "%s" -> "%s";' % (parent, n["id"]))
+        elif parent is None and spec.get("implicit_root", True):
             lines.append('  "%s" -> "%s";' % (rid, n["id"]))
     return lines
 
@@ -380,10 +395,21 @@ def render_spec(args):
     return meta
 
 
+def resolve_image_path(image, cards_path):
+    """定位 --image：先按 cards.json 目录解析，再退回当前工作目录。"""
+    base = os.path.dirname(os.path.abspath(cards_path))
+    cands = ([image] if os.path.isabs(image)
+             else [os.path.join(base, image), os.path.abspath(image)])
+    for p in cands:
+        if os.path.isfile(p):
+            return os.path.abspath(p)
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--spec", required=True, help="图描述 JSON")
+    ap.add_argument("--spec", help="图描述 JSON（仅 --attach 挂已有图时可省）")
     ap.add_argument("--out", help="输出 PNG；--attach 模式可省")
     ap.add_argument("--theme", default=None, choices=sorted(THEMES),
                     help="配色，默认取 spec.theme 或 paper")
@@ -400,23 +426,28 @@ def main():
     ap.add_argument("--caption", default="", help="图注（写清看什么）")
     ap.add_argument("--origin", default="self", choices=["self", "book", "code"])
     args = ap.parse_args()
+    if not args.attach and not args.spec:
+        raise SystemExit("--spec 必填；只有 --attach 挂已有图时可以省略")
 
     meta = None
     if args.attach:
         if not args.image or not args.cards:
             raise SystemExit("--attach 需要 --image 与 --cards")
+        base = os.path.dirname(os.path.abspath(args.attach))
         if args.out:
             # 同一条命令既渲图又挂卡：先出图，再写回，避免「图上没生成就挂上去」
             meta = render_spec(args)
+            stored_image = os.path.relpath(os.path.abspath(meta["png"]), base)
         else:
-            png = args.image if os.path.isabs(args.image) else os.path.join(
-                os.path.dirname(os.path.abspath(args.attach)), args.image)
-            if not os.path.isfile(png):
+            png = resolve_image_path(args.image, args.attach)
+            if not png:
                 raise SystemExit(
                     "--attach 找不到图：%s；请在同一条命令里加 --out 先渲图，"
-                    "或先把图放到该路径" % png)
+                    "或先把图放到该路径" % args.image)
+            # 统一存成相对 cards.json 的路径，换目录后仍能定位
+            stored_image = os.path.relpath(png, base)
         idx = [int(x) for x in args.cards.split(",") if x.strip()]
-        attach(args.attach, args.image, idx, args.caption, args.origin)
+        attach(args.attach, stored_image, idx, args.caption, args.origin)
         if meta:
             print(json.dumps({"png": meta["png"], "type": meta["type"],
                               "size": meta["size"], "font": meta["font"],

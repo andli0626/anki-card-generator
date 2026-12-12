@@ -56,6 +56,19 @@ python3 "$SKILL_DIR/scripts/code_scan.py" \
 
 侦察只解决「地图与线索」。接口清单、表名、页面路径可直接引用；**业务含义、状态流转、为什么这么做必须读码/问人确认**，禁止把类名机翻成业务结论。
 
+### D1.1 工作空间里套着示例工程时，先裁作用域
+
+给的是「工作空间根」（`WK-Java/demo-f10/demo` 这种，里面既有所解读的应用，也有框架示例、`node_modules` 同级子包）时，直接 `--root` 扫全量会得到失真的结果：页面数、接口数、模块数都被示例代码撑大，出卡预估和「建议拆套」跟着错。
+
+```bash
+# 只扫本次要解读的目录（逗号分隔，相对 --root）
+python3 "$SKILL_DIR/scripts/code_scan.py" --root /path/to/repo --theme "<主题>" \
+  --only "epoint-bug-component,epoint-bug-vue,scripts,tools,sql,docs" \
+  --out <主题目录>/gen
+```
+
+判定口径：`--only` 里的目录 = 本次交付的代码 + 它的文档；宿主 `vue-web`/`epoint-web` 只在「接入改动」一章里点名小段，不整包扫。回归验证看两项：`modules` 数量与 `estimated_cards` 是否落到 15–25（156 文件 / 4 模块 / 16 张是可交付的量级），不是越大越全。
+
 ## D2 沿链路读码，写有证据的解读笔记
 
 按模式选读码路径：
@@ -84,7 +97,10 @@ python3 "$SKILL_DIR/scripts/code_scan.py" \
 - 总量 `> 80` 张、或存在多个独立业务域（如交易、结算、报表）：建议**拆成多套牌组**，各自有 `deck_id` 与 `使用说明.md`，而不是一个巨型父牌组。
 - 模块只有 1–3 张卡时不要单开子牌组（`check_cards` 会给 `subdeck_too_fragmented` 警告），并入「总览/公共机制」。
 
-有目录或分章节的解读笔记，同样可以在 merge 时用 `--subdeck chapter` 按笔记标题自动建议子牌组（见 SKILL.md A4）。
+有目录或分章节的解读笔记，同样可以在 merge 时用 `--subdeck chapter` 按笔记标题自动建议子牌组（见 SKILL.md A4）。两个容易踩的细节：
+
+- 笔记文件已按 `01-…` 编号命名时，标题里常也带 `01`；`merge` 会先剥掉与序号相同的标题前缀，不会再出现 `01 01 需求落地`。
+- 宿主工程里的接入文件往往只有十几行（`router/index.js` 21 行、`theme/index.ts` 13 行），`refs` 不要凭印象写行号；承载真实逻辑的通常是组件包里的 `router/static.js`、`views/*.vue`，行号以 Read 结果为准，否则 `check_cards` 报 `code_line_out_of_range`。
 
 ## D4 原子化：从解读笔记到 atoms
 
