@@ -19,7 +19,7 @@ ln -s "$PWD" ~/.agents/skills/anki-card-generator
 ```bash
 OUT=./tmp/run
 python3 scripts/fetch_web.py --url "<文章链接>" --out $OUT/source      # 网页/公众号（含图片）
-python3 scripts/ingest_source.py --in $OUT/source --out $OUT           # 或直接 --in <文档/文件夹>
+python3 scripts/ingest_source.py --in $OUT/source --out $OUT/ingest    # 或直接 --in <文档/文件夹>
 # 有目录/章节时先检测：是否建议按章拆子牌组（保守阈值，建议+确认，不自动拆）
 python3 scripts/plan_cards.py chapters --chunks $OUT/ingest/chunks.json --out $OUT/plan
 python3 scripts/plan_cards.py split --chunks $OUT/ingest/chunks.json --out $OUT/plan --topic "<主题>"
@@ -106,7 +106,7 @@ python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲
 - `templates/`：解读笔记（全书层）、章节精读（章层）两套书籍解读模板
 - `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
 - `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染）
-- `docs/`：历次升级说明
+- `docs/`：历次升级说明；**新手从 0 到 1 搭建与迭代的完整顺序见 `docs/新手从0到1开发指南.md`**（最小闭环、接线六处、三条兼容红线、回归三层）
 
 ## 依赖
 

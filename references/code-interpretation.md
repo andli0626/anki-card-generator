@@ -121,8 +121,8 @@ python3 "$SKILL_DIR/scripts/code_scan.py" \
 
 ```bash
 OUT=<主题目录>   # 例如 <代码根>/anki/<主题>
-# ingest 的 --out 传主题目录，产物固定为 $OUT/ingest/chunks.json
-python3 "$SKILL_DIR/scripts/ingest_source.py" --in "$OUT/解读笔记" --out "$OUT"
+# ingest 的 --out 传 "$OUT/ingest"：脚本直接把 chunks.json 写在 --out 目录下，不会自动再加一层
+python3 "$SKILL_DIR/scripts/ingest_source.py" --in "$OUT/解读笔记" --out "$OUT/ingest"
 
 # merge 的 --out 也传主题目录，cards.json/deck.json 写到 $OUT/gen/
 python3 "$SKILL_DIR/scripts/plan_cards.py" merge \

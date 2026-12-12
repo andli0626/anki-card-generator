@@ -72,7 +72,7 @@ python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --nam
 ### A1. 摄取（脚本）
 
 ```bash
-python3 $SKILL_DIR/scripts/ingest_source.py --in <文档或文件夹> --out $OUT
+python3 $SKILL_DIR/scripts/ingest_source.py --in <文档或文件夹> --out $OUT/ingest
 ```
 
 产出 `ingest/manifest.json`（每个文件的格式、字数、抽取方式、失败原因）、`ingest/chunks.json`（带 `id/heading/line_start/line_end` 的知识块）、`ingest/report.md`（人读清单）。
@@ -455,9 +455,9 @@ python3 $SKILL_DIR/scripts/interpret_init.py --root /path/to/repo --theme "<主�
 #    有目录/章节的笔记用 chapters 检测，模块大（est≥10/loc≥3000/接口≥12）建议子牌组，
 #    总量 >80 或多业务域建议拆多套；拆法先与用户确认。
 
-# 4) 解读笔记作为 chunks 来源（--out 传主题目录，自动生成 ingest/chunks.json）；
-#    在 plan/atoms/ 写原子（source/refs 指向真实代码），merge 的 --out 同样传主题目录（自动写 gen/cards.json）
-python3 $SKILL_DIR/scripts/ingest_source.py --in <主题目录>/解读笔记 --out <主题目录>
+# 4) 解读笔记作为 chunks 来源（--out 传 <主题目录>/ingest；脚本直接把 chunks.json 写在 --out 下）；
+#    在 plan/atoms/ 写原子（source/refs 指向真实代码），merge 的 --out 传主题目录（自动写 gen/cards.json）
+python3 $SKILL_DIR/scripts/ingest_source.py --in <主题目录>/解读笔记 --out <主题目录>/ingest
 python3 $SKILL_DIR/scripts/plan_cards.py merge \
   --chunks <主题目录>/ingest/chunks.json --atoms <主题目录>/plan/atoms/*.json \
   --out <主题目录> --deck "<父牌组>" --deck-id <id_alloc 分配> \
@@ -883,4 +883,5 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 - 包结构、schema、字段分隔符、媒体映射：`references/anki-format.md`
 - 仓库分类、完整 ID 台账、模型字段、CSS、历史坑与校验矩阵：`references/repo-mode.md`
 - 工程结构图（目录树/模块分层/包结构）的两种模式、schema、参数、坑表与验图回路：`references/diagram-trees.md`
+- 第一次搭流水线或给技能加能力：先读 `docs/新手从0到1开发指南.md`（最小闭环 → 接线六处 → 兼容红线 → 回归三层）。
 - 只在需要排查包结构、跨平台路径或整理仓库时读对应文件。
