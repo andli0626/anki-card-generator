@@ -1,0 +1,81 @@
+# anki-card-generator
+
+把文档、文件夹、网页文章或**微信读书章节**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
+问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；支持按需配图与图片点击放大；
+工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图（graphviz，paper 配色）。
+
+三条轨道：A 文档/网页拆点、B 本机牌组续写、**C 微信读书章节 → 截图 → OCR → 章节 Markdown → 自动出卡（仅 macOS）**。
+
+## 安装
+
+```bash
+ln -s "$PWD" ~/.agents/skills/anki-card-generator
+```
+
+技能入口是 `SKILL.md`，Agent 按其中的 A0–A7 流程执行；脚本只做确定性部分（切块、校验、出包、导入），语义拆点由模型完成。
+
+## 快速跑一遍
+
+```bash
+OUT=./tmp/run
+python3 scripts/fetch_web.py --url "<文章链接>" --out $OUT/source      # 网页/公众号（含图片）
+python3 scripts/ingest_source.py --in $OUT/source --out $OUT           # 或直接 --in <文档/文件夹>
+# 有目录/章节时先检测：是否建议按章拆子牌组（保守阈值，建议+确认，不自动拆）
+python3 scripts/plan_cards.py chapters --chunks $OUT/ingest/chunks.json --out $OUT/plan
+python3 scripts/plan_cards.py split --chunks $OUT/ingest/chunks.json --out $OUT/plan --topic "<主题>"
+# 按 part-01.md 写 $OUT/plan/atoms/part-01.json
+# 确认按章拆时追加 --subdeck chapter（生成「父::01 章名」，id 稳定；不加=单牌组，旧行为不变）
+python3 scripts/plan_cards.py merge --chunks $OUT/ingest/chunks.json --atoms $OUT/plan/atoms/part-*.json \
+  --out $OUT --deck "<父牌组名>" --deck-id <稳定id> [--subdeck chapter]
+# 不传 --style：默认取本机全局 config.json（当前 paper 纸张），也可 --style classic 临时覆盖
+python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
+python3 scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg
+# 多子牌组：--deck 传父名按前缀匹配，可加 --expect-deck-count <父+子数>
+python3 scripts/verify_apkg.py --apkg $OUT/<牌组>.apkg --expect-cards <张数> --deck "<父牌组名>"  # 出包体检
+python3 scripts/build_preview.py --cards $OUT/gen/cards.json --out $OUT/卡片总表 --style all
+
+# 工程结构图（目录树/模块/包结构），可自动扫描，也可 --spec 声明式，画完 --attach 挂卡
+python3 scripts/tree_diagram.py --from-dir <工程根> --depth 2 --out $OUT/img/tree.png
+python3 scripts/tree_diagram.py --attach $OUT/cards.json --image img/tree.png --cards 3,7 --caption "看模块分组"
+```
+
+导入本机 Anki（AnkiConnect，需用户同意装插件）：
+
+```bash
+python3 scripts/anki_import.py --ping
+python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数>
+# 导入默认跑内容级校验：逐条比字段、查模型 CSS、查图片是否落到 collection.media
+python3 scripts/anki_import.py --apkg $OUT/<牌组>.apkg --check-only --deck "<牌组名>" --expect <张数>
+# 旧模型 CSS 残留（仍居中）时补共享排版规范
+python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数> --sync-styling
+```
+
+退出码 4 = 张数/层级不符，5 = 内容不符（字段没更新、CSS 缺规范、破图、绝对路径）。
+
+微信读书章节（轨道 C，macOS）：
+
+```bash
+OUT=./微信读书-第3章
+python3 scripts/weread_capture.py --start 54 --screens 16 --out $OUT/pages --dry-run
+python3 scripts/weread_capture.py --start 54 --screens 16 --out $OUT/pages
+python3 scripts/weread_pipeline.py all --workdir $OUT     # 拆分/OCR/页码复核/汇总/拼图
+# 阅读 all_raw.txt 整理章节 Markdown 后，把 md 喂给上面的 A1→A7 出卡
+python3 scripts/weread_figures.py --spec $OUT/figures.json --preview   # C3.5 裁图复核
+python3 scripts/weread_figures.py --spec $OUT/figures.json --apply      # 挂图到卡片并统计比例
+```
+
+关键口径：页码复核以 `page-map.json` 为准，章节边界禁止用拼图缩略图肉眼判断；章节笔记要走 C3.5 裁图补配图（目标 20–35%），问题/答案左对齐、编号一行一条由 `card_format.py` + `_align.css` 自动保证。详见 `references/weread-workflow.md`。
+
+## 目录
+
+- `SKILL.md`：工作流、排版口径、故障处置（含轨道 C 入口）
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，微信读书截图/OCR/流水线，以及**章节裁图配图（weread_figures.py）**与**统一排版（card_format.py）**
+- `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
+- 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
+- `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
+- `references/`：卡片笔记法、格式矩阵、微信读书工作流与踩坑
+- `docs/`：历次升级说明
+
+## 依赖
+
+Python 3.8+；`genanki` 由 `ensure_genanki.py` 自动装到缓存目录；PDF 需 `pypdf`；macOS 的 doc/docx 走 `textutil`。

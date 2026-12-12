@@ -1,0 +1,5 @@
+{
+  "default_style": "paper",
+  "styles": ["classic", "paper", "cornell", "code", "dark"],
+  "note": "本机全局默认配置。优先级：命令行 --style > cards.json 的 style 字段 > 本文件的 default_style。"
+}

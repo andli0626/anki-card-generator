@@ -1,0 +1,124 @@
+/* 全局共享排版规范（所有样式共用，出包与预览都会自动拼到 CSS 末尾）
+   1) 问题 / 答案 / 卡片一律左对齐，覆盖旧模板的 text-align:center 与 margin:0 auto
+   2) 编号内容按序号一行一条（.enum-item 由 card_format.normalize_answer 生成）
+   3) 配图靠左，不居中
+   用 !important 是为了压住旧包里已经写死的居中规则（Anki 导入旧模型不会自动清 CSS）。
+   */
+.card, .q, .front, .a, .back, .cloze, .note, .word-big,
+.typetag, .divider, .meta, .figure, .hint, li,
+.enum-list, .enum-item, .enum-lead, .enum-tail {
+  text-align: left !important;
+}
+
+/* 旧模板常见写法：.front/.back { margin: 0 auto } → 仍是居中块 */
+.card > * {
+  margin-left: 0 !important;
+  margin-right: auto !important;
+}
+
+/* ---------- 编号答案：一行一条 ---------- */
+.enum-list {
+  display: block;
+  margin: 10px 0;
+}
+.enum-item {
+  display: block;
+  margin: 8px 0;
+  line-height: 1.75;
+  padding-left: 0;
+  break-inside: avoid;
+}
+.enum-mark {
+  display: inline-block;
+  min-width: 1.7em;
+  font-weight: 700;
+  color: #1f4e8c;
+}
+.enum-lead {
+  display: block;
+  margin: 2px 0 8px;
+  font-weight: 600;
+  color: #12325c;
+}
+.enum-tail {
+  display: block;
+  margin: 10px 0 2px;
+  color: #5b6b82;
+  font-size: .96em;
+}
+
+/* 已有 <ul>/<ol> 的答案也保证逐行、左对齐 */
+.a ul, .back ul, .a ol, .back ol { margin: 10px 0; padding-left: 24px; }
+.a li, .back li { display: list-item; margin: 7px 0; text-align: left !important; }
+
+/* ---------- 配图 ---------- */
+.figure { display: block; text-align: left !important; margin: 14px 0 0; }
+.figure img {
+  margin-left: 0 !important;
+  margin-right: auto !important;
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  cursor: zoom-in;
+}
+.figure .hint { display: block; margin-top: 6px; font-size: 11px; color: #8a97a8; }
+img.zoomed {
+  position: fixed !important; left: 50% !important; top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  max-width: 84vw; max-height: 78vh;
+  width: auto !important; height: auto !important; margin: 0 !important;
+  z-index: 70; border-radius: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
+  cursor: zoom-out;
+}
+#imgzoom-mask { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 16, 28, .78); z-index: 60; }
+#imgzoom-mask.on { display: block; }
+
+/* ---------- 手机阅读适配（五套样式共用；不改变桌面端观感） ---------- */
+/* 长 URL/英文串在任意字符处可断，不撑破卡面；中文仍按正常规则换行 */
+.card, .q, .front, .a, .back, .cloze, .meta, .enum-item, .enum-tail {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+/* 宽表格：卡内横向滑动，而不是把整页撑宽或把字缩成蚂蚁 */
+.card table, .a table, .back table, .q table, .front table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-collapse: collapse;
+  font-size: .92em;
+}
+.card th, .card td, .a th, .a td, .back th, .back td {
+  padding: 6px 9px;
+  border: 1px solid rgba(128, 128, 128, .32);
+  text-align: left !important;
+  vertical-align: top;
+}
+/* 代码块/预格式长行横向滚动 */
+.card pre, .a pre, .back pre {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.card video, .card svg, .card canvas { max-width: 100%; }
+/* 配图容器允许横滑查看超宽图；点击仍可全屏放大 */
+.figure { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.figure img { max-width: 100%; }
+/* 密字截图放大时尽量占满手机屏（旧值 84vw/78vh 偏小） */
+img.zoomed {
+  max-width: 96vw !important;
+  max-height: 92vh !important;
+}
+
+@media (max-width: 480px) {
+  .card {
+    padding-left: max(16px, env(safe-area-inset-left)) !important;
+    padding-right: max(16px, env(safe-area-inset-right)) !important;
+  }
+  .card table { font-size: .86em; }
+  .card th, .card td { padding: 5px 7px; }
+  .figure .hint { font-size: 10.5px; }
+}

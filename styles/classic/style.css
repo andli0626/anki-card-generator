@@ -1,0 +1,219 @@
+/* classic：清爽学术 —— 默认。白卡片、蓝强调、带「答案」分节线，信息条沉底。 */
+.card {
+  font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 19px;
+  line-height: 1.8;
+  color: #1b2a41;
+  background: #ffffff;
+  text-align: left;
+  padding: 20px 24px 18px;
+  max-width: 780px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- 题干 ---------- */
+.q, .front {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.65;
+  color: #0f2c52;
+  letter-spacing: .01em;
+}
+.q code, .front code { font-size: .84em; }
+
+/* ---------- 题型标签 ---------- */
+.typetag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: #1f4e8c;
+  background: #eef4fd;
+  border: 1px solid #d3e2f7;
+  border-radius: 999px;
+  padding: 2px 10px 2px 8px;
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+.typetag::before {
+  content: "";
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .85;
+}
+.typetag.type-cloze { color: #6d28d9; background: #f5f1fe; border-color: #e2d7fb; }
+.typetag.type-judge { color: #b45309; background: #fff8ec; border-color: #fde3b8; }
+.typetag.type-mcq { color: #0f766e; background: #ecfdf5; border-color: #c7f0e4; }
+.typetag.type-code { color: #334155; background: #f1f5f9; border-color: #dbe3ec; }
+.typetag.type-img { color: #be185d; background: #fdf2f8; border-color: #fbd3e5; }
+
+/* ---------- 答案 ---------- */
+.a, .back { margin-top: 2px; }
+.a ul, .back ul, .a ol, .back ol { margin: 10px 0; padding-left: 24px; }
+.a li, .back li { margin: 6px 0; padding-left: 2px; }
+.a li::marker, .back li::marker { color: #1f4e8c; font-weight: 700; }
+b, strong { color: #17427c; font-weight: 700; }
+
+
+
+
+
+/* ---------- 答案分节线（flex 版，兼容 Anki 渲染） ---------- */
+hr#answer { border: none; border-top: 1px solid #c9d6e8; margin: 22px 0 18px; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 22px 0 16px; }
+.divider::before, .divider::after { content: ""; height: 1px; flex: 1; background: #c9d6e8; }
+.divider span { font-size: 12px; font-weight: 600; letter-spacing: .18em; color: #77879d; }
+
+/* ---------- 代码 ---------- */
+code {
+  background: #f1f5f9;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: .82em;
+  color: #b3261e;
+  white-space: break-spaces;
+}
+pre.code {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: .78em;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 12px 0;
+}
+pre.code code { background: none; color: inherit; padding: 0; }
+
+/* ---------- 媒体 ---------- */
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 10px 0;
+  border-radius: 10px;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, .08);
+}
+
+/* ---------- 填空 ---------- */
+.cloze {
+  font-weight: 700;
+  color: #1f4e8c;
+  padding: 0 2px;
+  border-bottom: 2px solid #9db8dd;
+}
+
+/* ---------- 补充块（代码精讲用） ---------- */
+.ask { margin-top: 10px; font-weight: 600; color: #12325c; }
+.tip {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  background: #fffbeb;
+  border-left: 3px solid #f0b429;
+  border-radius: 0 8px 8px 0;
+  font-size: .92em;
+  color: #6b4a08;
+}
+.summary {
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-left: 3px solid #1f4e8c;
+  border-radius: 0 8px 8px 0;
+}
+
+/* ---------- 信息条 ---------- */
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 18px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #e8eef6;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #6b7787;
+}
+.meta .cat {
+  color: #9a3412;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-weight: 600;
+}
+.meta .date {
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 11.5px;
+  color: #5b6b82;
+}
+.meta .src {
+  flex-basis: 100%;
+  color: #7b8797;
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 480px) {
+  .card { font-size: 17px; padding: 16px 16px 14px; }
+  .q, .front { font-size: 18px; }
+  .meta { font-size: 11.5px; }
+}
+
+
+/* ---------- 配图与点击放大 ---------- */
+.figure { display: block; margin: 14px 0 0; }
+.figure img { margin: 0; display: block; }
+.figure .hint { display: block; margin-top: 6px; font-size: 11px; color: #8a97a8; letter-spacing: .02em; }
+.card img { cursor: zoom-in; }
+img.zoomed {
+  position: fixed !important; left: 50% !important; top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  max-width: 84vw; max-height: 78vh;
+  width: auto !important; height: auto !important; margin: 0 !important;
+  z-index: 70; border-radius: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
+  cursor: zoom-out;
+}
+#imgzoom-mask { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 16, 28, .78); z-index: 60; }
+#imgzoom-mask.on { display: block; }
+
+
+/* ---------- 手机端优先：题型小提示与题干对齐，主内容加重，辅助信息退后 ---------- */
+.typetag {
+  display: flex; width: max-content; align-items: center;
+  margin: 0 0 10px; padding: 0; font-size: 11px; font-weight: 500;
+  letter-spacing: .04em; background: transparent; border: none;
+  color: #93a0b1; opacity: .92;
+}
+.typetag::before { width: 5px; height: 5px; opacity: .7; }
+.q, .front { font-size: 22px; font-weight: 700; line-height: 1.55; color: #10233f; letter-spacing: 0; }
+.a, .back { font-size: 20px; line-height: 1.8; color: #22303f; }
+.a li, .back li { margin: 9px 0; }
+.meta {
+  margin-top: 22px; padding: 10px 0 0; background: transparent;
+  border: none; border-top: 1px dashed #e5ebf3; border-radius: 0;
+  font-size: 11px; line-height: 1.7; color: #93a0b1; gap: 4px 8px;
+}
+.meta .cat { color: #8d99aa; background: transparent; border: none; padding: 0; font-weight: 500; }
+.meta .date { font-size: 11px; color: #a1acbb; }
+.meta .src { color: #a6b0bf; -webkit-line-clamp: 2; }
+@media (max-width: 480px) {
+  .q, .front { font-size: 21px; }
+  .a, .back { font-size: 18.5px; }
+  .typetag { font-size: 10.5px; margin-bottom: 8px; }
+}
