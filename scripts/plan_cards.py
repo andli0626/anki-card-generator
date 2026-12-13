@@ -27,6 +27,7 @@ import html
 import json
 import os
 import re
+import sys
 from datetime import datetime
 from difflib import SequenceMatcher
 
@@ -658,7 +659,21 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
 
 def cmd_merge(args):
     import card_format  # 同目录脚本；提供本机全局默认样式
+    import model_shared  # 共享笔记类型：一个样式只用一个问答/填空类型
     style = args.style or card_format.default_style()
+    # 笔记类型按「样式」复用，不再按书名/章节新建；显式 --model-id 才覆盖
+    qa_model_id, qa_model_name = model_shared.shared_model(style, "qa")
+    cloze_model_id, cloze_model_name = model_shared.shared_model(style, "cloze")
+    if args.model_id:
+        if int(args.model_id) != qa_model_id:
+            print("提示：--model-id=%s 覆盖了共享类型 id %s，导入会新建类型" % (args.model_id, qa_model_id),
+                  file=sys.stderr)
+        qa_model_id = int(args.model_id)
+    if args.cloze_model_id:
+        if int(args.cloze_model_id) != cloze_model_id:
+            print("提示：--cloze-model-id=%s 覆盖了共享类型 id %s，导入会新建类型" % (args.cloze_model_id, cloze_model_id),
+                  file=sys.stderr)
+        cloze_model_id = int(args.cloze_model_id)
     data = json.load(open(args.chunks, encoding="utf-8"))
     chunks = {c["id"]: c for c in data["chunks"]}
     files_meta = {r["rel"]: r.get("meta") or {} for r in data.get("files", []) if r.get("status") == "ok"}
@@ -774,8 +789,8 @@ def cmd_merge(args):
         "style": style,
         "type_mix": args.type_mix,
         "category": args.category,
-        "model": {"name": "%s·问答" % args.deck, "id": args.model_id, "fields": ["正面", "背面"]},
-        "cloze_model": {"name": "%s·填空" % args.deck, "id": args.cloze_model_id, "fields": ["Text", "Extra"]},
+        "model": {"name": qa_model_name, "id": qa_model_id, "fields": ["正面", "背面"]},
+        "cloze_model": {"name": cloze_model_name, "id": cloze_model_id, "fields": ["Text", "Extra"]},
         "stamp_time": True,
         "generated_at": gen_at,
         "cards": qa_cards + cloze_cards,
@@ -784,8 +799,9 @@ def cmd_merge(args):
         cfg["decks"] = sub_decks
     json.dump(cfg, open(os.path.join(gen_dir, "cards.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
-    deck_meta = {"deck": args.deck, "deck_id": args.deck_id, "model_id": args.model_id,
-                 "cloze_model_id": args.cloze_model_id, "style": style,
+    deck_meta = {"deck": args.deck, "deck_id": args.deck_id, "model_id": qa_model_id,
+                 "cloze_model_id": cloze_model_id, "model_name": qa_model_name,
+                 "cloze_model_name": cloze_model_name, "style": style,
                  "type_mix": args.type_mix, "category": args.category, "generated_at": gen_at}
     if sub_decks:
         deck_meta["subdecks"] = sub_decks
@@ -848,8 +864,11 @@ def main():
     mg.add_argument("--out", required=True)
     mg.add_argument("--deck", required=True)
     mg.add_argument("--deck-id", dest="deck_id", type=int, default=1800000000201)
-    mg.add_argument("--model-id", dest="model_id", type=int, default=1800000000200)
-    mg.add_argument("--cloze-model-id", dest="cloze_model_id", type=int, default=1800000000202)
+    mg.add_argument("--model-id", dest="model_id", type=int, default=None,
+                    help="通常不用传：默认按样式复用共享类型（scripts/model_shared.py）；"
+                         "传了会覆盖共享 id 并在导入时新建类型")
+    mg.add_argument("--cloze-model-id", dest="cloze_model_id", type=int, default=None,
+                    help="同上，填空题的共享类型 id，一般不用传")
     mg.add_argument("--category", default="")
     mg.add_argument("--style", default=None,
                     help="显示样式：classic/paper/cornell/code/dark；不传取本机全局 config.json（默认 paper）")

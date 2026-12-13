@@ -307,9 +307,13 @@ def build(cards_path, out_path, tsv_path=None, with_source=True, with_media=True
 
     has_cloze = any((c.get("type") or "qa") == "cloze" for c in cards)
 
+    import model_shared  # 共享笔记类型：cards.json 没写 model 时也落到同一个类型上
+    qa_id, qa_name = model_shared.shared_model(style, "qa")
+    cz_id, cz_name = model_shared.shared_model(style, "cloze")
+
     model = genanki.Model(
-        int(model_cfg.get("id", 1800000000001)),
-        model_cfg.get("name", "全栈交付·问答"),
+        int(model_cfg.get("id", qa_id)),
+        model_cfg.get("name", qa_name),
         fields=[{"name": n} for n in fields],
         templates=[{"name": "卡片1", "qfmt": qa_template()[0], "afmt": qa_template()[1]}],
         css=css,
@@ -318,8 +322,8 @@ def build(cards_path, out_path, tsv_path=None, with_source=True, with_media=True
     if has_cloze:
         qq, aa = cloze_template()
         cloze_model = genanki.Model(
-            int(cloze_cfg.get("id", 1800000000002)),
-            cloze_cfg.get("name", deck_name + "·填空"),
+            int(cloze_cfg.get("id", cz_id)),
+            cloze_cfg.get("name", cz_name),
             model_type=genanki.Model.CLOZE,
             fields=[{"name": n} for n in cloze_fields],
             templates=[{"name": "填空", "qfmt": qq, "afmt": aa}],

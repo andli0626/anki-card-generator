@@ -64,9 +64,13 @@ hr#answer { border:none; border-top:1px dashed #d1d5db; margin:14px 0; }
 """
 
 
-def make_models(qa_id, cloze_id, subject):
+CODEWALK_QA_ID = 1800000094501
+CODEWALK_CLOZE_ID = 1800000094503
+
+
+def make_models(qa_id, cloze_id, prefix):
     qa = genanki.Model(
-        int(qa_id), subject + "·问答",
+        int(qa_id), prefix + "·问答",
         fields=[{"name": "Category"}, {"name": "Front"}, {"name": "Back"}, {"name": "Source"}, {"name": "Chapter"}],
         templates=[{"name": "问答",
                     "qfmt": '<div><span class="cat">{{Category}}</span><span class="chaptag">{{Chapter}}</span></div><div class="front">{{Front}}</div>',
@@ -74,7 +78,7 @@ def make_models(qa_id, cloze_id, subject):
                             '<hr id="answer"><div class="back">{{Back}}</div><div class="src">{{Source}}</div>'}],
         css=CSS)
     cz = genanki.Model(
-        int(cloze_id), subject + "·填空", model_type=genanki.Model.CLOZE,
+        int(cloze_id), prefix + "·填空", model_type=genanki.Model.CLOZE,
         fields=[{"name": "Category"}, {"name": "Text"}, {"name": "Extra"}, {"name": "Source"}, {"name": "Chapter"}],
         templates=[{"name": "填空",
                     "qfmt": '<div><span class="cat">{{Category}}</span><span class="chaptag">{{Chapter}}</span></div><div class="front">{{cloze:Text}}</div>',
@@ -189,7 +193,11 @@ def build(spec_path, out_override=None, tables=True):
         decks[key] = genanki.Deck(int(d["id"]), d["name"])
         chapters[key] = d.get("chapter", d["name"].split("::")[-1])
 
-    qa, cz = make_models(spec["qa_model_id"], spec["cloze_model_id"], spec["subject"])
+    # 代码精讲的 5 字段模型同样共用一套：所有主题落到两个固定类型上，
+    # 不再每个主题新建一个（spec 显式给了 id 时才覆盖）
+    qa, cz = make_models(spec.get("qa_model_id") or CODEWALK_QA_ID,
+                         spec.get("cloze_model_id") or CODEWALK_CLOZE_ID,
+                         spec.get("model_prefix") or "代码精讲")
     media, counts = [], {"qa": 0, "cloze": 0, "img": 0}
     stage = tempfile.mkdtemp(prefix="anki-media-")
     for c in spec["cards"]:
