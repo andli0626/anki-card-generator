@@ -61,6 +61,7 @@ python3 $SKILL_DIR/scripts/update_skill.py --rollback # 装坏了退回上一份
 |---|---|---|
 | **A. 文档拆点（默认）** | 给一篇文档/一个文件夹，要笔记 + 新卡 | 摄取报告 + 分批任务包 + cards.json + 康奈尔笔记 + Obsidian 双链 + apkg + 总表 |
 | **A + 解读层（文章 / 公众号）** | 给公众号 / 微信文章 / 网页文章链接，要「解读这篇文章」而不是只拆点 | 元数据与溯源（`source/fetch.json`）+ 一页解读稿 + 分节精读 + 事实清单 / 概念表 + 带 `layer`/`kpoint`/`claim` 的卡 + apkg/总表（见 A0.5 / A2.5 与 `references/article-interpretation.md`） |
+| **A + UI 组件（组件库文档）** | 给组件库文档站的一个板块，要按左侧菜单逐页解读、带组件效果图与属性/事件 | 侧边栏清单 + 每页 md/表格/示例截图 + `ui-map.json`/`ui-report.md` + 按能力域子牌组 + apkg/总表（见 A0.V 与 `references/ui-component-docs.md`） |
 | **D. 代码工程解读** | 给一个真实项目/代码仓库目录，要业务模块精讲、承接二开、技术实现精讲或资产盘点 | code-map 侦察 + 解读笔记（含 file:line 证据）+ 模块拆套/子牌组 + 两字段卡 + apkg/总表（见下文「轨道 D」与 `references/code-interpretation.md`） |
 | B. 仓库续写 | 框架/源码教学型代码走读、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 固定 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
 | **C. 微信读书解读** | 用户说「读微信读书第 X 章 / 解读这本书 / 指定页，输出笔记和 Anki」 | 四入口取原文（笔记导出 / 截图包 / PDF / GUI 截图）+ 章节地图 + 解读稿 + 书中图与自绘图 + **续接轨道 A 出卡** |
@@ -123,6 +124,23 @@ python3 $SKILL_DIR/scripts/ui_snapshot.py --html demo.html --out $OUT/media --na
 - 已趟坑：antd UMD 全局名是 `antd` 不是 `Antd`；其 UMD 依赖 9 个 dayjs 插件全局（脚本 demo 模板已内置），缺插件则全局注册不上、`#app` 挂载失败。
 - antd 版个别组件的 demo 绑定与文档命名有出入（实测）：datePicker 区间类型是 <code>range</code> 不是 <code>daterange</code>（写错会挂载失败）；Transfer 的目标栏 key 走 rule 的 <code>value</code>（写进 props.targetKeys 不生效）；Cascader 数据放 <code>props.data</code>。
 - 截图落 `$OUT/media` 后，在 source md 对应小节插 `![UI示例-x](media/demo-xxx.png)` 再走 A1，图就会进「本批可用配图」，merge 时挂到对应卡（`image` + `image_caption` 字段）。
+
+### A0.V. UI 组件文档批量解读（脚本，组件库文档站整板块）
+
+用户给的是**组件库文档**（Ant Design Vue / Element Plus / form-create 这类），要求「按左侧菜单逐页解读，出学习专题，要组件效果图 + 常用属性/方法」时用这里，不要逐页 `ui_snapshot.py`：
+
+```bash
+python3 $SKILL_DIR/scripts/ui_component_docs.py extract \
+  --list /tmp/ui_list.tsv --base "https://form-create.com" --out $OUT/source \
+  --content-selector ".vp-doc" --shot-selector ".rule-demo-render"
+# --list：序号<TAB>短名<TAB>路径<TAB>标题；--only 10,11 重跑指定页；--no-shots 只抽文字
+```
+
+- 每页产出 `source/NN-slug.md`（正文 + Props/Events/Methods/Slots 表 + 每个示例的描述/截图/规则代码）、`source/media/NN-demo-KK.png`（示例真实渲染截图），外加 `ui-map.json` 与 `ui-report.md`（每页表数/示例数/截图数，失败不阻断整批，退出码 2）。
+- **表格按表头语义分四类**（props/events/methods/slots），出卡时按「场景 → 属性组合」写，不逐行抄 Props 表。
+- 之后完全接轨道 A（ingest → split --by-page → atoms → merge → check → build/verify/preview → 导入）；子牌组按能力域合并 6–9 组，`cards.json` 顶层必须声明 `decks`（name+id），否则 `check_cards` 报 `deck_not_declared`。
+- 组件文档的示例是**客户端渲染**，静态 HTML 里没有渲染结果，必须用 Playwright 打开再截图；截图选择器选最内层渲染容器，避免带标题/代码/按钮。
+- 卡片配方（最小可用 / 场景属性 / 事件签名 / 坑 / 联动 / 效果图）、配图取舍（每组件 2–3 张，比例 20–35%）、质量清单与踩坑表见 **`references/ui-component-docs.md`**。
 
 ### A0.5. 一图流 / 长图文章补文字（脚本，命中才跑）
 
