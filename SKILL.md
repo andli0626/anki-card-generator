@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：用户只发一张封面/详情页截图时，先 `weread_cover.py` 认书并探测客户端（装了、在跑、有窗口、有屏幕录制权限才算可用），可用就走 OCR + 逐屏截图，不可用自动回落到笔记导出；四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入；**同步报「集合文件过大」或超过 AnkiWeb 300 MiB 时**，先用 `scripts/anki_optimize.py --check` 体检，超限就自动备份并压缩集合（关 Anki、抬 scm、VACUUM），也支持合并重复笔记类型、统计并去重未用附件。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：用户只发一张封面/详情页截图时，先 `weread_cover.py` 认书并探测客户端（装了、在跑、有窗口、有屏幕录制权限才算可用），可用就走 OCR + 逐屏截图，不可用自动回落到笔记导出；四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
 ---
 
 # Anki 卡片生成
@@ -832,10 +832,35 @@ PY
 - 笔记类型 id 与字段要和既有的一致，否则导入会新建一个同名类型：默认走 `scripts/model_shared.py` 的共享 id，不要手填 `--model-id` / `--cloze-model-id`。
 - 有图/音频时，校验 JSON 必须满足 `media.count > 0`、`media.in_package == true`、`absent_local_path == 0`；`media.missing` 非空说明有引用找不到文件，导入后必然缺图，先补文件再重出。
 
+## 集合体检与同步自愈（超过 AnkiWeb 300 MiB）
+
+AnkiWeb 单次上传上限 **314,572,800 B（300 MiB，按未压缩主库算，附件不计入）**。同步失败先判断是不是集合太大，再决定动不动手。
+
+```bash
+TOOL="$SKILL_DIR/scripts/anki_optimize.py"
+/usr/bin/python3 "$TOOL" --check     # 退出码：0 正常 / 10 接近上限(85%–100%) / 20 已超限
+/usr/bin/python3 "$TOOL" --report    # 完整体检：体积、附件、笔记/类型统计、表占用
+/usr/bin/python3 "$TOOL" --compress --merge-models --purge-days 365 --yes
+```
+
+处置规则：
+
+- `--check` 返回 **20**，或用户贴出「集合文件过大… 328101888 > 314572800」：直接走压缩。工具会退出 Anki、备份到 `90-备份/collection快照/`、抬 `col.scm`、`VACUUM`；跑完提醒用户在 Anki 里「工具 → 检查数据库」，再同步（会全量上传）。
+- 返回 **10**：先问用户是否现在压缩，不要在人家答题时直接关 Anki。
+- 返回 **0**：不要压。同步失败另有原因（网络、账号、AnkiWeb 侧），先看错误原文。
+- 类型数暴涨（几百上千）用 `--dedupe-styles`；附件重复用 `--dedupe-media`（只改引用，删文件交给 Anki「检查媒体」）。
+- **外部改过库一定要抬 `col.scm`**，否则同步会拉 AnkiWeb 旧副本把本地覆盖回去（2026-12-13 真实发生过，类型从 574 退回 3,369）。手工改库时同样要抬。
+
+阈值表、自动执行边界、回滚步骤见 `references/sync-recovery.md`。
+
 ## 故障处置
 
 | 现象 | 原因 | 处置 |
 |---|---|---|
+| 同步报「集合文件过大，无法上传至 AnkiWeb…（未压缩）」 | 主库超过 AnkiWeb 300 MiB（314,572,800 B），附件不计入 | 跑 `scripts/anki_optimize.py --check`，返回 20 就 `--compress --merge-models --purge-days 365 --yes`（自动备份、抬 scm、VACUUM），再到 Anki「检查数据库」→ 同步 |
+| 同步后本地类型/笔记被覆盖回旧版 | 外部改库后没抬 `col.scm`，Anki 判定本地较旧 | 不要重导；用工具压缩一次（会抬 scm），或手工 `update col set scm=<now_ms>`，再「检查数据库」→ 同步 |
+| 同步时提示「请使用检查数据库功能，然后再同步」 | 集合被脚本/工具从外部改写 | Anki「工具 → 检查数据库」，然后再同步；以后任何外部改库都补这一步 |
+| 笔记类型涨到几百上千、导入变慢 | 旧流程按书名/章节新建类型 | `--dedupe-styles --dry-run` 预览后 `--yes` 合并；新导入已由 `model_shared.py` 收敛到共享类型 |
 | `meta_missing: 作者,发布时间` | 页面结构变了或非公众号站点，脚本没抓到 | 解读稿写「未获取」，**不要猜**；确实需要时在 md 文件头手工补 `> 作者：…` 再重跑 ingest |
 | atoms 里写了 `layer` / `image_origin`，`cards.json` 里却没有 | 旧版 `merge` 的 `build_card()` 不透传这两个字段 | 已修（1.3.0）：有则透传、无则不写键；确认用的是新版 `plan_cards.py` |
 | 卡片 `source` 里没有原文链接 | 元信息写在文件级 `files[].meta`，旧版只读 `chunk["meta"]` | 已修：merge 改读文件级 meta；抓取头要写 `> 原文地址：…`（不是 `> 来源：…`） |
