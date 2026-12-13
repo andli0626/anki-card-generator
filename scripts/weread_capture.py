@@ -33,15 +33,29 @@ KEY_LEFT = 123
 KEY_RIGHT = 124
 
 
+def _deps_dir():
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Caches", "anki-card-generator", "pydeps")
+    return os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.join(home, ".cache")),
+                        "anki-card-generator", "pydeps")
+
+
 def load_quartz():
+    # 依赖和 build_apkg / weread_cover 共用一份缓存目录
+    target = _deps_dir()
+    if target not in sys.path:
+        sys.path.insert(0, target)
     try:
         import Quartz  # noqa: F401
         from AppKit import NSWorkspace  # noqa: F401
         return Quartz, NSWorkspace
     except ImportError as exc:
         sys.stderr.write(
-            "缺少 pyobjc。先安装：\n"
-            "  python3 -m pip install pyobjc-framework-Quartz pyobjc-framework-Cocoa\n"
+            "缺少 pyobjc。先跑一次依赖安装：\n"
+            "  python3 weread_cover.py --install-deps\n"
+            "（等价于 pip install --target ~/Library/Caches/anki-card-generator/pydeps "
+            "pyobjc-framework-Quartz pyobjc-framework-Cocoa）\n"
             "原始错误：%s\n" % exc
         )
         raise SystemExit(2)

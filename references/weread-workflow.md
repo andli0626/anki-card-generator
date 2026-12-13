@@ -85,7 +85,18 @@ A7 的导入不是「双击完事」：`--import` 会逐条比对包内字段与
 
 ### C0 选入口 + 定位
 
-1. 先看用户手上有什么：导出笔记 → 走 A；已有截图 → 走 B；PDF/EPUB → 走 C；什么都没有且 GUI 可用 → 走 D。
+1. 先看用户手上有什么：导出笔记 → 走 A；已有截图 → 走 B；PDF/EPUB → 走 C；什么都没有且 GUI 可用 → 走 D；**只有一张封面/详情页截图 → 先走 C0.C 认书再决定**。
+1.5 入口 E（封面截图）：
+
+```bash
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png --open-client --copy-title
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png --json | jq '.client.usable, .plan.recommended'
+```
+
+- 认书靠 Vision OCR + 打分：详情页「书名行紧贴 `•作者` 行」权重最高，其次是字号、`实战/之道/指南` 这类收尾词；封面只有大字时按邻近行合并。
+- `client.usable` 四要素：装没装、跑没跑、有没有窗口、屏幕录制权限；`accessibility` 只影响按键投递，缺了先补权限再截。
+- 微信读书 Mac 版是 App Store 包装包（`Wrapper/WeRead.app`，`com.tencent.weread`，进程 `WeRead`），`open -a 微信读书` 即可。
+- 可用就按 D 的流程：搜索书名 → 选「从头开始/跳到章节扉页」→ 记印刷页码 → `weread_capture.py`；不可用按 `blockers` 修，修不了回落 A/B/C。
 2. 入口 A：
 
 ```bash

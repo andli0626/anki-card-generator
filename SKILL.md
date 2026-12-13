@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：用户只发一张封面/详情页截图时，先 `weread_cover.py` 认书并探测客户端（装了、在跑、有窗口、有屏幕录制权限才算可用），可用就走 OCR + 逐屏截图，不可用自动回落到笔记导出；四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
 ---
 
 # Anki 卡片生成
@@ -399,6 +399,7 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 | **B 截图包** | 已有 `pages/page_*.png`（用户自己截的也算） | 跳过 C1，从 C2 开始 |
 | **C PDF / EPUB** | 用户自有文件 | 走 A1 `ingest_source.py`，不碰采集脚本 |
 | **D GUI 逐屏截图（兜底）** | 客户端已打开、屏幕录制与辅助功能已授权 | C1 `weread_capture.py`；环境不支持时立刻改走 A/B/C，不要反复重试 |
+| **E 只有一张封面/详情页截图** | 用户只丢来一张图，没说页码/章节 | 先跑 C0.C `weread_cover.py` 认书 + 探测客户端：可用则转 D，不可用按提示回落 A/B/C |
 
 合规红线（写进交付说明）：
 
@@ -413,6 +414,38 @@ python3 $SKILL_DIR/scripts/weread_notes.py \
 # 产出 source/<书名>.md（划线用引用块、想法标「我的批注」、保留页码）
 # 与 source/<书名>.book.json（章 → 划线/想法 → 预估卡量）
 ```
+
+### C0.C. 只发了一张封面 / 详情页截图（macOS + 客户端可操作 → OCR + 截图）
+
+用户丢来一张微信读书的**封面或详情页截图**、没给书名以外的信息时，先认书、再判环境，别直接问页码：
+
+```bash
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png            # 认书（人读）
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png --json      # 书名/作者/字数/推荐值/已读 + client + plan
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png --open-client --copy-title
+```
+
+- OCR 走 `weread_ocr.py` 同一套 Vision 工具；书名靠「字号 + 收尾词（实战/之道/指南…）+ 详情页书名下一行是 `•作者`」打分，不绑某本书版式。认不出来就人眼看图确认，**不要猜书名**。
+- `--open-client` 把「微信读书」唤到前台，`--copy-title` 把书名塞进剪贴板，接着 GUI 搜索框直接粘贴。
+- `--json` 里 `client.usable` 才是判据，四项全真才算可用：`installed` / `running` / `window_id` / `screen_capture`。只有 `installed` 不算——装了没开、或没给屏幕录制，截图都是黑的（脚本会把原因写进 `blockers`）。
+- 缺 pyobjc 时第一次跑会自动装到 `~/Library/Caches/anki-card-generator/pydeps`（与 `build_apkg` 共用）；也可先 `--install-deps` 单独装。`--no-install` 可禁用自动安装。
+- macOS 版多为 App Store 包装形态：`/Applications/微信读书.app/Wrapper/WeRead.app`，bundle id 恒为 `com.tencent.weread`，进程名 `WeRead`；`open -a 微信读书` 即可，不需要找 Contents/MacOS。
+
+**usable=true 就转 C1（入口 D）**，顺序是：
+
+1. 客户端里搜书名（`Ctrl+F` 或左上搜索框，粘贴剪贴板书名）→ 打开书；
+2. 有阅读进度时客户端会问「继续阅读 / 从头开始」——要整本解读就选从头，要某章就跳到该章扉页；
+3. 记下第一屏**左侧印刷页码 P**（双页屏就是 P/P+1）；
+4. `weread_capture.py --start P --screens N --out $OUT/pages` → `weread_ocr.py --batch` → `weread_pipeline.py page-numbers` 复核页码；
+5. 后续按 C0.5 建章图、C3.5 配图、C4 解读。
+
+**usable=false 不要硬试 GUI**：按 `blockers` 处理（没装 → 让用户装或用网页版导出笔记；没授权 → 系统设置里给「屏幕录制 / 辅助功能」；没窗口 → 先打开一本书），处理不了就回落 A（笔记导出）/ B（截图包）/ C（PDF）。
+
+封面截图这条路的额外提醒：
+
+- 客户端窗口大小、字号一旦改动，整批页码全漂，**一次采集别动窗口**；
+- 详情页截图里的「9.6万字 / 80.4% / 已读」可以当解读稿的元信息，但**不能当页码依据**；
+- 采集的仍是整章原文，交付口径按 C0 红线：转述 + 短引用，原文只留本机。
 
 ### C0.5. 章节地图（推荐，解决"盲截"）
 
@@ -858,6 +891,7 @@ PY
 | 导入成功、张数也对，但 Anki 主界面看不到新牌组 | 牌组名用了 `::`，但父牌组没有独立 deck 条目，牌组树整支不显示 | 用 `createDeck("父牌组名")` 补建父级；验证要看 `deckNames` 里父子两级都在，不能只看 `--expect` 通过 |
 | 刚装完 AnkiConnect，端口仍连不上 | 插件需重启 Anki 才加载；`osascript ... to quit` 常被权限违例 (-10004) 拦截 | 用 `kill -TERM <PID>` 优雅退出（SIGTERM 让 Anki 自行保存），再 `open -a Anki`，等 8765 监听后 ping |
 | 微信读书按键后页码不变 | 后台 HID 事件被丢弃 / 窗口未前置 / osascript 权限违例 | 用 C1 的 `weread_capture.py`（NSWorkspace 前置 + `CGEventPost(kCGHIDEventTap)`），不要走 osascript |
+| 封面截图认不出书名 / 客户端判成不可用 | 版式特殊、或只装了没运行 / 没给屏幕录制 | 先 `weread_cover.py --probe` 看 `blockers`；认不出书名就人眼确认后手填，别猜 |
 | 截图带粗黑边或切掉正文 | Retina 窗口边框 / 深色主题导致自动检测失效 | `--crop auto` 失败时显式 `--crop x,y,w,h`，或 `--crop none` 后手工裁 |
 | 章节边界判断错、多截一章 | 拼图缩略图误读页码 | 只用 `page-map.json` 的 OCR 复核 + 全尺寸图判定；删越界图后清 text/text2 重跑 |
 | OCR 行尾断字、形近字、表格错位 | Vision 对低分辨率/多列排版识别有限 | 放大 2× + autocontrast + SHARPEN 已内置；仍错就对照原截图人工校对，表格/代码直接重建 |
