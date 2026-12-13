@@ -121,6 +121,7 @@ python3 $SKILL_DIR/scripts/ui_snapshot.py --html demo.html --out $OUT/media --na
 - 渲染走**宿主浏览器**（`paw browser-action`，环境变量 `CATPAW_CLI_COMMAND`），无需装 playwright；截图自动裁白边、宽 >1080px 缩放、>900KB 转 JPEG。
 - **挂载自检**：截图前先 evaluate `#app` 是否渲染出内容，没挂载显式失败（退出码 2），**绝不产出空白图冒充 UI 效果**。
 - 已趟坑：antd UMD 全局名是 `antd` 不是 `Antd`；其 UMD 依赖 9 个 dayjs 插件全局（脚本 demo 模板已内置），缺插件则全局注册不上、`#app` 挂载失败。
+- antd 版个别组件的 demo 绑定与文档命名有出入（实测）：datePicker 区间类型是 <code>range</code> 不是 <code>daterange</code>（写错会挂载失败）；Transfer 的目标栏 key 走 rule 的 <code>value</code>（写进 props.targetKeys 不生效）；Cascader 数据放 <code>props.data</code>。
 - 截图落 `$OUT/media` 后，在 source md 对应小节插 `![UI示例-x](media/demo-xxx.png)` 再走 A1，图就会进「本批可用配图」，merge 时挂到对应卡（`image` + `image_caption` 字段）。
 
 ### A0.5. 一图流 / 长图文章补文字（脚本，命中才跑）
