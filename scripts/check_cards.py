@@ -34,6 +34,60 @@ CLAIM_STATUS_LABEL = {"unverified": "原文声称·未核实", "self_contradict"
                       "suspect": "存疑", "ocr": "OCR 待校对"}
 CLAIM_NEEDS_ADDRESS = {"self_contradict", "suspect", "ocr"}
 
+# ---- 代码示例卡（type=code + code 字段）：手机可读与真实性闸门 ----
+CODE_MAX_LINES = 18          # 一屏上限
+CODE_MAX_WIDTH = 72          # 单行字符上限，超过就要横向拖很久
+CODE_SKIP_RE = re.compile(r"^\s*(?:⋮|\.\.\.|…)\s*(\d+)?\s*$")
+CODE_REF_RE = re.compile(
+    r"^(?P<path>.*?):(?P<start>\d+)(?:\s*[-–~]\s*(?P<end>\d+))?\s*$")
+
+
+def code_ref_parts(ref):
+    m = CODE_REF_RE.match((ref or "").strip())
+    if not m:
+        return (ref or "").strip(), 0, 0
+    return m.group("path"), int(m.group("start")), int(m.group("end") or 0)
+
+
+def snippet_lines(code):
+    """去掉空行与省略行后的真实代码行（用于逐字比对）。"""
+    out = []
+    for raw in str(code or "").replace("\t", "  ").split("\n"):
+        if not raw.strip() or CODE_SKIP_RE.match(raw):
+            continue
+        out.append(raw.strip())
+    return out
+
+
+def verify_snippet(code, src_lines, start, end=0):
+    """在源码 start..end 行内按序找卡里的每个代码行（忽略缩进与首尾空白）。
+
+    返回 (ok, detail)：detail 里带第一个对不上的行号与最接近的源码行，方便按内容重新定位。
+    """
+    need = snippet_lines(code)
+    if not need:
+        return True, ""
+    lo = max(0, start - 1)
+    hi = min(len(src_lines), (end or (start + len(need) + 20)) )
+    window = [ln.strip() for ln in src_lines[lo:hi]]
+    i = 0
+    for k, want in enumerate(need):
+        found = -1
+        for j in range(i, len(window)):
+            if window[j] == want:
+                found = j
+                i = j + 1
+                break
+        if found < 0:
+            near, best = "", 0.0
+            for j, cand in enumerate(window):
+                r = SequenceMatcher(None, want, cand).ratio()
+                if r > best:
+                    best, near = r, cand
+            return False, ("第 %d 个代码行在 %d–%d 行内找不到：`%s`；最接近（%.0f%%）是 `%s`"
+                           % (k + 1, lo + 1, hi, want[:50], best * 100, near[:50]))
+    return True, ""
+
 
 def plain(s):
     s = re.sub(r"(?is)<pre[^>]*>(.*?)</pre>", lambda m: "\n" + re.sub(r"<[^>]+>", "", m.group(1)) + "\n", s or "")
@@ -143,6 +197,9 @@ def main():
                     help="代码工程根目录；给了就校验 source/refs 里的文件路径是否存在")
     ap.add_argument("--code-map", dest="code_map", default=None,
                     help="code_scan.py 产出的 code-map.json；给了就做模块覆盖检查")
+    ap.add_argument("--no-code-snippet-check", dest="no_code_snippet_check",
+                    action="store_true",
+                    help="跳过代码示例卡的片段比对（默认开启：code 字段必须能在 code_ref 行区间逐字命中）")
     args = ap.parse_args()
 
     if args.profile == "book":
@@ -224,6 +281,9 @@ def main():
                          "msg": "--code-root 目录不存在：%s（跳过文件溯源）" % code_root})
         code_root = None
     file_line_cache = {}
+    file_text_cache = {}
+    code_stats = {"code_cards": 0, "snippet_checked": 0, "snippet_failed": 0,
+                  "avg_lines": 0, "_lines": 0}
 
     def bad(code, kid, msg):
         problems.append({"code": code, "card": kid, "msg": msg})
@@ -318,6 +378,71 @@ def main():
                 warn("code_source_missing", kid,
                      "来源文件在代码工程中找不到：%s（若来源是文档/网页可忽略，或去掉 --code-root）"
                      % "、".join(missing[:3]))
+
+        # ---- 代码示例卡：手机可读上限 + 片段逐字命中 + 不摘压缩库 ----
+        snippet = str(c.get("code") or "")
+        if snippet.strip() and not args.no_code_snippet_check:
+            code_stats["code_cards"] += 1
+            body_lines = snippet.replace("\t", "  ").split("\n")
+            real_lines = [ln for ln in body_lines if ln.strip() and not CODE_SKIP_RE.match(ln)]
+            code_stats["_lines"] += len(real_lines)
+            if len(real_lines) > CODE_MAX_LINES:
+                warn("code_snippet_too_long", kid,
+                     "代码片段 %d 行，超过手机一屏上限 %d 行；切成两张卡或只留关键段"
+                     % (len(real_lines), CODE_MAX_LINES))
+            wide = [ln for ln in real_lines if len(ln) > CODE_MAX_WIDTH]
+            if wide:
+                warn("code_line_too_wide", kid,
+                     "有 %d 行超过 %d 字符（最长 %d）；手机上要横向拖很久"
+                     % (len(wide), CODE_MAX_WIDTH, max(len(x) for x in wide)))
+            if not (c.get("code_notes") or []):
+                warn("code_card_no_note", kid,
+                     "有代码段但没有 code_notes：退化成截图式卡，补 2–5 条逐行注释")
+            ref = str(c.get("code_ref") or "").strip()
+            path, s0, e0 = code_ref_parts(ref)
+            if not s0:
+                bad("code_ref_missing", kid,
+                    "type=code 带代码片段时必须写 code_ref（如 `src/a.js:120-135`）")
+            elif not code_root:
+                pass  # 没给代码根就没法比对，只做结构检查
+            else:
+                full = os.path.join(code_root, path)
+                if not os.path.isfile(full):
+                    warn("code_source_missing", kid,
+                         "code_ref 指向的文件不存在：%s（相对 --code-root）" % path)
+                else:
+                    try:
+                        if path not in file_text_cache:
+                            with open(full, encoding="utf-8", errors="ignore") as fh:
+                                file_text_cache[path] = fh.read().splitlines()
+                        src_lines = file_text_cache[path]
+                    except OSError:
+                        src_lines = []
+                    if src_lines:
+                        if e0 and e0 > len(src_lines):
+                            warn("code_line_out_of_range", kid,
+                                 "%s 只有 %d 行，code_ref 却写到第 %d 行"
+                                 % (path, len(src_lines), e0))
+                        else:
+                            ok, detail = verify_snippet(snippet, src_lines, s0, e0)
+                            code_stats["snippet_checked"] += 1
+                            if not ok:
+                                code_stats["snippet_failed"] += 1
+                                bad("code_snippet_mismatch", kid,
+                                    "代码片段与源码 %s:%d 起的内容对不上——%s"
+                                    % (path, s0, detail))
+                        if code_map:
+                            sf = code_map.get("single_file") or {}
+                            end = e0 or (s0 + len(real_lines))
+                            for v in sf.get("vendored") or []:
+                                vs, ve = v.get("start_line"), v.get("end_line")
+                                if sf.get("file") != path or not vs or not ve:
+                                    continue
+                                if s0 <= ve and end >= vs:
+                                    bad("code_vendored_excerpt", kid,
+                                        "片段落在内联第三方库区间 %d–%d（%s）：压缩库不能当业务代码讲"
+                                        % (vs, ve, v.get("reason", "")))
+                                    break
 
         img = c.get("image")
         if img:
@@ -650,6 +775,43 @@ def main():
         code_result = {"root": code_root, "map": cm_path or args.code_map,
                        "cards_with_existing_code_ref": code_ref_cards,
                        "modules": coverage_mods}
+
+    # 单文件应用：每个应用脚本分区至少被一张卡溯源到，避免整段漏读
+    sf_map = (code_map or {}).get("single_file") or {}
+    if sf_map.get("sections"):
+        spans = []
+        for c in cards:
+            for r in (c.get("refs") or []):
+                if isinstance(r, dict) and r.get("line_start"):
+                    spans.append((int(r["line_start"]), int(r.get("line_end") or r["line_start"])))
+            _, cs, ce = code_ref_parts(c.get("code_ref"))
+            if cs:
+                spans.append((cs, ce or cs))
+        uncovered = []
+        for sec in sf_map["sections"]:
+            if sec.get("kind") != "app" or (sec.get("nonempty") or 0) < 100:
+                continue
+            hit = any(s0 <= sec["end_line"] and (e0 or s0) >= sec["start_line"] for s0, e0 in spans)
+            if not hit:
+                uncovered.append("%d–%d" % (sec["start_line"], sec["end_line"]))
+        if uncovered:
+            warn("single_file_section_uncovered", "-",
+                 "这些应用脚本分区没有任何卡溯源：%s（本期不读就在阅读计划里标注范围）"
+                 % "、".join(uncovered))
+
+    # 代码示例卡统计：即使没给 code-map 也输出，便于判断「代码卡配额」是否达标
+    n_code = code_stats["code_cards"] or 1
+    snippet_stats = dict(code_stats)
+    snippet_stats.pop("_lines", None)
+    snippet_stats["avg_lines"] = round(code_stats["_lines"] / float(n_code), 1)
+    snippet_stats["ratio"] = round(100.0 * code_stats["code_cards"] / max(1, len(cards)), 1)
+    if code_result is None:
+        code_result = {"root": code_root}
+    code_result["code_cards"] = snippet_stats
+    if code_stats["code_cards"] and snippet_stats["ratio"] < 8:
+        warnings.append({"code": "code_card_low_ratio", "card": "-",
+                         "msg": "代码卡只占 %.1f%%；技术精讲类建议 12%%–25%%（8–12 张/60 张）"
+                                % snippet_stats["ratio"]})
 
     result["code"] = code_result
 

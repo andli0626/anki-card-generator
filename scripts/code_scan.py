@@ -120,6 +120,30 @@ SQL_TABLE_RE = re.compile(
 VUE_ROUTE_RE = re.compile(r"[\"']?path[\"']?\s*:\s*[\"']([^\"']+)[\"']")
 APPJSON_PAGE_RE = re.compile(r"[\"']pages/[^\"']+\.(?:vue|wxml|js)[\"']")
 
+# ---- 单文件应用（单 html 里塞 style + 内联库 + 应用脚本）----
+# 这类工程没有目录/模块可切，靠「分区 + 路由注册表 + 全局状态对象」建地图。
+HTML_EXTS = (".html", ".htm")
+# 第三方内联整包的特征：UMD 头、库 banner、单行超长。命中即整块跳过，不计入行数/符号/卡量。
+VENDOR_HEAD_RES = (
+    ("Three.js", re.compile(r"Three\.js\s+r\d{2,3}")),
+    ("license banner", re.compile(r"@license", re.I)),
+    ("UMD bundle", re.compile(r"!function\s*\(\s*[te]\s*,\s*[te]\s*\)")),
+    ("UMD bundle", re.compile(r"\(this,\s*function\s*\(")),
+    ("known library", re.compile(
+        r"react\.production\.min|vue(\.runtime)?\.(global|min)\.js|jquery|echarts", re.I)),
+)
+VENDOR_LINE_CHARS = 5000      # 单行超过这个长度，基本只能是压缩过的库
+ROUTE_ASSIGN_RES = (
+    re.compile(r"^ROUTES\[['\"](?P<k>[\w$.-]+)['\"]\]\s*=\s*\{", re.M),
+    re.compile(r"^ROUTES\.(?P<k>[\w$]+)\s*=\s*\{", re.M),
+)
+TOP_CONST_RE = re.compile(r"^(?:const|let|var)\s+(?P<name>[\w$]+)\s*=\s*\{", re.M)
+TOP_FUNC_RE = re.compile(r"^(?:async\s+)?function\s+(?P<name>[\w$]+)\s*\((?P<args>[^)]*)\)", re.M)
+TOP_ARROW_RE = re.compile(r"^const\s+(?P<name>[\w$]+)\s*=\s*(?:\([^)]*\)|[\w$]+)\s*=>", re.M)
+OBJ_KEY_RE = re.compile(r"^\s{2,4}(?P<key>[\w$\u4e00-\u9fa5-]+)\s*:\s*", re.M)
+INLINE_KEY_RE = re.compile(r"(?:^|[{,])\s*['\"]?(?P<key>[A-Za-z_$][\w$-]*|[\u4e00-\u9fa5]{2,8})['\"]?\s*:")
+UI_HELPER_RE = re.compile(r"(chip|panel|kpi|table|svg|prog|^ic$|pageHead|Chip$|^go$|^can$)", re.I)
+
 # ---- UML/架构线索（正则启发，为 code_diagram.py 的类图/架构图提供候选，需回源码复核）----
 # Java 类声明：捕获修饰符/类型/名/继承父类/实现接口
 JAVA_TYPE_DECL_RE = re.compile(
@@ -545,9 +569,162 @@ def parse_symbols(text, relp, ext, symbols, state_hints):
             state_hints.append({"kind": name, "file": relp, "line": line_of(text, m.start())})
 
 
+# ---------------------------------------------------------------- 单文件应用扫描
+
+def _brace_block(lines, start_line, limit=400):
+    """从 start_line（1 基，形如 `const S = {`）取到与之配平的 `}` 行，返回 (end_line, body_text)。
+
+    只做括号计数，遇到字符串里的花括号会有偏差；单文件工程里用于「状态对象取键预览」足够，
+    关键结论仍要回源码确认。
+    """
+    depth = 0
+    started = False
+    body = []
+    end_line = start_line
+    for i in range(start_line - 1, min(len(lines), start_line - 1 + limit)):
+        ln = lines[i]
+        body.append(ln)
+        for ch in ln:
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+        end_line = i + 1
+        if started and depth <= 0:
+            break
+    return end_line, "\n".join(body)
+
+
+def scan_single_html(text, relp):
+    """单文件应用的工程地图：style/script 分区、内联第三方库识别、路由表、状态对象、函数清单。
+
+    针对「一个 html 里包含样式 + 内联库 + 应用脚本」的演示/单页工程。返回的结构直接并入
+    code-map.json 的 `single_file` 字段；`vendored` 区间内的内容不参与行数、符号与卡量估算。
+    """
+    lines = text.splitlines()
+    total = len(lines)
+    blocks, open_kind, start = [], None, 0
+    for i, ln in enumerate(lines, 1):
+        low = ln.lower()
+        if open_kind is None:
+            m = re.search(r"<(style|script)\b", low)
+            if m:
+                open_kind = m.group(1)
+                start = i
+                tail = low[low.find("<" + open_kind) + 1:]
+                if ("</%s>" % open_kind) in tail:
+                    blocks.append((open_kind, i, i))
+                    open_kind = None
+        elif ("</%s>" % open_kind) in low:
+            blocks.append((open_kind, start, i))
+            open_kind = None
+    if open_kind:
+        blocks.append((open_kind, start, total))
+
+    sections, vendored = [], []
+    app_texts = []          # [(起始行, 文本)]
+    app_loc = style_loc = 0
+    for kind, s, e in blocks:
+        seg = lines[s - 1:e]
+        body = "\n".join(seg)
+        longest = max((len(x) for x in seg), default=0)
+        chars = sum(len(x) for x in seg)
+        ext_hit = re.search(r"<script[^>]*\bsrc\s*=", seg[0], re.I) if kind == "script" else None
+        is_vendor, reason, sec_kind = False, "", kind
+        if kind == "script" and ext_hit and len(seg) <= 1:
+            sec_kind, reason = "external", "外链脚本，未下载"
+        elif kind == "script":
+            head = body[:400]
+            avg = chars / float(max(1, len(seg)))
+            banner = ""
+            for label, rx in VENDOR_HEAD_RES:
+                if rx.search(head):
+                    banner = label
+                    break
+            # 压缩产物是「行极少、单行极长」；而业务代码里可能有超长 base64/内联 SVG 的个别行，
+            # 所以不看最长行本身，看最长行与平均行长的组合，避免把应用脚本误判成库。
+            dense = longest >= VENDOR_LINE_CHARS and (avg >= 400 or longest >= 200000)
+            if banner:
+                is_vendor, reason = True, "库 banner 命中：%s" % banner
+            elif dense:
+                is_vendor, reason = True, "单行 %d 字符、均行 %.0f，按压缩产物跳过" % (longest, avg)
+            sec_kind = "vendored" if is_vendor else "app"
+        # 非空行：style 与 app 都按有效行统计
+        nz = sum(1 for x in seg if x.strip())
+        if kind == "style":
+            style_loc += nz
+        elif sec_kind == "app":
+            app_loc += nz
+            app_texts.append((s, body))
+        rec = {"kind": sec_kind, "start_line": s, "end_line": e, "lines": e - s + 1,
+               "nonempty": nz, "chars": chars, "max_line_chars": longest}
+        if reason:
+            rec["note"] = reason
+        sections.append(rec)
+        if is_vendor:
+            vendored.append({"start_line": s, "end_line": e, "lines": e - s + 1,
+                             "chars": chars, "reason": reason})
+
+    routes, state_objects, functions, boot_hooks = [], [], [], []
+    for base, body in app_texts:
+        for rx in ROUTE_ASSIGN_RES:
+            for m in rx.finditer(body):
+                routes.append({"key": m.group("k"), "line": base + body[:m.start()].count("\n")})
+        for m in TOP_CONST_RE.finditer(body):
+            ln = base + body[:m.start()].count("\n")
+            end_ln, blk = _brace_block(lines, ln)
+            if end_ln == ln:   # 单行字典（DEVICE_STATE = {...} 这类）按内联键提取
+                keys = [k for k in dict.fromkeys(INLINE_KEY_RE.findall(lines[ln - 1]))][:8]
+            else:
+                keys = [k for k in dict.fromkeys(OBJ_KEY_RE.findall(blk))][:8]
+            state_objects.append({"name": m.group("name"), "line": ln,
+                                  "end_line": end_ln, "keys": keys})
+        for m in TOP_FUNC_RE.finditer(body):
+            functions.append({"name": m.group("name"),
+                              "line": base + body[:m.start()].count("\n"),
+                              "kind": "function",
+                              "args": m.group("args").strip()[:60]})
+        for m in TOP_ARROW_RE.finditer(body):
+            functions.append({"name": m.group("name"),
+                              "line": base + body[:m.start()].count("\n"),
+                              "kind": "arrow", "args": ""})
+        for m in re.finditer(r"DOMContentLoaded|hashchange|window\.onload", body):
+            boot_hooks.append({"event": m.group(0),
+                               "line": base + body[:m.start()].count("\n")})
+    # 去重（同一 key 重复注册是覆盖，保留首次）
+    seen_r, uniq_routes = set(), []
+    for r in routes:
+        if r["key"] not in seen_r:
+            seen_r.add(r["key"])
+            uniq_routes.append(r)
+    seen_f, uniq_func = set(), []
+    for f in functions:
+        if f["name"] not in seen_f:
+            seen_f.add(f["name"])
+            uniq_func.append(f)
+    ui_helpers = [f for f in uniq_func if UI_HELPER_RE.search(f["name"])]
+    state_objects.sort(key=lambda x: x["line"])
+
+    return {
+        "file": relp, "total_lines": total,
+        "style_loc": style_loc, "app_loc": app_loc,
+        "sections": sections, "vendored": vendored,
+        "routes": uniq_routes,
+        "state_objects": state_objects[:40],
+        "functions": uniq_func[:400],
+        "ui_helpers": ui_helpers[:60],
+        "boot_hooks": boot_hooks[:20],
+        "counts": {"sections": len(sections), "vendored": len(vendored),
+                   "routes": len(uniq_routes), "state_objects": len(state_objects),
+                   "functions": len(uniq_func), "ui_helpers": len(ui_helpers)},
+        "note": "正则启发：路由/状态对象/函数清单需回源码复核；vendored 区间不计入规模与卡量。",
+    }
+
+
 # ---------------------------------------------------------------- 扫描
 
-def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
+def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, single_file=False):
     exclude_abs = {os.path.normpath(x) for x in (exclude_abs or []) if x}
     # --only：真实工作空间里常混着宿主框架、第三方子包、构建产物；
     # 不裁作用域时 vue-web/node_modules 这类目录会把自研模块的信号淹掉（行数、页面数全被拉偏）。
@@ -582,6 +759,8 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
     ports = []
     dir_stats = {}
     scanned = skipped_size = 0
+    html_best = None   # (非空行, 相对路径, 文本)：单文件应用的候选
+    html_big = 0       # 非空行 ≥500 的 html 个数；有多个说明是多页站点/预览集合，不按单文件应用处理
 
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = rel(dirpath, root)
@@ -612,6 +791,12 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
             if text is None:
                 skipped_size += 1
                 continue
+            if ext in HTML_EXTS:
+                nz = sum(1 for ln in text.splitlines() if ln.strip())
+                if nz >= 500:
+                    html_big += 1
+                if html_best is None or nz > html_best[0]:
+                    html_best = (nz, rp, text)
             mname = module_of(rp, prefixes)
             mod = mod_map.get(mname) or mod_map[prefixes[-1][1]]
             if ext in LOC_EXTS:
@@ -687,6 +872,25 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
         if scanned > max_files:
             break
 
+    # ---- 单文件应用：一个 html 里塞样式/内联库/应用脚本时，按分区建模 ----
+    single = None
+    if html_best:
+        html_nz, html_rp, html_text = html_best
+        total_loc = sum(v["loc"] for v in languages.values()) or 1
+        html_loc = sum(v["loc"] for ext, v in languages.items() if ext in HTML_EXTS)
+        # 自动启用只在「小而单页」的工程上开：文件很多、html 又多，是站点/文档集，不是单文件应用
+        if single_file or (scanned <= 60 and html_big == 1 and html_nz >= 800
+                           and html_loc >= 0.6 * total_loc):
+            single = scan_single_html(html_text, html_rp)
+            owner = mod_map.get(module_of(html_rp, prefixes))
+            if owner is not None:
+                # 样式与内联库不是业务逻辑：从模块规模里扣掉，否则 6666 行会估出 20+ 张卡
+                excluded = sum(s["nonempty"] for s in single["sections"]
+                               if s["kind"] in ("style", "vendored", "external"))
+                owner["loc"] = max(1, owner["loc"] - excluded)
+                owner["_est_override"] = min(80, max(8, round(single["app_loc"] / 55.0)))
+                owner["single_file"] = html_rp
+
     # 实体去重（同表多文件）
     uniq_entities, seen_tables = [], set()
     for e in entities:
@@ -714,6 +918,15 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
         m.pop("_top_dirs", None)
     module_list.sort(key=lambda m: m["loc"], reverse=True)
     suggestion = build_suggestion(module_list, theme, deck_id)
+    if single:
+        suggestion["single_file"] = True
+        if not suggestion["subdecks"]:
+            suggestion["advice"] = (
+                "单文件应用：%d 个路由注册、%d 个顶层函数，建议一套父牌组 + 按解读章节拆 :: 子牌组"
+                "（分区/状态/路由权限/组件库/业务链路/边界），不要按 26 个页面逐页出卡。"
+                % (single["counts"]["routes"], single["counts"]["functions"]))
+    for m in module_list:
+        m.pop("_est_override", None)
 
     tree_nodes = [
         {"path": p, "depth": p.count("/") + 1, "files": st["files"],
@@ -764,10 +977,12 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
         "structure": structure,
         "lifecycle": lifecycle,
         "counts": {"apis": len(apis), "entities": len(uniq_entities), "jobs": len(jobs),
-                   "listeners": len(listeners), "pages": len(pages), "routes": len(routes),
+                   "listeners": len(listeners), "pages": len(pages),
+                   "routes": len(single["routes"]) if single else len(routes),
                    "mapper_xml": len(mapper_xml), "docs": len(docs),
                    "classes": len(uniq_symbols), "relations": len(relations),
                    "state_hints": len(uniq_state)},
+        "single_file": single,
         "apis": apis[:500], "entities": uniq_entities[:500], "jobs": jobs[:200],
         "listeners": listeners[:200], "pages": pages[:300], "routes": routes[:300],
         "symbols": uniq_symbols, "relations": relations[:400], "state_hints": uniq_state[:200],
@@ -782,6 +997,8 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None):
 
 def est_cards(m):
     """粗估业务卡量：代码行 + 接口/实体信号，仅用于拆套讨论。"""
+    if m.get("_est_override"):
+        return m["_est_override"]
     raw = m["loc"] / 300.0 + m["apis"] * 0.8 + m["entities"] * 0.4
     if m["loc"] < 300 and m["apis"] == 0:
         return 0
@@ -856,6 +1073,44 @@ def md_report(d):
         L += ["> UML 线索：类/接口/枚举 **%d**、继承/实现关系 %d、状态管理线索 %d"
               "（正则启发，画类图/架构图前回源码复核；见 `code-map.json` 的 `symbols`/`relations`）。"
               % (c["classes"], c["relations"], c.get("state_hints", 0)), ""]
+
+    sf = d.get("single_file")
+    if sf:
+        L += ["## 单文件分区：`%s`" % sf["file"], "",
+              "总行 **%d**；应用脚本有效行 **%d**、样式 **%d**。" % (
+                  sf["total_lines"], sf["app_loc"], sf["style_loc"]),
+              "",
+              "| # | 类型 | 行区间 | 行数 | 最长行 | 说明 |",
+              "|---:|---|---|---:|---:|---|"]
+        for i, s in enumerate(sf["sections"], 1):
+            L.append("| %d | %s | %d–%d | %d | %d | %s |" % (
+                i, s["kind"], s["start_line"], s["end_line"], s["lines"],
+                s["max_line_chars"], s.get("note", "")))
+        L += ["", "> `vendored` 是内联的第三方压缩库：不计行数、不出卡，读码与出卡一律跳过。", ""]
+        if sf["routes"]:
+            L += ["### 路由注册表（%d）" % sf["counts"]["routes"], "",
+                  "| key | 行 |", "|---|---:|"]
+            for r in sf["routes"]:
+                L.append("| `%s` | %d |" % (r["key"], r["line"]))
+            L += ["", "> 路由 key 即页面身份；出卡讲「注册方式 + 渲染契约」，不要逐页写说明书。", ""]
+        if sf["state_objects"]:
+            L += ["### 顶层状态/配置对象（%d）" % sf["counts"]["state_objects"], "",
+                  "| 名称 | 行区间 | 键预览 |", "|---|---|---|"]
+            for o in sf["state_objects"][:16]:
+                L.append("| `%s` | %d–%d | %s |" % (
+                    o["name"], o["line"], o["end_line"],
+                    ", ".join(o["keys"][:6]) or "—"))
+            L += [""]
+        if sf["ui_helpers"]:
+            L += ["### UI 组件/工具函数（%d）" % len(sf["ui_helpers"]), ""]
+            L += ["- `%s()` — 行 %d" % (f["name"], f["line"]) for f in sf["ui_helpers"][:20]]
+            L += [""]
+        if sf["boot_hooks"]:
+            L += ["### 启动/导航钩子", ""]
+            L += ["- `%s` — 行 %d" % (h["event"], h["line"]) for h in sf["boot_hooks"]]
+            L += [""]
+        L += ["> 代码示例卡选段顺序：启动钩子 → 路由渲染入口 → 状态字典 → 权限判定 → 核心算法。"
+              "片段 ≤18 行、单行 ≤72 字符，用 `code_scan` 给的行号做 `code_ref`。", ""]
 
     dp = d["deck_plan"]
     emitted = {s["module"] for s in dp.get("subdecks", [])}
@@ -970,6 +1225,9 @@ def main():
     ap.add_argument("--only", default=None,
                     help="只扫这些相对路径（逗号分隔，如 epoint-bug-component,epoint-bug-vue,sql）；"
                          "真实工作空间里宿主框架/第三方子包不必解读时用它裁作用域")
+    ap.add_argument("--single-file", dest="single_file", action="store_true",
+                    help="按单文件应用扫描（一个 html 含 style+内联库+应用脚本）："
+                         "识别 vendored 压缩块、路由注册表、顶层状态对象；默认在 html 占比 ≥60%% 时自动启用")
     args = ap.parse_args()
 
     root = os.path.abspath(os.path.expanduser(args.root))
@@ -984,7 +1242,8 @@ def main():
     topic_dir = os.path.dirname(out) if os.path.basename(out) == "gen" else out
     exclude.append(topic_dir)
     data = scan(root, theme, args.max_files, args.max_kb, args.deck_id,
-                exclude_abs=exclude, only=[x for x in (args.only or "").split(",") if x.strip()])
+                exclude_abs=exclude, only=[x for x in (args.only or "").split(",") if x.strip()],
+                single_file=args.single_file)
     json_path = os.path.join(out, "code-map.json")
     md_path = os.path.join(out, "code-map.md")
     json.dump(data, open(json_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

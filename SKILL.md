@@ -569,6 +569,7 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
 - **答案里的编号按序号一行一条**：`card_format.normalize_answer()` 把 `①…；②…；③…` 拆成 `.enum-item`（编号用 `.enum-mark` 着色），编号后的总结句落到 `.enum-tail`；已是 `<ul>/<li>` 的答案保持原样但统一左对齐。
 - **配图靠左**：`.figure` 左对齐；`cloze` 卡的 `image` 渲染到 `Extra`（答案面），其他题型渲染到正面。
 - **手机阅读不横向溢出**（`_align.css` 全局，五套样式共用）：长 URL/英文串 `overflow-wrap:anywhere` 自动断行；宽表格与代码块在卡内横向滑动（`display:block;overflow-x:auto`），不把整页撑宽、不把字号压成蚂蚁；图片/视频/ SVG 不超过卡宽，超宽截图可横滑查看；点图放大上限提到 `96vw/92vh`（密字截图尽量占满屏）；`≤480px` 时按刘海/手势条加 `env(safe-area-inset-*)` 安全区、表格字号与内边距收紧。预览 HTML 同样带 viewport 与手机头部（搜索框 16px 防 iOS 自动放大）。
+- **代码示例卡**（`type: code` + `code`/`code_ref`/`code_notes`）：`card_format.render_code_block()` 统一渲染带行号的 `pre.code`（行号槽 sticky、长行横滑、`⋮` 标省略），注释渲染到答案面 `.codenotes`；一卡 ≤18 行、单行 ≤72 字符、`code_ref` 必须能在源码逐字命中（`check_cards` 拦 `code_snippet_mismatch`）。写法见 `references/code-cards.md`。
 - 换样式只换 CSS 与模板，这套规范始终拼在末尾，不会被五套样式覆盖；不要在字段里再手写 `text-align` / `align="center"`。
 
 ## 轨道 D：代码工程解读 → 解读笔记 + Anki
@@ -633,6 +634,19 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards <主题目录>/gen/cards.json 
 - **代码图按维度选、不硬凑**：架构总览用 `architecture`、类族用 `class`、调用链用 `sequence`、分支校验用 `flow`、表关系用 `er`、状态迁移用 `state`；一份模块精讲配 2–3 张即可（架构 + 结构 + 行为），一图最多挂 3 卡。spec 字段与坑表见 `references/code-diagrams.md`，样例在 `tests/code_diagram/specs/`。`code_scan` 的 `symbols/relations` 只是类图候选，字段类型与业务含义必须读码确认。
 - 产物默认落 `<代码根>/anki/<主题>/`；在 anki 笔记仓库内则落 `10-牌组/<分类>/`（业务承接默认 `06-业务与解决方案`），并写 `使用说明.md`（结构、口径、学习顺序、更新命令）。
 - 新专题用 `python3 $SKILL_DIR/scripts/id_alloc.py --root <牌组根> [--subs N]` 分配/校验 deck_id 段，避免复制旧 `deck.json` 撞号；该脚本只读不改。
+
+### D-1 单文件应用（一个 html：样式 + 内联库 + 应用脚本）
+
+演示/单页工程常把 CSS、压缩库（Three.js / ECharts）和应用脚本都塞进一个 `index.html`，目录扫描会得出「0 模块、0 页面」。这类工程加 `--single-file`：
+
+```bash
+python3 $SKILL_DIR/scripts/code_scan.py --root <工程目录> --theme "<主题>" --single-file
+```
+
+- 自动识别 `<style>/<script>` 分区；内联压缩库（库 banner 命中，或「单行极长 + 均行极长」）标 `vendored`，**不计行数、不出卡**——别把压缩库当业务代码讲。
+- 抓 `ROUTES.x = {` / `ROUTES['x-y'] = {` 建页面清单、`const X = {` 建状态/配置对象表、顶层函数与 UI 工具函数清单、`DOMContentLoaded` / `hashchange` 启动钩子。
+- 卡与章节按「分区 → 路由 → 状态 → 组件 → 业务链路」组织：26 个页面不等于 26 张卡，讲注册方式、渲染契约、权限判定，样板链路走通 1–2 条。
+- 这类工程通常零构建、零接口、内存态，六段生命周期改写成：分区 / 依赖与 CDN / 本地打开与调试 / 静态发布 / 烟雾清单 / 二开落点。
 
 ## 轨道 B：已有牌组续写 / 代码精讲（第 6–12 节）
 

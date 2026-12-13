@@ -540,8 +540,10 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
     if a.get("refs"):
         card["refs"] = a["refs"]
     # 解读层字段：原文/转述/我的判断分层、知识点类型、事实条目 id、图片来源。
+    # 代码示例卡：code=真实片段、code_ref=file:start-end、code_notes=逐行注释、code_lang=语言。
     # 有才写——不带这些字段的旧 atoms 产出的 cards.json 与改动前逐字段一致。
-    for key in ("layer", "kpoint", "claim", "image_origin"):
+    for key in ("layer", "kpoint", "claim", "image_origin",
+                "code", "code_lang", "code_ref", "code_notes"):
         val = a.get(key)
         if val:
             card[key] = val

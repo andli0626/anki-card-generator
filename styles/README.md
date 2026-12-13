@@ -55,3 +55,11 @@ styles/<key>/
 - 手机端排版：`.typetag` 缩到 11px、靠左单独一行，不挤题干；`.q` 22px/700，`.a` 20px/1.8；`.meta` 改浅灰虚线信息条，退到末位。480px 以下再降一档。
 - 防横向溢出（`_align.css`）：正文 `overflow-wrap:anywhere`；裸表格与 `<pre>` 在卡内横滑（`display:block;overflow-x:auto`），`≤480px` 表格字号/内边距收紧；图片、视频、SVG 不超过卡宽；左右内边距用 `max(16px, env(safe-area-inset-*))` 兼容刘海/手势条。预览 HTML（`build_preview.py`）带 `viewport-fit=cover`，搜索框手机端 16px 防 iOS 自动放大。
 - 内容侧规则（一卡一屏、宽表转列表、代码行宽、结构图竖向）见 `references/note-methods.md` 第十一节；CSS 只兜底，超宽表/超长答案仍应在拆卡阶段处理。
+
+## 代码示例卡（`type: code` + `code` 字段，5 套共用）
+
+- 结构由 `card_format.render_code_block()` 生成，出包与预览共用同一函数；样式只允许改颜色变量，不要各自重写 `.cl/.ln`。
+- 版式：`.codebar`（语言 · `file:start-end` · 长行横滑提示）→ `pre.code`（逐行 `.cl`，行号 `.ln` 固定 3.1em、`position:sticky` 横向滑动时钉在左侧）→ `.codenotes`（答案面逐行注释）。
+- 手机端硬指标（`_align.css`）：`pre.code` 12px（≤480px 为 11.5px）、行高 1.55、`max-height:62vh` 内纵向滚动、`overflow:auto` 横向滑动、`tab-size:2`；`.codeblock` 收口溢出，避免整页被撑宽。
+- 一卡 ≤18 行、单行 ≤72 字符（`check_cards` 用 `code_snippet_too_long` / `code_line_too_wide` 把关）；超长函数只留关键段，用 `⋮` 标省略，`⋮3` 表示跳过 3 行。
+- 验收方法：`build_preview.py --style code` 后在 390×844 视口检查 `document.scrollWidth === clientWidth`，并逐张看行号是否错位、长行是否可滑。

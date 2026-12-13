@@ -347,12 +347,15 @@ def build(cards_path, out_path, tsv_path=None, with_source=True, with_media=True
             guid = text
         else:
             front = card_format.normalize_front(c2.get("front", ""))
+            back_src = c2.get("back", "")
+            # 代码示例卡：真实源码片段进正面、逐行注释进背面（渲染函数与预览共用）
+            front, back_src = card_format.with_code_block(c2, front, back_src)
             if c2.get("image"):
                 if typ == "img":
                     front = front + "<br>"
                 c2["_image"] = c2["image"]
             c2["front"] = '<div class="typetag type-%s">%s</div><div class="q">%s</div>' % (typ, chip, front)
-            c2["back"] = ('<div class="a">%s</div>' % card_format.normalize_answer(c2.get("back", ""))) + meta_html(c2, stamp_at, with_source)
+            c2["back"] = ('<div class="a">%s</div>' % card_format.normalize_answer(back_src)) + meta_html(c2, stamp_at, with_source)
             # guid 必须用「原始 front」：旧包就是这么算的，改成包装后的 HTML
             # 会让整章重导变成 59 张重复卡
             guid = c.get("front") or c2.get("front", "")
