@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。技能仓库/技能平台/Agent 方法库（`skills/*/SKILL.md` + commands/rules/knowledge/安装器）走技能工程解读轨道：`skill_scan.py` 侦察技能清单、frontmatter 质量、包清单漂移、CLI 双实现、IDE 部署目标与供应链风险，按「定位分层/资产结构/包与安装/生命周期/技能规范/治理」六维写解读笔记，用 `code_diagram.py` 画分层架构与安装时序，方法论见 `references/skill-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
 ---
 
 # Anki 卡片生成
@@ -46,7 +46,9 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 | 轨道 | 何时用 | 产物 |
 |---|---|---|
 | **A. 文档拆点（默认）** | 给一篇文档/一个文件夹，要笔记 + 新卡 | 摄取报告 + 分批任务包 + cards.json + 康奈尔笔记 + Obsidian 双链 + apkg + 总表 |
+| **A + 解读层（文章 / 公众号）** | 给公众号 / 微信文章 / 网页文章链接，要「解读这篇文章」而不是只拆点 | 元数据与溯源（`source/fetch.json`）+ 一页解读稿 + 分节精读 + 事实清单 / 概念表 + 带 `layer`/`kpoint`/`claim` 的卡 + apkg/总表（见 A0.5 / A2.5 与 `references/article-interpretation.md`） |
 | **D. 代码工程解读** | 给一个真实项目/代码仓库目录，要业务模块精讲、承接二开、技术实现精讲或资产盘点 | code-map 侦察 + 解读笔记（含 file:line 证据）+ 模块拆套/子牌组 + 两字段卡 + apkg/总表（见下文「轨道 D」与 `references/code-interpretation.md`） |
+| **E. 技能工程解读** | 给的是 skills 仓库、技能平台/方法库、命令+规则+知识库+安装器一体的仓库 | skill-map 侦察（frontmatter/包清单/安装链/风险）+ 分层与生命周期笔记 + 架构/时序图 + 45–60 张卡（见下文「轨道 E」与 `references/skill-interpretation.md`） |
 | B. 仓库续写 | 框架/源码教学型代码走读、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 固定 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
 | **C. 微信读书解读** | 用户说「读微信读书第 X 章 / 解读这本书 / 指定页，输出笔记和 Anki」 | 四入口取原文（笔记导出 / 截图包 / PDF / GUI 截图）+ 章节地图 + 解读稿 + 书中图与自绘图 + **续接轨道 A 出卡** |
 
@@ -64,16 +66,32 @@ OUT=<用户项目目录>/anki                              # 一次任务的产�
 python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --name "<短名>"
 ```
 
-产出 `<标题>.md` + `media/NN.jpg`：正文按 `01…` / `（一）…` / `一、…` / `第X章…` / `写在最后` 自动转成 `##` / `###`，图片按出现顺序落盘并写成 `![图NN](media/NN.jpg)`。随后把 `$OUT/source` 整个目录交给 A1，图片就会被正常抽取成「可配图」。
+产出 `<标题>.md` + `media/NN.jpg` + `fetch.json`：正文按 `01…` / `（一）…` / `一、…` / `第X章…` / `写在最后` 自动转成 `##` / `###`，图片按出现顺序落盘并写成 `![图NN](media/NN.jpg)`，外链保留成 `[文本](url)`。文件头用 `ingest_source.META_KEYS` 的键写元信息（`原文地址` / `作者` / `所属平台` / `导出时间`），`fetch.json` 另记作者、公众号、发布时间、平台判定（原创/转载/未声明）、正文 sha1、图片清单、外链清单与推广信号。随后把 `$OUT/source` 整个目录交给 A1，图片就会被正常抽取成「可配图」，元信息进 `manifest.json` 的 `files[].meta` 并拼进卡片出处。
 
-- 抓取失败（返回验证页/空正文）时再退回 `web_fetch` + 手工补图；`fetch_web.py` 会打印 `images: N`，N=0 说明正文区没抓到，先检查链接是否为图文页。
+- **抓取失败会显式报错（退出码 2）**：命中错误页特征（环境异常 / 内容已删除 / 参数错误等）且正文过短，或正文 <200 字且无配图时直接失败，不再产出半截 md。失败后再退回 `web_fetch` + 手工补图。
+- **元数据抓不到就写「未获取」**：脚本打印 `meta:`（写出了哪些键）与 `meta_missing:`（缺作者 / 发布时间）。**不要凭语气猜作者或发布时间**，解读稿元信息条照实写「未获取」。
+- **外链是作者依据**：正文里的 `[文本](url)` 与 `fetch.json.links` 要过一遍——指向论文 / 官方文档 / 仓库的是可追依据，指向课程 / 报名页的多半是推广。
+- **推广信号只标记不删**：`promo_signals:` 打印命中条数（限时 / 报名 / 课程 / 咨询 / 加微信 / 扫码领 / 往期推荐），解读时按软文降权，推广段落不出卡。
 - 同时打印 `headings: N`：**N=1 说明整篇只有一个大标题**，拆出来的卡 `source` 会全部一样、回查不到节；先看抓下来的 md，缺小节就在 md 里手工补 `##`，再走 A1（别让这个隐患留到出包）。
 - **裸短句小标题**：很多公众号的小节标题没有编号、没有 markdown 标记，和正文一样都是一行（「OpenAI 开始认真卷 AI 的审美了」）。脚本会按形状找候选——自己 ≤26 字、无句号、后面紧跟一整段（≥30 字）正文——打印 `candidates: N` 与候选文本，**默认不改写**。核对确实是标题后，重跑加 `--promote-candidates` 自动转成 `##`，比手工补更快。候选里可能混进正文短句，转之前扫一眼。
 - **非公众号站点（技术站/博客/文档站）**：页面没有 `#js_content`，直接取 `<body>` 会把导航条、目录树、推广位一起抓下来。脚本会按 `article|content-intro|doc-content|markdown|post-content` 等 class/id 找正文容器，取纯文本最长的一块（≥600 字才采用），并整行丢弃「一行就是一个链接」的导航/目录项。抓完看一眼 `images:` ——技术站的图常是 logo、二维码、广告封面，`images: 0` 反而说明正文干净。
 - **代码块保真**：`<pre>` 会先抽成占位符，最后还原成 ``` 围栏（语言从 `lang`/`class` 推断）。旧版按行过滤会把单独一行 `}` 当残留标点删掉，导致抓下来的 Java/JS 代码缺花括号、直接不可用；现在缩进、空行、花括号都原样保留。
 - **图片格式与体积**：公众号图 URL 常无后缀，脚本改为**先下载再按文件头嗅探**真实格式（GIF/PNG/JPEG/WebP），扩展名不再一律 `.jpg`；动图（GIF）只取首帧存静态图、宽 >1440 缩放、单张 >900KB 重编码 JPEG（q82→60 递减），每张处理都会打印一行说明。长图文常见 60MB+ 的动图包压到几 MB，Anki 渲染和 apkg 体积都正常。转换后的图**内容仍是首帧**，拆点时可正常 Read 复核。
-- 公众号尾部固定模块（「预览时标签不可点」「不喜欢」「点赞三连」）与断掉的开标签会被丢弃，不必再手工清；抓到 `>` 引用块（如「> 来源：链接」）属正常的头部信息。
+- 公众号尾部固定模块（「预览时标签不可点」「不喜欢」「点赞三连」）与断掉的开标签会被丢弃，不必再手工清；文件头现在写的是 `> 原文地址：…` 这类 META_KEYS 键，会被 ingest 抽进元信息、**不再变成一个只有「来源」一行的碎块**。
 - 装饰图（头像、二维码、公众号尾部 banner）也在 media 里，拆点时按 A3 的「不看图说不清」原则挑，不要全挂。
+
+### A0.5. 一图流 / 长图文章补文字（脚本，命中才跑）
+
+公众号「一图流」文章正文只有几行字、信息全在长图里，抓完没有可拆点的文字。先跑：
+
+```bash
+python3 $SKILL_DIR/scripts/article_ocr.py --source $OUT/source          # 加 --dry-run 只看会处理哪些图
+```
+
+- 触发条件（命中任一才跑，并打印原因）：正文有效字数 < `--chars-threshold`（默认 600）且图片 ≥3 张；存在高 > `--min-height`（默认 1600）的竖长图；存在「前后都没有正文」的孤立图片。不命中时直接退出，不生成文件。
+- 复用 `weread_ocr.py` 的 macOS Vision 封装（不重复实现），跳过 <10KB 的小图（头像 / 二维码 / 分隔条）；产出 `source/<标题>-OCR补充.md`（保留图片引用，文字标「待人工校对」）与 `source/ocr-report.json`。
+- **OCR 文本不是原文**：据此写的事实条目在 `plan/claims.json` 标 `status: "ocr"`，引用前必须对照原图；解读稿注明出处为 OCR。
+- 没有 `swiftc` / 非 macOS 时打印降级提示并以退出码 3 结束（改用 Read 打开图人工读，或走外部 OCR 技能），**不静默失败**。
 
 ### A1. 摄取（脚本）
 
@@ -126,6 +144,32 @@ python3 $SKILL_DIR/scripts/plan_cards.py split \
 
 `part-XX.md` 就是你写卡的唯一依据：**只许用里面给出的原文**，不得引入外部知识。
 
+### A2.5 解读层（文章 / 公众号要「解读」时必跑；纯拆点可跳过）
+
+用户要的是「解读这篇文章」而不只是拆点时走这里。完整口径在 **`references/article-interpretation.md`**，执行前读一遍。
+
+```bash
+python3 $SKILL_DIR/scripts/article_init.py \
+  --chunks $OUT/ingest/chunks.json --source $OUT/source --out $OUT [--title "<标题>"] [--heading-level 2]
+```
+
+产出（已存在的文件默认保留，`--force` 才重写；`使用说明.md` 永不覆盖）：
+
+| 文件 | 内容 |
+|---|---|
+| `notes/解读-<标题>.md` | 一页解读稿骨架（十块）：元信息条 / 一句话主张 / 作者在反对什么 / 论证骨架 / 关键概念表 / 前提假设与边界 / 事实清单摘要 / 我的反驳与疑问 / 可行动清单 / 小节索引 |
+| `notes/精读-<序号> <小节>.md` | 每小节一份（小节 >8 时按字数聚合成 ≤8 份，避免碎文件） |
+| `plan/claims.candidates.json` | 事实候选：数字+单位 / 年份 / 「据…显示」/ 成对引号长句 / 外链，每条带 `chunk_id`，`status` 一律 `unverified` |
+| `plan/concepts.candidates.json` | 术语候选（书名号 / 引号 / 英文大写词 / 「所谓 X」「X 是指」）+ `chunk_id` |
+| `plan/claims.json` / `plan/concepts.json` | 空清单 + 字段说明；由你裁剪候选后填状态与定义 |
+
+- **脚本只填事实线索**（元信息、小节名、字数、预估卡量、候选片段），判断一律留 `> 待确认`；写不出「一句话主张」就回读原文，不要用小节摘要凑。
+- **事实核查不联网**：状态只有 `unverified`（原文声称·未核实）/ `self_contradict`（原文内部矛盾）/ `suspect`（存疑）/ `ocr`（OCR 待校对），**没有「已核实」这一档**；解读稿必须写明「未做外部核实」。
+- `self_contradict` / `suspect` / `ocr` 的条目必须被处理：要么有卡引用它的 id，要么在 `addressed_in` 写清解读稿哪一节交代了它（否则 `check_cards` 报 `claim_unaddressed`）。
+- 概念表做**单篇内对齐**（`obsidian_page` 填本次产出的概念页名）；不读用户既有 vault / Anki 库做跨篇查重。
+- **解读不覆盖拆点**：拆点仍只许用 `part-XX.md` 的原文；你的判断落成 `layer=read/mine` 的独立卡或解读稿段落，**不得把作者原话改写成自己的判断**。
+- 交付是**解读稿 + 卡片双交付**：解读稿与精读随 apkg / 卡片总表一起给用户，别只交卡。
+
 ### A3. 写 atoms（你来做，按批）
 
 把 `atoms/part-01.json` 写回同目录，遵守 `references/note-methods.md` 的三条支柱：
@@ -134,6 +178,7 @@ python3 $SKILL_DIR/scripts/plan_cards.py split \
 - **线索化**：正面是能回答的问句（不是话题名）；背面 2–4 条可勾选判据。
 - **可判据化**：数字、术语、命令必须能在原文找到；禁止「注意规范」「详见原文」。
 - 一张卡综合了两个小节时，atoms 里写 `"chunks": ["…-0004","…-0005"]`，让 grounding 同时查这两块；只写 `chunk_id` 会把另一块的数字误判为「原文找不到」。
+- **文章解读层的四个字段**（A2.5 跑过就写）：`"layer": "source|read|mine"`（原文 / 我的转述 / 我的判断）、`"kpoint"`（`claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码）、`"claim": "C01"`（指向 `plan/claims.json`）、`"image_origin": "web|self"`。`merge` 会原样透传进 `cards.json`；不写这些字段的旧 atoms 产出与改动前逐字段一致。
 
 七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
 
@@ -212,6 +257,16 @@ atoms 也可逐卡覆盖归属：`"deck": "父::指定子牌组全名"`（最高
 ```bash
 python3 $SKILL_DIR/scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
 ```
+
+**文章解读层（A2.5 跑过）用 article 档**：
+
+```bash
+python3 $SKILL_DIR/scripts/check_cards.py --cards $OUT/gen/cards.json \
+  --chunks $OUT/ingest/chunks.json --profile article \
+  --quote-source $OUT/source --claims $OUT/plan/claims.json --web-media-root $OUT/source/media
+```
+
+article 档在十项之外另查：配图比例 20–45%、术语 grounding 放宽（同 book）、**缺 `layer` 是硬错误**、`kpoint_missing` / `kpoint_invalid`、`kpoint_structure`（全篇缺主张卡或缺前提假设 / 边界卡 → 摘抄式解读）、`layer_ratio_low`（转述 + 我的判断 <15%）、`claim_unknown`（硬错误，id 不在清单）、`claim_unmarked`（卡背有数字却没标 claim）、`claim_status_invalid`（状态不在四种之内——本流程没有「已核实」）、`claim_unaddressed`（矛盾 / 存疑 / OCR 条目没被处理）、`image_origin_web_missing`（`image_origin=web` 的图不在原文媒体目录）。结果 JSON 多 `kpoints` / `layers` / `claims` 三段。**新参数与 article 档不传时，行为与旧版完全一致**，历史包不受影响。
 
 查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。多子牌组时另查：卡级 `deck` 必须在顶层 `decks` 清单或等于父牌组（`deck_not_declared`，硬错误）、子牌组建议 `::` 分层；总量 ≥20 时某子牌组仅 1–3 张给 `subdeck_too_fragmented` 警告（建议并回上一级，不阻断）。结果里的 `decks.cards_by_deck` 是各牌组张数（父级无 `deck` 字段的卡计入父名）。代码解读轨道可加 `--code-root <工程根> --code-map gen/code-map.json`：校验卡 `source`/`refs` 里的代码文件真实存在（`code_source_missing`、行号越界 `code_line_out_of_range`，均为警告），并按模块统计溯源卡数，对建议覆盖却 0 卡的模块报 `module_no_cards`；结果在 `code` 字段。`problems` 非空即退出码 1，修完再跑。
 
@@ -452,6 +507,7 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
 - **答案里的编号按序号一行一条**：`card_format.normalize_answer()` 把 `①…；②…；③…` 拆成 `.enum-item`（编号用 `.enum-mark` 着色），编号后的总结句落到 `.enum-tail`；已是 `<ul>/<li>` 的答案保持原样但统一左对齐。
 - **配图靠左**：`.figure` 左对齐；`cloze` 卡的 `image` 渲染到 `Extra`（答案面），其他题型渲染到正面。
 - **手机阅读不横向溢出**（`_align.css` 全局，五套样式共用）：长 URL/英文串 `overflow-wrap:anywhere` 自动断行；宽表格与代码块在卡内横向滑动（`display:block;overflow-x:auto`），不把整页撑宽、不把字号压成蚂蚁；图片/视频/ SVG 不超过卡宽，超宽截图可横滑查看；点图放大上限提到 `96vw/92vh`（密字截图尽量占满屏）；`≤480px` 时按刘海/手势条加 `env(safe-area-inset-*)` 安全区、表格字号与内边距收紧。预览 HTML 同样带 viewport 与手机头部（搜索框 16px 防 iOS 自动放大）。
+- **代码示例卡**（`type: code` + `code`/`code_ref`/`code_notes`）：`card_format.render_code_block()` 统一渲染带行号的 `pre.code`（行号槽 sticky、长行横滑、`⋮` 标省略），注释渲染到答案面 `.codenotes`；一卡 ≤18 行、单行 ≤72 字符、`code_ref` 必须能在源码逐字命中（`check_cards` 拦 `code_snippet_mismatch`）。写法见 `references/code-cards.md`。
 - 换样式只换 CSS 与模板，这套规范始终拼在末尾，不会被五套样式覆盖；不要在字段里再手写 `text-align` / `align="center"`。
 
 ## 轨道 D：代码工程解读 → 解读笔记 + Anki
@@ -477,6 +533,15 @@ python3 $SKILL_DIR/scripts/interpret_init.py --root /path/to/repo --theme "<主�
 # 2.5) 目录结构图：重点模块展开两层，节点 ≤12
 python3 $SKILL_DIR/scripts/tree_diagram.py --from-dir /path/to/repo --depth 2 \
   --expand "模块A,模块B" --out <主题目录>/figs/目录结构.png --mermaid
+
+# 2.6) 代码架构 / UML / 逻辑图（读码后按维度选 2–3 张，spec 从 tests/code_diagram/specs 改写）
+#     code-map.json 的 symbols/relations 给类图候选，apis/entities 给时序/ER 线索（正则启发，需复核）
+python3 $SKILL_DIR/scripts/code_diagram.py --spec <主题目录>/figs/arch.json \
+  --out <主题目录>/figs/架构.png
+python3 $SKILL_DIR/scripts/code_diagram.py --spec <主题目录>/figs/seq.json \
+  --out <主题目录>/figs/下单时序.png --attach <主题目录>/gen/cards.json \
+  --cards 4,8 --caption "看同步调用、返回与事务边界"
+#     六类：architecture/class/sequence/flow/er/state；选型与字段见 references/code-diagrams.md
 
 # 3) 沿 Controller→Service→Mapper、前端路由→API 读码，补「解读笔记/」，结论带 file:line；
 #    环境/调试/部署/测试四段要给可执行命令与成功标志，不能只写概念；
@@ -504,8 +569,60 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards <主题目录>/gen/cards.json 
 - 生命周期四段（环境/调试/部署/测试）优先写**判断方法与可复现命令**；具体端口、版本要标出处，换环境会漂。
 - 每个关键结论/卡背面标代码出处；`source` 可写 `相对路径:行号`，`refs` 可给 `{path,line_start,line_end,symbol}`，merge 会透传进 `cards.json`。
 - 大仓一期只做 3–6 个核心模块、45–80 张卡；每模块 12–20 张，过小模块并入总览。
+- **代码图按维度选、不硬凑**：架构总览用 `architecture`、类族用 `class`、调用链用 `sequence`、分支校验用 `flow`、表关系用 `er`、状态迁移用 `state`；一份模块精讲配 2–3 张即可（架构 + 结构 + 行为），一图最多挂 3 卡。spec 字段与坑表见 `references/code-diagrams.md`，样例在 `tests/code_diagram/specs/`。`code_scan` 的 `symbols/relations` 只是类图候选，字段类型与业务含义必须读码确认。
 - 产物默认落 `<代码根>/anki/<主题>/`；在 anki 笔记仓库内则落 `10-牌组/<分类>/`（业务承接默认 `06-业务与解决方案`），并写 `使用说明.md`（结构、口径、学习顺序、更新命令）。
 - 新专题用 `python3 $SKILL_DIR/scripts/id_alloc.py --root <牌组根> [--subs N]` 分配/校验 deck_id 段，避免复制旧 `deck.json` 撞号；该脚本只读不改。
+
+## 轨道 E：技能工程解读 → 解读笔记 + Anki
+
+给的是 **skills 仓库 / 技能平台 / Agent 方法库**（根下有 `skills/*/SKILL.md`，可能还有 `commands/agents/rules/knowledge/scripts/bin/`），诉求是「解读这套技能工程、盘点技能包、讲清安装与路由、出 Anki」时走这里。完整方法论（E0–E7）在 **`references/skill-interpretation.md`**，执行前读一遍。与轨道 D 的分工：业务代码怎么跑用 D；AI 工作方法怎么被组织、安装、路由、约束、演进用 E。
+
+最小流程：
+
+```bash
+# 1) 侦察：技能清单/frontmatter/包漂移/CLI 双实现/IDE 目标/供应链风险
+python3 $SKILL_DIR/scripts/skill_scan.py --root /path/to/skill-repo \
+  --theme "<主题>" --out <主题目录>/gen
+#    产物：gen/skill-map.json（机器可读）+ skill-map.md（人读总表）
+
+# 2) 按六维写解读笔记：定位分层 / 资产结构 / 包与安装 / 生命周期 /
+#    技能规范 / 治理与供应链；数量一律引用 skill-map 的 summary，并写生成时间
+
+# 3) 图：分层架构 + 生命周期/部署/路由（code_diagram 的 architecture/sequence/flow）
+python3 $SKILL_DIR/scripts/code_diagram.py --spec <主题目录>/figs/arch.json \
+  --out <主题目录>/figs/架构分层.png
+python3 $SKILL_DIR/scripts/code_diagram.py --spec <主题目录>/figs/seq.json \
+  --out <主题目录>/figs/安装时序.png --attach <主题目录>/gen/cards.json \
+  --cards 12,15 --caption "看安装脚本删旧目录、复制技能、写状态文件的顺序"
+
+# 4) 笔记 → chunks → atoms → merge，同轨道 D
+python3 $SKILL_DIR/scripts/ingest_source.py --in <主题目录>/解读笔记 --out <主题目录>/ingest
+python3 $SKILL_DIR/scripts/plan_cards.py merge \
+  --chunks <主题目录>/ingest/chunks.json --atoms <主题目录>/plan/atoms/*.json \
+  --out <主题目录> --deck "<父牌组>" --deck-id <id_alloc 分配> \
+  --style paper --subdeck chapter
+```
+
+注意：
+
+- **不要逐技能出卡**。技能超过 40 个时，正文按平台维度出 45–60 张，技能明细放附录表；只给「入口技能 / 生成型技能 / 只读子技能」各一个代表做深卡。
+- `skill_scan` 是正则/启发式：`description_len`、`unlisted_skills`、`risks` 都是线索；写卡前回读 `config/products.yaml`、`scripts/bin/eai-zwbg`、`skills/*/SKILL.md` 确认，禁止把扫描结论直接当事实。
+- 数字卡只留治理含义（如「77 个技能只有 61 个入包」）；不要为「有 5 个命令」单独出卡。所有数量以本次 `skill-map.json` 为准，换版本后重跑，不沿用旧总结。
+- 命令卡写**可执行命令 + 成功标志 + 产物落点**；风险卡写**证据文件:行号 + 影响 + 建议**，不写「存在安全风险」这类空话。
+- 技能名、命令名、配置键保留英文；解释、结论用简体中文。技能工程的「类图」通常不重要，优先架构/时序/流程，不要为凑 UML 画没有信息量的类图。
+
+### D-1 单文件应用（一个 html：样式 + 内联库 + 应用脚本）
+
+演示/单页工程常把 CSS、压缩库（Three.js / ECharts）和应用脚本都塞进一个 `index.html`，目录扫描会得出「0 模块、0 页面」。这类工程加 `--single-file`：
+
+```bash
+python3 $SKILL_DIR/scripts/code_scan.py --root <工程目录> --theme "<主题>" --single-file
+```
+
+- 自动识别 `<style>/<script>` 分区；内联压缩库（库 banner 命中，或「单行极长 + 均行极长」）标 `vendored`，**不计行数、不出卡**——别把压缩库当业务代码讲。
+- 抓 `ROUTES.x = {` / `ROUTES['x-y'] = {` 建页面清单、`const X = {` 建状态/配置对象表、顶层函数与 UI 工具函数清单、`DOMContentLoaded` / `hashchange` 启动钩子。
+- 卡与章节按「分区 → 路由 → 状态 → 组件 → 业务链路」组织：26 个页面不等于 26 张卡，讲注册方式、渲染契约、权限判定，样板链路走通 1–2 条。
+- 这类工程通常零构建、零接口、内存态，六段生命周期改写成：分区 / 依赖与 CDN / 本地打开与调试 / 静态发布 / 烟雾清单 / 二开落点。
 
 ## 轨道 B：已有牌组续写 / 代码精讲（第 6–12 节）
 
@@ -660,6 +777,15 @@ PY
 
 | 现象 | 原因 | 处置 |
 |---|---|---|
+| `meta_missing: 作者,发布时间` | 页面结构变了或非公众号站点，脚本没抓到 | 解读稿写「未获取」，**不要猜**；确实需要时在 md 文件头手工补 `> 作者：…` 再重跑 ingest |
+| atoms 里写了 `layer` / `image_origin`，`cards.json` 里却没有 | 旧版 `merge` 的 `build_card()` 不透传这两个字段 | 已修（1.3.0）：有则透传、无则不写键；确认用的是新版 `plan_cards.py` |
+| 卡片 `source` 里没有原文链接 | 元信息写在文件级 `files[].meta`，旧版只读 `chunk["meta"]` | 已修：merge 改读文件级 meta；抓取头要写 `> 原文地址：…`（不是 `> 来源：…`） |
+| 抓下来的 md 里有一个只有「来源：链接」的碎块 | 旧版文件头用 `> 来源：`，不在 `META_KEYS` 里 | 已修：文件头改用 META_KEYS 键，该行会被 ingest 抽进元信息、不再进正文块 |
+| 一图流 / 长图文章抓完只有图、没有文字 | 信息全在图里 | 跑 A0.5 `article_ocr.py --source $OUT/source`；OCR 文本标「待校对」，事实条目标 `status: ocr` |
+| `article_ocr.py` 退出码 3 | 没有 `swiftc` / 非 macOS | 按提示降级：Read 打开图人工读，或走外部 OCR 技能；不要在没有文字依据时硬拆点 |
+| `--quote-source` 报 `quote_not_verbatim`，但引用其实来自图片 | OCR 文本与原图排版有出入 | 解读稿注明出处为 OCR；引用改短或改成转述 |
+| 推广话术被当成作者主张出了卡 | `promo_signals` 只标记、不自动删 | 看 `source/fetch.json` 的 `promo_signals`，推广段落不出卡；按软文可信度分级处理 |
+| `check_cards --profile article` 报 `layer_missing`（硬错误） | article 档要求每卡标分层 | 补 `layer=source/read/mine`；历史文章包不传 `--profile article` 即保持旧行为 |
 | `no such collation sequence: unicase` | 新版库 `decks` 表用了自定义排序 | 连接后 `create_collation("unicase", ...)`，`anki_profile.py` 已内置 |
 | `User site-packages are disabled` | 该机禁 `pip --user` | 用 `--target`（脚本已自动） |
 | 导入后多出一个 `Default` 牌组 | genanki 固定写入 id=1 | 出包后删该 deck 再压包（`build_apkg.py` 已做） |
@@ -669,7 +795,11 @@ PY
 | 图片显示成破图但 `media.count` 正常 | 两个源文件同名被覆盖，或引用名与包内名不一致 | 脚本已用「哈希前缀-原名」防重名；手改过 `front/back` 就别再手写文件名，重跑脚本 |
 | 图片点不动 / 放不大 | ① 模型模板里没有放大脚本（旧包导入的模型）② 字段里手写了 `<img>` 且被 CSS 裁掉 | 用 `build_apkg.py` 重出包并重导（同 deck+front 只更新字段）；脚本在 `qfmt/afmt` 末尾注入点击放大逻辑，点图全屏、再点/按 Esc 还原 |
 | 想画工程目录/模块/包结构图，手画太乱 | 没有绘图能力 | 用 `scripts/tree_diagram.py --from-dir <根> --depth 2` 自动扫描；要把关键文件写进图里用 `--spec tree.json`；画完 `--attach cards.json --cards 3,7` 直接挂卡 |
-| 结构图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
+| 想画架构图/UML 类图/时序图/流程图/ER/状态机 | 目录树与概念图画不了正式代码结构 | 用 `scripts/code_diagram.py --spec`（type=architecture/class/sequence/flow/er/state），从 `tests/code_diagram/specs/` 改写；`code-map.json` 的 `symbols/relations` 给类图候选；字段见 `references/code-diagrams.md` |
+| 组合/聚合箭头方向画反 | 菱形要在「整体」端 | `code_diagram` 类图把整体写在 `from`、部分写在 `to`；`inherit/implements` 三角指向父/接口 |
+| 时序图消息错位、note 斜穿生命线 | actors id 与 messages 对不上 / note 未同行 | `from/to` 必须是 `actors[].id`（脚本会报错）；note 用 `after` 指消息序号，脚本自动水平挂到该行 |
+| 状态图终态不显示文字 | `kind=end` 的 `label` 留空 | 填 `label` 自动用「◉+粗边框」画法；要纯终止符才留空 |
+| 结构图/代码图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
 | 结构图太宽/太高，手机看不清 | 节点过多或层深 + 横向布局 | 降 `--depth`、拆成 2–3 张（总览/内部/包结构）、或 `--rankdir TB`；节点 >25 一律拆 |
 | 一张结构图挂了 5 张卡 | 图册化，不是记忆卡 | 一图最多 3 卡且问法不同（分几组/这层放什么/改动落哪）；超了就把图拆细 |
 | 配图卡比例过高／过低 | 把原文图全挂上，或一张没挂 | `check_cards.py` 输出 `image.ratio`，默认建议 15–45%（目标 20–35%）；太低用 `weread_figures.py` 从章节截图补裁图，太高按「不看图说不清」砍 |
@@ -929,12 +1059,15 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 
 - 微信读书轨道 C 的双页换算、章节边界判定、页码复核规则、OCR 校对清单与实战数据：`references/weread-workflow.md`
 - 书籍解读方法论（三层结构、六类解读知识点、原文/解读分层、配图策略、失败模式）：`references/weread-interpretation.md`；模板：`templates/解读笔记.md`、`templates/章节精读.md`
+- **文章解读层（A2.5）**：元数据与溯源、可信度分级、六类解读知识点、事实标注口径（不联网）、概念表与单篇内对齐、时效性、配图与 OCR、与轨道 C/D 的边界、失败模式与自查清单：`references/article-interpretation.md`；模板：`templates/文章解读.md`、`templates/文章精读.md`
 - 代码工程解读轨道 D：模式选择、侦察/读码/拆套/溯源/覆盖/维护全流程与命令：`references/code-interpretation.md`
+- 技能工程解读轨道 E：技能清单/frontmatter/包漂移/安装链/IDE 部署/供应链风险与六维写法：`references/skill-interpretation.md`
 - 笔记方法、七类知识点问法、题型规则、原子性自检、正反例：`references/note-methods.md`
 - 支持的格式矩阵、分块规则、文件夹遍历、出处生成、失败处置：`references/ingest-formats.md`
 - 五套样式对照、信息条规格、新增样式的步骤：`styles/README.md`
 - 包结构、schema、字段分隔符、媒体映射：`references/anki-format.md`
 - 仓库分类、完整 ID 台账、模型字段、CSS、历史坑与校验矩阵：`references/repo-mode.md`
 - 工程结构图（目录树/模块分层/包结构）的两种模式、schema、参数、坑表与验图回路：`references/diagram-trees.md`
+- 代码架构/UML/逻辑图（架构/类/时序/流程/ER/状态机）的选型决策、六类 spec 字段、挂卡与坑表：`references/code-diagrams.md`；样例 `tests/code_diagram/specs/`
 - 第一次搭流水线或给技能加能力：先读 `docs/新手从0到1开发指南.md`（最小闭环 → 接线六处 → 兼容红线 → 回归三层）。
 - 只在需要排查包结构、跨平台路径或整理仓库时读对应文件。

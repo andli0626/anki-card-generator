@@ -151,3 +151,100 @@ def normalize_front(front):
     if not front:
         return front
     return re.sub(r"(?i)\s*text-align\s*:\s*center\s*;?", "", str(front))
+
+
+# ---------------------------------------------------------------- 代码示例卡
+
+CODE_HINT = "长行可左右滑动"
+CODE_SKIP_RE = re.compile(r"^\s*(?:⋮|\.\.\.|…)\s*(\d+)?\s*$")
+CODE_REF_RE = re.compile(
+    r"^(?P<path>.*?):(?P<start>\d+)(?:\s*[-–~]\s*(?P<end>\d+))?\s*$")
+
+
+def _esc(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def code_ref_parts(ref):
+    """`path:12-30` → (path, 12, 30)；解析失败返回 (ref, 0, 0)。"""
+    m = CODE_REF_RE.match((ref or "").strip())
+    if not m:
+        return (ref or "").strip(), 0, 0
+    return m.group("path"), int(m.group("start")), int(m.group("end") or 0)
+
+
+def render_code_block(card):
+    """把 `code` 字段渲染成手机可读的代码块（行号 + 横向滑动 + 省略标记）。
+
+    行号起点取 `code_ref` 的起始行；`⋮` / `...` / `⋮3` 这类省略行不加行号，
+    并把后续行号顺延（`⋮3` 表示跳过 3 行）。出包与预览共用，避免两处渲染漂移。
+    """
+    code = str(card.get("code") or "")
+    if not code.strip():
+        return ""
+    ref = str(card.get("code_ref") or "").strip()
+    _, start, _ = code_ref_parts(ref)
+    lang = str(card.get("code_lang") or "").strip()
+    lines = code.replace("\t", "  ").split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    ln = start or 1
+    out = []
+    for raw in lines:
+        s = raw.rstrip()
+        m = CODE_SKIP_RE.match(s)
+        if m:
+            n = int(m.group(1) or 1)
+            out.append('<span class="cl code-skip"><span class="ln">⋮</span>'
+                       '<span class="lc">省略 %d 行</span></span>' % n)
+            ln += n
+            continue
+        out.append('<span class="cl"><span class="ln">%d</span>'
+                   '<span class="lc">%s</span></span>' % (ln, _esc(s) if s.strip() else " "))
+        ln += 1
+    bar = []
+    if lang:
+        bar.append('<span class="cb-lang">%s</span>' % _esc(lang))
+    if ref:
+        bar.append('<span class="cb-ref">%s</span>' % _esc(ref))
+    bar.append('<span class="cb-hint">%s</span>' % CODE_HINT)
+    return ('<div class="codeblock"><div class="codebar">%s</div>'
+            '<pre class="code"><code>%s</code></pre></div>'
+            % ("".join(bar), "".join(out)))
+
+
+def render_code_notes(card):
+    """逐行/逐段注释：`code_notes` 支持 [{"line":6634,"text":"…"}] 或 ["…"]。"""
+    notes = card.get("code_notes") or []
+    if not isinstance(notes, (list, tuple)) or not notes:
+        return ""
+    items = []
+    for n in notes:
+        if isinstance(n, dict):
+            line = n.get("line") or n.get("ln")
+            text = n.get("text") or n.get("note") or ""
+        else:
+            line, text = None, n
+        if not str(text).strip():
+            continue
+        tag = ('<span class="codenote-ln">L%s</span>' % _esc(line)) if line else ""
+        items.append('<div class="codenote">%s<span>%s</span></div>'
+                     % (tag, _esc(text)))
+    if not items:
+        return ""
+    return ('<div class="codenotes"><div class="codenotes-h">逐行注释</div>%s</div>'
+            % "".join(items))
+
+
+def with_code_block(card, front, back):
+    """`type: code` 且带 `code` 字段时：代码块进正面、注释进背面；否则原样返回。"""
+    if (card.get("type") or "qa") != "code":
+        return front, back
+    block = render_code_block(card)
+    if not block:
+        return front, back
+    return front + block, render_code_notes(card) + (back or "")
+

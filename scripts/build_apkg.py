@@ -243,8 +243,14 @@ def load_style(key):
     return card_format.with_align_css(css), qfmt, afmt, meta
 
 
+LAYER_LABEL = {"source": "原文", "read": "转述", "mine": "我的判断"}
+
+
 def meta_html(card, stamp_at, with_source=True):
-    """统一信息条：分类 / 生成时间 / 来源。三段都在，样式只换配色。"""
+    """统一信息条：分类 / 生成时间 / 来源（+ 解读分层）。前三段都在，样式只换配色。
+
+    layer 只在卡上有值时输出：无 layer 的旧卡渲染结果与改动前完全一致。
+    """
     parts = []
     cat = (card.get("category") or "").strip()
     if cat:
@@ -253,6 +259,9 @@ def meta_html(card, stamp_at, with_source=True):
         parts.append('<span class="date">生成：%s</span>' % stamp_at)
     if with_source and card.get("source"):
         parts.append('<span class="src">来源：%s</span>' % card["source"])
+    layer = (card.get("layer") or "").strip()
+    if layer in LAYER_LABEL:
+        parts.append('<span class="layer">%s</span>' % LAYER_LABEL[layer])
     if not parts:
         return ""
     return '<div class="meta">' + "".join(parts) + "</div>"
@@ -338,12 +347,15 @@ def build(cards_path, out_path, tsv_path=None, with_source=True, with_media=True
             guid = text
         else:
             front = card_format.normalize_front(c2.get("front", ""))
+            back_src = c2.get("back", "")
+            # 代码示例卡：真实源码片段进正面、逐行注释进背面（渲染函数与预览共用）
+            front, back_src = card_format.with_code_block(c2, front, back_src)
             if c2.get("image"):
                 if typ == "img":
                     front = front + "<br>"
                 c2["_image"] = c2["image"]
             c2["front"] = '<div class="typetag type-%s">%s</div><div class="q">%s</div>' % (typ, chip, front)
-            c2["back"] = ('<div class="a">%s</div>' % card_format.normalize_answer(c2.get("back", ""))) + meta_html(c2, stamp_at, with_source)
+            c2["back"] = ('<div class="a">%s</div>' % card_format.normalize_answer(back_src)) + meta_html(c2, stamp_at, with_source)
             # guid 必须用「原始 front」：旧包就是这么算的，改成包装后的 HTML
             # 会让整章重导变成 59 张重复卡
             guid = c.get("front") or c2.get("front", "")

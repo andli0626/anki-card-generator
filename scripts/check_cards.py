@@ -25,6 +25,68 @@ EMPTY_WORDS = ["整体良好", "注意规范", "很重要", "详见原文", "如
 NUM = re.compile(r"\d+(?:\.\d+)?")
 IDENT = re.compile(r"[A-Za-z][A-Za-z0-9_.\-]{2,}")
 STOP_IDENT = {"the", "and", "for", "with", "this", "that", "www", "http", "https", "html", "css", "json"}
+# 知识点类型：六类解读知识点 + 七类技术知识点（article 档下必填）
+KPOINTS = {"claim", "chain", "concept", "case", "premise", "bound",
+           "def", "mech", "cmp", "flow", "num", "pit", "code"}
+# 事实清单状态：只标注、不联网核实，所以没有「已核实」这一档
+CLAIM_STATUSES = {"unverified", "self_contradict", "suspect", "ocr"}
+CLAIM_STATUS_LABEL = {"unverified": "原文声称·未核实", "self_contradict": "原文内部矛盾",
+                      "suspect": "存疑", "ocr": "OCR 待校对"}
+CLAIM_NEEDS_ADDRESS = {"self_contradict", "suspect", "ocr"}
+
+# ---- 代码示例卡（type=code + code 字段）：手机可读与真实性闸门 ----
+CODE_MAX_LINES = 18          # 一屏上限
+CODE_MAX_WIDTH = 72          # 单行字符上限，超过就要横向拖很久
+CODE_SKIP_RE = re.compile(r"^\s*(?:⋮|\.\.\.|…)\s*(\d+)?\s*$")
+CODE_REF_RE = re.compile(
+    r"^(?P<path>.*?):(?P<start>\d+)(?:\s*[-–~]\s*(?P<end>\d+))?\s*$")
+
+
+def code_ref_parts(ref):
+    m = CODE_REF_RE.match((ref or "").strip())
+    if not m:
+        return (ref or "").strip(), 0, 0
+    return m.group("path"), int(m.group("start")), int(m.group("end") or 0)
+
+
+def snippet_lines(code):
+    """去掉空行与省略行后的真实代码行（用于逐字比对）。"""
+    out = []
+    for raw in str(code or "").replace("\t", "  ").split("\n"):
+        if not raw.strip() or CODE_SKIP_RE.match(raw):
+            continue
+        out.append(raw.strip())
+    return out
+
+
+def verify_snippet(code, src_lines, start, end=0):
+    """在源码 start..end 行内按序找卡里的每个代码行（忽略缩进与首尾空白）。
+
+    返回 (ok, detail)：detail 里带第一个对不上的行号与最接近的源码行，方便按内容重新定位。
+    """
+    need = snippet_lines(code)
+    if not need:
+        return True, ""
+    lo = max(0, start - 1)
+    hi = min(len(src_lines), (end or (start + len(need) + 20)) )
+    window = [ln.strip() for ln in src_lines[lo:hi]]
+    i = 0
+    for k, want in enumerate(need):
+        found = -1
+        for j in range(i, len(window)):
+            if window[j] == want:
+                found = j
+                i = j + 1
+                break
+        if found < 0:
+            near, best = "", 0.0
+            for j, cand in enumerate(window):
+                r = SequenceMatcher(None, want, cand).ratio()
+                if r > best:
+                    best, near = r, cand
+            return False, ("第 %d 个代码行在 %d–%d 行内找不到：`%s`；最接近（%.0f%%）是 `%s`"
+                           % (k + 1, lo + 1, hi, want[:50], best * 100, near[:50]))
+    return True, ""
 
 
 def plain(s):
@@ -120,16 +182,24 @@ def main():
                     help="配图卡比例下限，低于则告警（技术/教材类章节建议 0.15–0.40）")
     ap.add_argument("--max-image-ratio", type=float, default=0.45,
                     help="配图卡比例上限，高于则告警（超过就成图册）")
-    ap.add_argument("--profile", choices=["tech", "book"], default="tech",
-                    help="tech=技术/教材（15–45%%）；book=书籍解读（20–50%%）")
+    ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
+                    help="tech=技术/教材（15–45%%）；book=书籍解读（20–50%%）；"
+                         "article=文章解读（20–45%%，layer 必填、查知识点类型与事实标注）")
     ap.add_argument("--quote-source", dest="quote_source", default=None,
                     help="原文路径（md/txt 目录或 chunks.json）：校验卡内引用是否逐字可查")
+    ap.add_argument("--claims", default=None,
+                    help="plan/claims.json：校验卡上的 claim id 与事实清单状态（不给则不查）")
+    ap.add_argument("--web-media-root", dest="web_media_root", default=None,
+                    help="文章原文媒体目录（如 source/media）：校验 image_origin=web 的图确实来自原文")
     ap.add_argument("--figure-map", dest="figure_map", default=None,
                     help="figs/figure-map.json：校验 image_origin=book 的图确有来源")
     ap.add_argument("--code-root", dest="code_root", default=None,
                     help="代码工程根目录；给了就校验 source/refs 里的文件路径是否存在")
     ap.add_argument("--code-map", dest="code_map", default=None,
                     help="code_scan.py 产出的 code-map.json；给了就做模块覆盖检查")
+    ap.add_argument("--no-code-snippet-check", dest="no_code_snippet_check",
+                    action="store_true",
+                    help="跳过代码示例卡的片段比对（默认开启：code 字段必须能在 code_ref 行区间逐字命中）")
     args = ap.parse_args()
 
     if args.profile == "book":
@@ -138,6 +208,17 @@ def main():
             args.min_image_ratio = 0.20
         if args.max_image_ratio == 0.45:
             args.max_image_ratio = 0.50
+    elif args.profile == "article":
+        # 文章解读：原文配图（web）+ 自绘结构图，比例区间 20–45%
+        if args.min_image_ratio == 0.15:
+            args.min_image_ratio = 0.20
+        if args.max_image_ratio == 0.45:
+            args.max_image_ratio = 0.45
+    is_article = args.profile == "article"
+    web_media_root = os.path.abspath(os.path.expanduser(args.web_media_root)) if args.web_media_root else None
+    if web_media_root and not os.path.isdir(web_media_root):
+        print("提示：--web-media-root 不存在：%s（跳过 web 配图溯源）" % web_media_root, file=sys.stderr)
+        web_media_root = None
 
     quote_text, quote_path = (None, None)
     if args.quote_source:
@@ -164,6 +245,20 @@ def main():
     cards = cfg.get("cards") or []
     problems, warnings = [], []
 
+    # 事实清单（可选）：article 档用它校验 claim id、状态与「是否被处理」
+    claims, claim_by_id, claims_path = [], {}, None
+    if args.claims:
+        claims_path = args.claims
+        try:
+            raw_claims = json.load(open(args.claims, encoding="utf-8"))
+            claims = raw_claims.get("claims") if isinstance(raw_claims, dict) else raw_claims
+            claims = [x for x in (claims or []) if isinstance(x, dict)]
+            claim_by_id = {str(x.get("id")): x for x in claims if x.get("id")}
+        except (ValueError, OSError) as e:
+            warnings.append({"code": "claims_unreadable", "card": "-",
+                             "msg": "claims 清单读不出来（%s）：%s" % (args.claims, e)})
+            claims, claim_by_id, claims_path = [], {}, None
+
     # 代码解读模式：根目录与 code-map（未显式指定时在 cards 同目录/上级 gen 找）
     code_root = os.path.abspath(os.path.expanduser(args.code_root)) if args.code_root else None
     code_map = None
@@ -186,6 +281,9 @@ def main():
                          "msg": "--code-root 目录不存在：%s（跳过文件溯源）" % code_root})
         code_root = None
     file_line_cache = {}
+    file_text_cache = {}
+    code_stats = {"code_cards": 0, "snippet_checked": 0, "snippet_failed": 0,
+                  "avg_lines": 0, "_lines": 0}
 
     def bad(code, kid, msg):
         problems.append({"code": code, "card": kid, "msg": msg})
@@ -219,6 +317,9 @@ def main():
     quote_cards = 0
     image_origins = {}
     image_use = {}
+    kpoints = {}
+    layer_counts = {}
+    claim_refs = set()
     for i, c in enumerate(cards, 1):
         kid = c.get("kid") or "K-%04d" % i
         typ = c.get("type") or "qa"
@@ -278,6 +379,71 @@ def main():
                      "来源文件在代码工程中找不到：%s（若来源是文档/网页可忽略，或去掉 --code-root）"
                      % "、".join(missing[:3]))
 
+        # ---- 代码示例卡：手机可读上限 + 片段逐字命中 + 不摘压缩库 ----
+        snippet = str(c.get("code") or "")
+        if snippet.strip() and not args.no_code_snippet_check:
+            code_stats["code_cards"] += 1
+            body_lines = snippet.replace("\t", "  ").split("\n")
+            real_lines = [ln for ln in body_lines if ln.strip() and not CODE_SKIP_RE.match(ln)]
+            code_stats["_lines"] += len(real_lines)
+            if len(real_lines) > CODE_MAX_LINES:
+                warn("code_snippet_too_long", kid,
+                     "代码片段 %d 行，超过手机一屏上限 %d 行；切成两张卡或只留关键段"
+                     % (len(real_lines), CODE_MAX_LINES))
+            wide = [ln for ln in real_lines if len(ln) > CODE_MAX_WIDTH]
+            if wide:
+                warn("code_line_too_wide", kid,
+                     "有 %d 行超过 %d 字符（最长 %d）；手机上要横向拖很久"
+                     % (len(wide), CODE_MAX_WIDTH, max(len(x) for x in wide)))
+            if not (c.get("code_notes") or []):
+                warn("code_card_no_note", kid,
+                     "有代码段但没有 code_notes：退化成截图式卡，补 2–5 条逐行注释")
+            ref = str(c.get("code_ref") or "").strip()
+            path, s0, e0 = code_ref_parts(ref)
+            if not s0:
+                bad("code_ref_missing", kid,
+                    "type=code 带代码片段时必须写 code_ref（如 `src/a.js:120-135`）")
+            elif not code_root:
+                pass  # 没给代码根就没法比对，只做结构检查
+            else:
+                full = os.path.join(code_root, path)
+                if not os.path.isfile(full):
+                    warn("code_source_missing", kid,
+                         "code_ref 指向的文件不存在：%s（相对 --code-root）" % path)
+                else:
+                    try:
+                        if path not in file_text_cache:
+                            with open(full, encoding="utf-8", errors="ignore") as fh:
+                                file_text_cache[path] = fh.read().splitlines()
+                        src_lines = file_text_cache[path]
+                    except OSError:
+                        src_lines = []
+                    if src_lines:
+                        if e0 and e0 > len(src_lines):
+                            warn("code_line_out_of_range", kid,
+                                 "%s 只有 %d 行，code_ref 却写到第 %d 行"
+                                 % (path, len(src_lines), e0))
+                        else:
+                            ok, detail = verify_snippet(snippet, src_lines, s0, e0)
+                            code_stats["snippet_checked"] += 1
+                            if not ok:
+                                code_stats["snippet_failed"] += 1
+                                bad("code_snippet_mismatch", kid,
+                                    "代码片段与源码 %s:%d 起的内容对不上——%s"
+                                    % (path, s0, detail))
+                        if code_map:
+                            sf = code_map.get("single_file") or {}
+                            end = e0 or (s0 + len(real_lines))
+                            for v in sf.get("vendored") or []:
+                                vs, ve = v.get("start_line"), v.get("end_line")
+                                if sf.get("file") != path or not vs or not ve:
+                                    continue
+                                if s0 <= ve and end >= vs:
+                                    bad("code_vendored_excerpt", kid,
+                                        "片段落在内联第三方库区间 %d–%d（%s）：压缩库不能当业务代码讲"
+                                        % (vs, ve, v.get("reason", "")))
+                                    break
+
         img = c.get("image")
         if img:
             image_use.setdefault(os.path.normpath(img), []).append(kid)
@@ -308,6 +474,19 @@ def main():
                 if os.path.basename(img) not in figure_names:
                     warn("image_not_in_figure_map", kid,
                          "image_origin=book 但 figure-map.json 里没有这张图：%s" % img)
+            elif origin == "web" and web_media_root:
+                base_name = os.path.basename(img)
+                # ingest 会把媒体改名为「文档key-原名」，所以除了全名相等，
+                # 还接受「原文名是 basename 的后缀」（如 …-03.jpg ← 03.jpg）
+                try:
+                    names = os.listdir(web_media_root)
+                except OSError:
+                    names = []
+                hit = base_name in names or any(base_name.endswith("-" + n) for n in names)
+                if not hit:
+                    warn("image_origin_web_missing", kid,
+                         "image_origin=web 但原文媒体目录里没有这张图：%s（已查 %s）"
+                         % (img, web_media_root))
         else:
             if c.get("image_origin"):
                 warn("image_origin_without_image", kid, "写了 image_origin 却没有 image")
@@ -368,9 +547,45 @@ def main():
             warn("layer_invalid", kid, "layer=%s 不在 source/read/mine" % layer)
         elif not layer:
             hits = [w for w in EVAL_WORDS if w in joined]
-            if hits:
+            if is_article:
+                bad("layer_missing", kid,
+                    "article 档要求每张卡标 layer=source/read/mine（原文/我的转述/我的判断）")
+            elif hits:
                 warn("layer_missing", kid, "背面有评价性措辞（%s），请标 layer=source/read/mine"
                      % "、".join(hits[:3]))
+        if layer:
+            layer_counts[layer] = layer_counts.get(layer, 0) + 1
+
+        # 知识点类型：article 档下必填，并用于「是否只做了摘抄」的结构检查
+        kp = c.get("kpoint")
+        if kp:
+            kpoints[kp] = kpoints.get(kp, 0) + 1
+            if kp not in KPOINTS:
+                warn("kpoint_invalid", kid, "kpoint=%s 不在允许集合 %s"
+                     % (kp, "/".join(sorted(KPOINTS))))
+        elif is_article:
+            warn("kpoint_missing", kid,
+                 "article 档建议标 kpoint（主张 claim/论证链 chain/概念 concept/案例 case/"
+                 "前提假设 premise/边界 bound 等）")
+
+        # 事实标注：卡上的 claim id 必须能在清单里找到
+        cid_claim = c.get("claim")
+        if cid_claim:
+            claim_refs.add(str(cid_claim))
+            if claims_path and str(cid_claim) not in claim_by_id:
+                bad("claim_unknown", kid, "claim=%s 不在 %s" % (cid_claim, claims_path))
+        elif claims_path and re.search(r"\d", joined):
+            # 卡背有数字/统计却没标事实条目：看清单里有没有能对上的数字
+            nums = set(NUM.findall(plain(joined)))
+            matched = False
+            for cl in claims:
+                if nums and nums & set(NUM.findall(str(cl.get("text") or ""))):
+                    matched = True
+                    break
+            if not matched:
+                warn("claim_unmarked", kid,
+                     "卡背含数字/统计但没标 claim，事实清单里也找不到对应条目：%s"
+                     % "、".join(sorted(nums)[:4]))
 
         # 直接引用：逐字可查 + 长度上限（每卡 ≤1 处、≤80 字为写作口径）
         quotes = extract_quotes((c.get("front") or "") + (c.get("back") or "") + (c.get("extra") or ""))
@@ -413,9 +628,9 @@ def main():
                 missing = [n for n in NUM.findall(back_n) if n not in src_n]
                 if missing:
                     warn("ungrounded_number", kid, "数字 %s 在原文找不到" % ", ".join(missing[:5]))
-                # 书籍解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
+                # 书籍/文章解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
                 # 技术/教材 profile 才做术语落地检查。
-                if getattr(args, "profile", "tech") != "book":
+                if getattr(args, "profile", "tech") not in ("book", "article"):
                     idents = [w for w in IDENT.findall(back_text) if w.lower() not in STOP_IDENT]
                     miss2 = [w for w in idents if w not in src]
                     if len(miss2) >= 2:
@@ -443,6 +658,37 @@ def main():
                 warn("subdeck_too_fragmented", dname,
                      "子牌组仅 %d 张卡（<4），考虑并入上一级，避免牌组过碎" % dcnt)
 
+    # ---- 事实清单（可选）与 article 档的解读结构检查 ----
+    claims_result = None
+    if claims_path:
+        status_counts = {}
+        for cl in claims:
+            st = str(cl.get("status") or "")
+            status_counts[st] = status_counts.get(st, 0) + 1
+            if st not in CLAIM_STATUSES:
+                warn("claim_status_invalid", str(cl.get("id") or "-"),
+                     "status=%s 不在 %s（本流程不联网核实，没有「已核实」这一档）"
+                     % (st, "/".join(sorted(CLAIM_STATUSES))))
+            elif st in CLAIM_NEEDS_ADDRESS:
+                addressed = str(cl.get("addressed_in") or "").strip() or (str(cl.get("id")) in claim_refs)
+                if not addressed:
+                    warn("claim_unaddressed", str(cl.get("id") or "-"),
+                         "状态为「%s」的事实条目既没有卡引用，也没写 addressed_in"
+                         "（解读稿哪一节交代了它）" % CLAIM_STATUS_LABEL.get(st, st))
+        claims_result = {"path": claims_path, "total": len(claims),
+                         "by_status": status_counts, "referenced_by_cards": len(claim_refs)}
+    if is_article and cards:
+        if not kpoints.get("claim"):
+            warn("kpoint_structure", "-",
+                 "全篇没有 kpoint=claim（主张）类卡：只做了摘抄，解读不成立")
+        if not (kpoints.get("premise") or kpoints.get("bound")):
+            warn("kpoint_structure", "-",
+                 "全篇没有 kpoint=premise/bound（前提假设/边界）类卡：缺「作者默认了什么、边界在哪」")
+        own = layer_counts.get("read", 0) + layer_counts.get("mine", 0)
+        if own / max(1, len(cards)) < 0.15:
+            warn("layer_ratio_low", "-",
+                 "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
+
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
               "profile": args.profile,
@@ -454,6 +700,9 @@ def main():
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,
               "ok": not problems}
+    result["kpoints"] = kpoints
+    result["layers"] = layer_counts
+    result["claims"] = claims_result
     # 配图比例：太低说明把原文里的流程图/表格/代码块漏挂了；太高就是图册
     img_cards = sum(1 for c in cards if c.get("image"))
     img_ratio = round(img_cards / max(1, len(cards)), 3)
@@ -526,6 +775,43 @@ def main():
         code_result = {"root": code_root, "map": cm_path or args.code_map,
                        "cards_with_existing_code_ref": code_ref_cards,
                        "modules": coverage_mods}
+
+    # 单文件应用：每个应用脚本分区至少被一张卡溯源到，避免整段漏读
+    sf_map = (code_map or {}).get("single_file") or {}
+    if sf_map.get("sections"):
+        spans = []
+        for c in cards:
+            for r in (c.get("refs") or []):
+                if isinstance(r, dict) and r.get("line_start"):
+                    spans.append((int(r["line_start"]), int(r.get("line_end") or r["line_start"])))
+            _, cs, ce = code_ref_parts(c.get("code_ref"))
+            if cs:
+                spans.append((cs, ce or cs))
+        uncovered = []
+        for sec in sf_map["sections"]:
+            if sec.get("kind") != "app" or (sec.get("nonempty") or 0) < 100:
+                continue
+            hit = any(s0 <= sec["end_line"] and (e0 or s0) >= sec["start_line"] for s0, e0 in spans)
+            if not hit:
+                uncovered.append("%d–%d" % (sec["start_line"], sec["end_line"]))
+        if uncovered:
+            warn("single_file_section_uncovered", "-",
+                 "这些应用脚本分区没有任何卡溯源：%s（本期不读就在阅读计划里标注范围）"
+                 % "、".join(uncovered))
+
+    # 代码示例卡统计：即使没给 code-map 也输出，便于判断「代码卡配额」是否达标
+    n_code = code_stats["code_cards"] or 1
+    snippet_stats = dict(code_stats)
+    snippet_stats.pop("_lines", None)
+    snippet_stats["avg_lines"] = round(code_stats["_lines"] / float(n_code), 1)
+    snippet_stats["ratio"] = round(100.0 * code_stats["code_cards"] / max(1, len(cards)), 1)
+    if code_result is None:
+        code_result = {"root": code_root}
+    code_result["code_cards"] = snippet_stats
+    if code_stats["code_cards"] and snippet_stats["ratio"] < 8:
+        warnings.append({"code": "code_card_low_ratio", "card": "-",
+                         "msg": "代码卡只占 %.1f%%；技术精讲类建议 12%%–25%%（8–12 张/60 张）"
+                                % snippet_stats["ratio"]})
 
     result["code"] = code_result
 

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8">
+<title>单文件应用夹具</title>
+<script src="https://example.com/tailwind.js"></script>
+<script>
+tailwind.config = { darkMode: 'class', theme: { extend: { colors: { primary: 'hsl(199 100% 50%)' } } } };
+</script>
+<style>
+.card { color: #333; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>/* Three.js r146 — The MIT License */
+!function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):e((t="undefined"!=typeof globalThis?globalThis:t||self).THREE={})}(this,(function(t){"use strict";const e="146";t.REVISION=e}));
+</script>
+<script>
+const S = { role:'admin', route:'dashboard', logged:false, items:[] };
+const CONF = {
+  title: '演示',
+  theme: 'dark',
+  pages: 3,
+};
+const ICON = { home:'H', bell:'B' };
+const IMG = "data:image/png;base64,AAAA__LONG_LINE_PLACEHOLDER__";
+ROUTES.dashboard = {
+  render() { return panel('概览', kpi('设备', 12, '台')); }
+};
+ROUTES['device-list'] = {
+  render() { return table(['名称'], [['A']]); }
+};
+function render() {
+  if (!S.logged) return;
+  if (!can(S.route)) S.route = 'dashboard';
+  $('#app').innerHTML = ROUTES[S.route].render();
+  renderShell();
+}
+const chip = (k, t) => `<span class="chip ${k}">${t}</span>`;
+const can = key => key === 'dashboard';
+function renderShell() { $('#title').textContent = CONF.title; }
+document.addEventListener('DOMContentLoaded', () => render());
+window.addEventListener('hashchange', () => render());
+</script>
+</body>
+</html>

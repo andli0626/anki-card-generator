@@ -75,6 +75,18 @@ img.zoomed {
 #imgzoom-mask { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 16, 28, .78); z-index: 60; }
 #imgzoom-mask.on { display: block; }
 
+/* ---------- 解读分层徽标（原文 / 转述 / 我的判断） ----------
+   与分类/时间/来源同层级、弱化处理，不抢题干视觉；卡上没有 layer 时不渲染。 */
+.meta .layer {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #6b7787;
+}
+
 /* ---------- 手机阅读适配（五套样式共用；不改变桌面端观感） ---------- */
 /* 长 URL/英文串在任意字符处可断，不撑破卡面；中文仍按正常规则换行 */
 .card, .q, .front, .a, .back, .cloze, .meta, .enum-item, .enum-tail {
@@ -102,6 +114,52 @@ img.zoomed {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+/* ---------- 代码示例卡：行号槽 + 横向滑动 + 逐行注释（五套样式共用结构） ---------- */
+/* 预览里问题文字包在 span 中；代码块是块级元素，内联包裹会按 min-content 撑破卡宽 */
+.q > span:not(.idx) { display: block; min-width: 0; }
+
+.codeblock { margin: 8px 0 2px; max-width: 100%; min-width: 0; overflow: hidden; }
+.codebar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline;
+  font-size: 11px; line-height: 1.4; opacity: .72; margin-bottom: 4px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.codebar > span { min-width: 0; overflow-wrap: anywhere; }
+.codebar .cb-lang { text-transform: uppercase; letter-spacing: .04em; }
+.codebar .cb-ref { overflow-wrap: anywhere; }
+.codebar .cb-hint { margin-left: auto; opacity: .8; flex: 0 0 auto; }
+/* 单卡最多 18 行（校验器盯着），超过 62vh 在块内纵向滚动，不把整页拉长 */
+pre.code {
+  max-height: 62vh; overflow: auto; -webkit-overflow-scrolling: touch;
+  font-size: 12px; line-height: 1.55; tab-size: 2;
+  padding: 8px 10px; border-radius: 10px; margin: 0;
+  max-width: 100%; width: 100%; box-sizing: border-box;
+}
+pre.code .cl { display: block; white-space: pre; }
+/* 行号槽：横向滑动时钉在左侧，底色继承代码块，盖住滑过的内容 */
+pre.code .ln {
+  display: inline-block; width: 3.1em; padding-right: .6em; text-align: right;
+  opacity: .55; user-select: none; -webkit-user-select: none;
+  position: sticky; left: 0; background: inherit;
+}
+pre.code .lc { white-space: pre; }
+pre.code .code-skip .lc { opacity: .6; font-style: italic; }
+.codenotes { margin: 10px 0 6px; }
+.codenotes-h { font-size: 11.5px; letter-spacing: .04em; opacity: .7; margin-bottom: 4px; }
+.codenote {
+  display: flex; gap: 6px; font-size: 12.5px; line-height: 1.55;
+  padding: 2px 0 2px 8px; border-left: 2px solid rgba(127, 127, 127, .35); margin: 3px 0;
+}
+.codenote-ln {
+  flex: 0 0 auto; font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px; opacity: .75;
+}
+@media (max-width: 480px) {
+  pre.code { font-size: 11.5px; padding: 7px 8px; }
+  .codenote { font-size: 12px; }
 }
 .card video, .card svg, .card canvas { max-width: 100%; }
 /* 配图容器允许横滑查看超宽图；点击仍可全屏放大 */

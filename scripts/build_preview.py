@@ -131,10 +131,11 @@ def write_style_preview(base, cfg, cards, mapping, keys):
         body = []
         for c in cards[:12]:
             _, cn = card_format.normalize_card(c)
-            front = media_util.rewrite(
-                card_format.normalize_front(cn.get("front") or cn.get("text", "").replace("{{c1::", "[").replace("}}", "]")), mapping)
-            back = media_util.rewrite(
-                card_format.normalize_answer(cn.get("back") or cn.get("extra", "")), mapping)
+            front = card_format.normalize_front(cn.get("front") or cn.get("text", "").replace("{{c1::", "[").replace("}}", "]"))
+            back = cn.get("back") or cn.get("extra", "")
+            front, back = card_format.with_code_block(cn, front, back)
+            front = media_util.rewrite(front, mapping)
+            back = media_util.rewrite(card_format.normalize_answer(back), mapping)
             body.append('<div class="cardbox"><div class="card">' + front +
                         '<hr id="answer">' + back + meta_html(c) + "</div></div>")
         title = cfg.get("title") or cfg["deck"]
@@ -205,6 +206,8 @@ def main():
     for c, g, dname in prepared:
         _, cn = card_format.normalize_card(c)
         q_html = card_format.normalize_front(cn.get("front") or cn.get("text", ""))
+        back_html = cn.get("back") or cn.get("extra", "")
+        q_html, back_html = card_format.with_code_block(cn, q_html, back_html)
         fig_html = ""
         if cn.get("image"):
             fig_html = ('<div class="figure"><img src="%s" alt="%s">'
@@ -214,7 +217,7 @@ def main():
                      "dk": dname if (multi_deck and dname and dname != parent_deck) else "",
                      "q": media_util.rewrite(q_html, mapping),
                      "f": media_util.rewrite(fig_html, mapping),
-                     "a": media_util.rewrite(card_format.normalize_answer(cn.get("back") or cn.get("extra", "")), mapping),
+                     "a": media_util.rewrite(card_format.normalize_answer(back_html), mapping),
                      "c": cn.get("category", ""), "t": gen_at,
                      "s": cn.get("source", "")})
 

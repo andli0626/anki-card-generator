@@ -113,6 +113,32 @@ python3 "$SKILL_DIR/scripts/tree_diagram.py" --from-dir <工程根> --depth 2 \
 5. 生命周期章节至少写「改 A 影响 B、回滚怎么做、交接要交什么」，这是从「会改代码」到「能维护工程」的分界。
 6. 六段各出 3–8 张卡即可，别把配置项逐条做成卡；总卡量仍按 D3 的 45–80 控制。
 
+## D1.3 单文件应用 / 前端演示工程
+
+一个 `index.html` 里同时装着 `<style>`、内联第三方库和应用脚本（常见于演示原型、单页大屏、比赛作品）时，目录/模块侦察会失效：`code_scan` 得到 0 模块、0 页面，`est_cards` 为 0。改用单文件模式：
+
+```bash
+python3 "$SKILL_DIR/scripts/code_scan.py" --root <工程目录> --theme "<主题>" --single-file
+```
+
+`code-map.json` 的 `single_file` 给：
+
+- `sections[]`：每个 `<style>/<script>` 的行区间、行数、最长行；`kind=app|style|vendored|external`
+- `vendored[]`：内联压缩库区间与原因（`<script>` 里出现库 banner，或「单行极长 + 均行极长」）。**这些行不计规模、不出卡、不引用**
+- `routes[]`：`ROUTES.x = {` 与 `ROUTES['x-y'] = {` 两种注册写法
+- `state_objects[]`：顶层 `const X = {`，附键预览（状态字典、权限矩阵、角色表、文案常量）
+- `functions[]` / `ui_helpers[]`：顶层函数与纯渲染工具（chip/panel/kpi/table/svg*）
+- `boot_hooks[]`：`DOMContentLoaded` / `hashchange` 等启动与导航入口
+
+读码顺序固定：**启动钩子 → 路由渲染入口 → 状态字典 → 权限判定 → 核心算法 → 一条样板业务链路**。判定口径：
+
+1. 先读 `render()` / 路由表，弄清「一页怎么被画出来」，再看具体页面，否则 26 个页面会读成 26 份说明书。
+2. 状态对象是事实来源：枚举、角色、状态机全在这里，卡的数量与口径都以它为准。
+3. 页面里重复出现的 `panel()/table()/kpi()` 是组件库，单独一章讲契约，不在每页重复讲。
+4. 内联压缩库只记「用的是什么库、哪一段、负责什么」，不逐行解读。
+
+演示工程通常零构建、零接口、数据在内存里，六段生命周期换成：分区 / 依赖与 CDN / 本地打开与调试 / 静态发布 / 烟雾清单 / 二开落点。写「边界与真实化差距」比硬凑部署章节有价值。
+
 ## D2 沿链路读码，写有证据的解读笔记
 按模式选读码路径：
 
@@ -128,8 +154,50 @@ python3 "$SKILL_DIR/scripts/tree_diagram.py" --from-dir <工程根> --depth 2 \
    不确定的写「待确认（file:line）」，不要编业务规则、金额、状态枚举。
 2. **文档与代码不一致要单列**（`06-现状坑与承接清单`）：README/需求文档怎么写、代码实际怎么做、以哪个为准、风险。
 3. 复杂流程画图（架构/时序/ER/状态机），图存 `figs/` 并在笔记里引用；成卡时把关键图挂到对应卡（`image` 字段）。
+   - **两类绘图脚本分工**：`tree_diagram.py` 画目录树/模块分层/包结构；`code_diagram.py` 画正式代码结构——`architecture`（分层架构/C4）、`class`（UML 类图）、`sequence`（时序图）、`flow`（逻辑流程）、`er`（ER）、`state`（状态机）。按维度选 2–3 张，别把架构/类/时序塞一张。
+   - `code-scan` 的 `symbols/relations`（类/接口/继承/实现候选）、`apis`（时序入口）、`entities`（ER 表）是选点线索，正则启发需回源码复核；`code_diagram.py --spec` 声明式出图，从 `tests/code_diagram/specs/` 改写。字段、选型、坑表见 `references/code-diagrams.md`。
+   - 画完必须打开 PNG 复核（中文无方框、文字不裁、关系可读），再 `--attach cards.json --cards N --caption` 挂卡（一图≤3 卡，`image_origin=code`）。
 4. 笔记面向「接手开发的人」：先全局与主流程，再逐模块；每模块给入口、核心表/接口、关键分支、改动落点、本地调试方法。
 5. 手机阅读友好：短段落、表格列数克制、宽表拆成「字段:说明」列表；细则见 `note-methods.md` 第十一节。
+
+## D2.1 核心代码示例卡（snippet + 逐行注释）
+
+「代码精讲」最容易退化成文字概述。要把一段**真实源码**搬进卡里，并且手机能读完，按下面四条做：
+
+1. **选段标准**（一套工程 8–12 张代码卡，占总量 12%–25%）：
+   - 状态/数据模型：状态字典、权限矩阵、枚举
+   - 注册机制：路由表、插件注册、事件绑定
+   - 核心算法：计算、几何变换、布局、解析
+   - 判定与入口：权限判定、渲染入口、启动钩子
+   - 不能选：压缩库、模板字符串拼出的整页 HTML、需要 40 行才成立的业务分支
+2. **切段硬指标**：≤18 行（手机一屏）、单行 ≤72 字符；长函数只留「签名 + 关键分支 + 收尾」，中间用 `⋮` 或 `⋮3`（跳过 3 行）标省略，行号要顺延。
+3. **注释三条式**：每条回答一种问题——「这行在干什么」「为什么这么写」「改这里会发生什么」；2–5 条，禁止逐行翻译语法。示例：
+   ```json
+   {"line": 6636, "text": "越权访问回落到首页：权限检查放在渲染前，避免先画再藏的信息泄露"}
+   ```
+4. **可机检**：`code_ref` 写 `相对路径:起始行-结束行`，`code` 里的每一行（省略行除外）必须能在该区间按序逐字命中；`check_cards` 会报
+   `code_snippet_mismatch`（对不上，并给最近似行）、`code_ref_missing`、`code_snippet_too_long`、`code_line_too_wide`、`code_card_no_note`、`code_vendored_excerpt`。
+
+atoms 写法：
+
+```json
+{
+  "type": "code",
+  "front": "页面是怎么被路由表驱动渲染出来的？",
+  "code": "function render() {\n  LungReader.unmount();\n  if (!S.logged) return;\n  ⋮\n  $('#view').innerHTML = r.render();\n  renderShell();\n}",
+  "code_lang": "javascript",
+  "code_ref": "正式版/index.html:6633-6645",
+  "code_notes": [
+    {"line": 6634, "text": "先卸载上一页的观察器，避免定时器泄漏"},
+    {"line": 6636, "text": "越权访问回落到首页，权限检查在渲染前"}
+  ],
+  "back": "<ol><li>整页 innerHTML 重绘，不是组件级更新</li><li>渲染后同步顶栏/侧栏</li></ol>",
+  "source": "正式版/index.html:6633-6645",
+  "refs": [{"path": "正式版/index.html", "line_start": 6633, "line_end": 6645, "symbol": "render"}]
+}
+```
+
+字段速查与反例见 `references/code-cards.md`。渲染由 `card_format.render_code_block()` 统一完成，出包与预览一致。
 
 ## D3 拆套与子牌组（建议 + 用户确认，不自动改结构）
 

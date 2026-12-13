@@ -17,7 +17,154 @@ import json
 import os
 import re
 
-MODES = ("business", "tech", "inventory")
+MODES = ("business", "tech", "inventory", "single")
+
+
+def build_single_docs(theme, d):
+    """单文件应用（一个 html：样式 + 内联库 + 应用脚本）的解读骨架。
+
+    章节按「分区 → 启动/渲染 → 状态 → 路由权限 → 组件 → 业务链路 → 边界」组织，
+    与 code_scan 的 single_file 字段一一对应，避免把 26 个页面写成 26 份说明书。
+    """
+    sf = d.get("single_file") or {}
+    stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    f = sf.get("file", "index.html")
+
+    def table(rows, heads):
+        return "| " + " | ".join(heads) + " |\n|" + "---|" * len(heads) + "\n" + \
+            "\n".join("| " + " | ".join(str(x) for x in r) + " |" for r in rows)
+
+    docs = {}
+    sec_rows = [(i, s["kind"], "%d–%d" % (s["start_line"], s["end_line"]),
+                 s["lines"], s.get("note", "")) for i, s in enumerate(sf.get("sections") or [], 1)]
+    docs["00-全景与分区.md"] = f"""# {theme} · 00 全景与分区
+
+> 生成：{stamp}　模式：`single`（单文件应用）
+> 扫描对象：`{f}`，共 {sf.get('total_lines', 0)} 行；应用脚本 {sf.get('app_loc', 0)} 行、样式 {sf.get('style_loc', 0)} 行。
+> `vendored` 是内联第三方压缩库：不读、不出卡，只记「用了什么库、负责什么」。
+
+## 一句话定位
+
+> 待确认：这是什么系统/演示，演示给谁看，跑通哪条链路；哪些是真实能力、哪些是演示数据。
+
+## 分区表
+
+{table(sec_rows, ["#", "类型", "行区间", "行数", "说明"])}
+
+## 技术形态
+
+- 页面路由 {len(sf.get('routes') or [])} 个、顶层函数 {sf.get('counts', {}).get('functions', 0)} 个、状态对象 {sf.get('counts', {}).get('state_objects', 0)} 个
+- 依赖：{", ".join("`%s`" % s.get("note", "") for s in sf.get("sections") or [] if s.get("kind") == "external") or "无外链脚本"}
+- 构建/后端：待确认（单文件演示工程通常零构建、数据在内存）
+
+## 阅读顺序
+
+`01 启动与渲染` → `02 状态与数据` → `03 路由与权限` → `04 UI 组件库` → `05 业务链路` → `06 边界与二开`。
+"""
+
+    boot_rows = [("`%s`" % h["event"], h["line"]) for h in (sf.get("boot_hooks") or [])]
+    docs["01-启动与渲染管线.md"] = f"""# {theme} · 01 启动与渲染管线
+
+> 先弄懂「一页怎么被画出来」，再看具体页面。
+
+## 启动钩子
+
+{table(boot_rows, ["事件", "行"]) if boot_rows else "_未扫描到 DOMContentLoaded / hashchange，读码补。_"}
+
+## 渲染管线
+
+1. `DOMContentLoaded` → 登录页 / 恢复 hash 路由（`{f}:行号`）
+2. `go(key)` → 写入 `S.route` → `render()`
+3. `render()`：卸载旧页观察器 → 权限回落 → 取 `ROUTES[key]` → `innerHTML` 重绘 → `renderShell()`
+4. 页面局部初始化：`initDashHero` / `LungReader.mount` / `initModel3D`
+
+> 待确认：渲染是整页重绘还是局部更新；副作用（计时器、观察器、3D 场景）的挂载与卸载是否成对。
+"""
+
+    st_rows = [("`%s`" % o["name"], "%d–%d" % (o["line"], o["end_line"]),
+                ", ".join(o["keys"][:5]) or "—") for o in (sf.get("state_objects") or [])]
+    docs["02-状态与数据模型.md"] = f"""# {theme} · 02 状态与数据模型
+
+## 顶层状态/配置对象
+
+{table(st_rows, ["对象", "行区间", "键预览"]) if st_rows else "_未扫描到顶层对象。_"}
+
+## 状态字典与枚举
+
+> 待确认：设备状态、工单状态、告警级别、检验结果各自的取值与显示映射（颜色/文案）；
+> 这些字典是卡片的「唯一事实来源」，写卡时以它为准，不要转述页面文案。
+
+## 数据从哪来
+
+> 待确认：演示数据写死在状态对象里？有无 localStorage / 接口？刷新后哪些会丢。
+"""
+
+    rt_rows = [("`%s`" % r["key"], r["line"]) for r in (sf.get("routes") or [])]
+    docs["03-路由与权限.md"] = f"""# {theme} · 03 路由与权限
+
+## 页面路由注册表（{len(sf.get('routes') or [])}）
+
+{table(rt_rows, ["key", "注册行"]) if rt_rows else "_未扫描到 ROUTES 注册。_"}
+
+> 两种写法：`ROUTES.x = {{...}}` 与 `ROUTES['x-y'] = {{...}}`；每项至少提供 `render()`。
+
+## 菜单与角色
+
+> 待确认：`NAV` 分组、`CAN[role]` 权限矩阵、`homeRoute()` 回落规则、8 个角色工作台标题。
+
+## 导航与鉴权
+
+1. `go(key, param)` 写 `location.hash = #/key/param`，`hashchange` 再进 `render()`
+2. 越权：`can(key)` 为假时回落 `homeRoute()`；登录页与工作台如何切换
+3. 待确认：演示账号、角色切换方式、退出登录清哪些状态
+"""
+
+    ui_rows = [("`%s()`" % u["name"], u["line"]) for u in (sf.get("ui_helpers") or [])]
+    docs["04-UI组件库.md"] = f"""# {theme} · 04 UI 组件库
+
+## 纯渲染工具函数
+
+{table(ui_rows, ["函数", "行"]) if ui_rows else "_未扫描到组件函数。_"}
+
+> 待确认：每个函数的入参契约（哪些是 HTML 片段、哪些需要转义）、组合方式（panel 套 table/kpi）、
+> 以及「为什么用字符串模板而不是组件框架」。
+"""
+
+    docs["05-业务链路.md"] = f"""# {theme} · 05 业务链路（样板 1–2 条）
+
+> 26 个页面不逐个讲。选「设备全周期」这类主链，按角色走一遍：谁在什么页面、点什么、状态怎么变、落到哪个对象。
+
+## 链路一：待确认（如 设备接入 → 上机放行 → 治疗锁定 → 运维工单）
+
+| 步骤 | 页面/路由 | 触发 | 状态变化 | 代码位置 |
+|---|---|---|---|---|
+| 1 | `待确认` | | | `{f}:行` |
+
+## 链路二：待确认（如 AI 初筛 → 3D 建模 → 方案确认 → 术中留痕）
+
+> 每步给入口、校验、状态字段与异常回退；没有的写「演示未实现」。
+"""
+
+    docs["06-边界与二开.md"] = f"""# {theme} · 06 边界与二开
+
+## 演示与真实的差距
+
+- 数据：写死在内存 / 脱敏人名（`ROLE_USER`），无持久化与并发
+- 权限：前端 `CAN` 判定，无服务端校验
+- 集成：AI/3D/影像均为演示态或本地计算，无真实接口
+- 合规：审计日志为前端模拟（append-only 文案），不可当证据
+
+## 二开落点
+
+> 待确认：要接真实后端时，从哪几个函数换掉（数据读写、鉴权、上传/下载）、
+> 哪些状态字典需要与后端枚举对齐、哪些页面可以直接复用。
+
+## 已知坑
+
+> 待确认：整页 `innerHTML` 重绘导致的输入框失焦、观察器/计时器泄漏、超长内联 SVG 撑宽布局等。
+"""
+
+    return docs
 
 
 def slug(name):
@@ -175,6 +322,8 @@ def module_block(m, mode):
 
 
 def build_docs(theme, d, mode):
+    if mode == "single":
+        return build_single_docs(theme, d)
     c = d.get("counts", {})
     langs = "、".join("%s(%d行)" % (e, v["loc"]) for e, v in
                      list(d.get("languages", {}).items())[:6]) or "待识别"
@@ -649,6 +798,7 @@ def build_docs(theme, d, mode):
 
 
 def usage_md(theme, root, mode, d):
+    scan_flag = " --single-file" if d.get("single_file") else ""
     return f"""# {theme} · 解读笔记与 Anki 出卡
 
 ## 这是什么
@@ -669,7 +819,7 @@ def usage_md(theme, root, mode, d):
 SK=~/.agents/skills/anki-card-generator
 TOP=<本目录>   # {root}/anki/{theme}
 # 1) 侦察与骨架（已生成可跳过；重跑加 --force，使用说明不会被覆盖）
-python3 $SK/scripts/code_scan.py --root "{root}" --theme "{theme}"
+python3 $SK/scripts/code_scan.py --root "{root}" --theme "{theme}"{scan_flag}
 python3 $SK/scripts/interpret_init.py --root "{root}" --theme "{theme}" --mode {mode} \
   --code-map "$TOP/gen/code-map.json"
 # 2) 把解读笔记作为 chunks 来源（--out 传本目录，生成 ingest/chunks.json）
@@ -708,6 +858,19 @@ def atoms_example(theme, d):
             "chunk_id": "<id>", "type": "qa", "category": theme,
             "front": "（示例）这个系统的主流程分哪几步？",
             "back": "<ul><li>步骤一</li><li>步骤二</li></ul>"})
+    if d.get("single_file"):
+        # 单文件应用至少给一张代码示例卡样板：字段用法见 references/code-cards.md
+        f = d["single_file"].get("file", "index.html")
+        atoms.append({
+            "chunk_id": "<id>", "type": "code", "category": "渲染管线",
+            "front": "（示例）页面是怎么被路由表驱动渲染出来的？",
+            "code": "function render() {\n  待替换：从源码复制的真实片段\n  ⋮\n  $('#view').innerHTML = r.render();\n}",
+            "code_lang": "javascript", "code_ref": "%s:起始行-结束行" % f,
+            "code_notes": [{"line": 0, "text": "（示例）这条注释回答「这行在干什么」"},
+                           {"line": 0, "text": "（示例）这条回答「改这里会怎样」"}],
+            "back": "<ol><li>整页重绘，不是组件级更新</li><li>渲染后同步顶栏</li></ol>",
+            "source": "%s:起始行-结束行" % f,
+            "refs": [{"path": f, "line_start": 1, "line_end": 1, "symbol": "render"}]})
     return {"atoms": atoms}
 
 

@@ -502,7 +502,7 @@ def load_atoms(patterns):
     return atoms
 
 
-def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=()):
+def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=None):
     typ = a.get("type") or "qa"
     if typ not in TYPES:
         typ = "qa"
@@ -520,7 +520,9 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=()):
             break
         head = cand
     src = "%s §%s" % (chunk["rel"], head) if head else chunk["rel"]
-    meta = (chunk.get("meta") or {})
+    # 元信息在 ingest 里写在文件级记录上（chunks.json 的 files[].meta），
+    # 旧代码只读 chunk["meta"]，导致「原文地址」永远拼不进出处。
+    meta = (files_meta or {}).get(chunk["rel"]) or (chunk.get("meta") or {})
     if meta.get("原文地址"):
         src += "（原文：%s）" % meta["原文地址"]
     card = {"type": typ, "category": cat, "source": src, "generated_at": gen_at,
@@ -537,6 +539,14 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=()):
         card["source"] = a["source"]
     if a.get("refs"):
         card["refs"] = a["refs"]
+    # 解读层字段：原文/转述/我的判断分层、知识点类型、事实条目 id、图片来源。
+    # 代码示例卡：code=真实片段、code_ref=file:start-end、code_notes=逐行注释、code_lang=语言。
+    # 有才写——不带这些字段的旧 atoms 产出的 cards.json 与改动前逐字段一致。
+    for key in ("layer", "kpoint", "claim", "image_origin",
+                "code", "code_lang", "code_ref", "code_notes"):
+        val = a.get(key)
+        if val:
+            card[key] = val
     if typ == "cloze":
         card["text"] = a.get("text", "")
         card["extra"] = a.get("extra", "")
@@ -585,7 +595,13 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
         name = "source-%s" % doc
         meta = files_meta.get(rel, {})
         lines = ["---", "tags: [source, %s]" % topic, "type: source", 'source: "%s"' % doc,
-                 "created: %s" % gen_at, "---", "", "# %s" % doc, ""]
+                 "created: %s" % gen_at]
+        # 文章类资料页带上作者与平台，解读稿与卡片出处才能回溯到「谁在什么时候说的」
+        if meta.get("作者"):
+            lines.append('author: "%s"' % meta["作者"])
+        if meta.get("所属平台"):
+            lines.append('platform: "%s"' % meta["所属平台"])
+        lines += ["---", "", "# %s" % doc, ""]
         if meta.get("原文地址"):
             lines += ["> 原文：%s" % meta["原文地址"], ""]
         for c in cs:
@@ -661,7 +677,7 @@ def cmd_merge(args):
         if cid not in chunks:
             unknown.append(cid)
             continue
-        cards.append(build_card(a, chunks[cid], gen_at, args.category, doc_titles))
+        cards.append(build_card(a, chunks[cid], gen_at, args.category, doc_titles, files_meta))
     cards.sort(key=lambda c: order.get(c["chunk_id"], 10 ** 6))
     for i, c in enumerate(cards, 1):
         c["kid"] = "K-%04d" % i
