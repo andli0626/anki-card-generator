@@ -223,7 +223,9 @@ def sync_tree(src, dest, reset_config=False, dry_run=False, keep_extra=False):
         if out.returncode != 0:
             raise SystemExit("rsync 失败：%s" % out.stderr.strip())
         for line in out.stdout.splitlines():
-            if line.startswith(">f+++++++++"):
+            # rsync 新文件是 >f+++++++++（9 个加号）；macOS 自带的 openrsync 只给
+            # 7 个加号，必须按前缀判「新增」，否则新装的脚本会被统计成「覆盖」。
+            if re.match(r"^>f\++", line):
                 changed["added"] += 1
             elif line.startswith(">f"):
                 changed["updated"] += 1
