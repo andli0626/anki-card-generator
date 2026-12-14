@@ -114,6 +114,12 @@ img.zoomed {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  /* 兜底：没有 class=code 的 pre 也保持单行、块内横滑，别被 Anki 自带的 pre-wrap 折成两行 */
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
 }
 
 /* ---------- 代码示例卡：行号槽 + 横向滑动 + 逐行注释（五套样式共用结构） ---------- */
@@ -138,7 +144,9 @@ pre.code {
   padding: 8px 10px; border-radius: 10px; margin: 0;
   max-width: 100%; width: 100%; box-sizing: border-box;
 }
-pre.code .cl { display: block; white-space: pre; }
+/* 每条语句自身撑到内容宽度（min-width 100% 保证短行仍占满），
+   否则 block 宽度等于容器宽，长行只是「溢出可见」，部分 WebView 不生成可滚动宽度 */
+pre.code .cl { display: block; white-space: pre; width: max-content; min-width: 100%; }
 /* 行号槽：横向滑动时钉在左侧，底色继承代码块，盖住滑过的内容 */
 pre.code .ln {
   display: inline-block; width: 3.1em; padding-right: .6em; text-align: right;

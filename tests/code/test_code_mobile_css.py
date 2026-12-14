@@ -61,12 +61,41 @@ class CodeBlockCssTest(unittest.TestCase):
             self.assertIsNotNone(m, "缺少 %s 规则" % sel)
             self.assertIn("white-space: pre", m.group(0))
 
+    def test_generic_pre_keeps_single_line(self):
+        # 没有 class=code 的 pre（旧卡/手写 <pre>）也可能带长行；
+        # Anki 自带 CSS 是 pre-wrap，必须显式压回单行，否则永远滑不动。
+        css = combined_css("paper")
+        m = re.search(r"\.card pre, \.a pre, \.back pre\s*\{[^}]*\}", css)
+        self.assertIsNotNone(m, "缺少通用 pre 规则")
+        self.assertIn("white-space: pre", m.group(0))
+        self.assertIn("overflow-x: auto", m.group(0))
+
+    def test_line_block_gets_intrinsic_width(self):
+        # block 默认占满容器宽，长行只是溢出可见，scrollWidth 不增长 → 滑不动。
+        # 逐行块必须撑到内容宽度，min-width:100% 保证短行仍铺满。
+        css = combined_css("paper")
+        m = re.search(r"pre\.code \.cl\s*\{[^}]*\}", css)
+        self.assertIsNotNone(m, "缺少 pre.code .cl 规则")
+        self.assertIn("width: max-content", m.group(0))
+        self.assertIn("min-width: 100%", m.group(0))
+
     def test_line_number_is_sticky(self):
         css = combined_css("paper")
         m = re.search(r"pre\.code \.ln\s*\{[^}]*\}", css)
         self.assertIsNotNone(m, "缺少行号槽规则")
         self.assertIn("position: sticky", m.group(0))
         self.assertIn("left: 0", m.group(0))
+
+
+class MobileCheckHarnessTest(unittest.TestCase):
+    def test_parse_diag_tolerates_style_attr(self):
+        dom = '<div id="diag" style="display: none;">{"vp":390,"overflow":[]}</div>'
+        self.assertEqual(mobile_check.parse_diag(dom)["vp"], 390)
+
+    def test_shot_args_carry_page_url(self):
+        args = mobile_check.shot_args("/tmp/a.png", 390, 600, "/tmp/cards.html")
+        self.assertIn("file:///tmp/cards.html", args)
+        self.assertIn("--screenshot=/tmp/a.png", args)
 
 
 class RenderTest(unittest.TestCase):

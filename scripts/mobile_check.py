@@ -81,6 +81,7 @@ window.addEventListener('load', function () {
   });
   var d = document.createElement('div');
   d.id = 'diag';
+  d.style.display = 'none';   // 只给 --dump-dom 读，别出现在 --out 截图里
   d.textContent = JSON.stringify(out);
   document.body.appendChild(d);
 });
@@ -110,6 +111,22 @@ def run(browser, args, timeout=120):
     return subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-sandbox",
                            "--hide-scrollbars"] + args,
                           capture_output=True, text=True, timeout=timeout)
+
+
+def shot_args(png, width, height, html):
+    """截图进程参数：必须带页面 URL，否则截到的是浏览器新标签页。"""
+    return ["--screenshot=" + png, "--window-size=%d,%d" % (width, height),
+            "--virtual-time-budget=3000", "file://" + html]
+
+
+def parse_diag(dom):
+    """从 --dump-dom 里取诊断 JSON；节点带 style 属性也要能找到。"""
+    i = dom.find('id="diag"')
+    if i < 0:
+        return None
+    gt = dom.find(">", i)
+    raw = dom[gt + 1:]
+    return json.loads(raw[: raw.find("</div>")].replace("&quot;", '"'))
 
 
 def main():
@@ -146,14 +163,11 @@ def main():
                             cards="\n".join(card_html(c) for c in cards), js=DIAG_JS))
 
     dom = run(browser, ["--dump-dom", "--virtual-time-budget=3000", "file://" + html]).stdout
-    marker = 'id="diag">'
-    i = dom.find(marker)
-    if i < 0:
+    diag = parse_diag(dom)
+    if diag is None:
         print(json.dumps({"ok": None, "skipped": "浏览器没渲染出诊断节点（headless 模式可能不支持）"},
                          ensure_ascii=False, indent=2))
         return
-    raw = dom[i + len(marker):]
-    diag = json.loads(raw[: raw.find("</div>")].replace("&quot;", '"'))
 
     overflow = diag["overflow"]
     clipped = diag.get("code_clipped") or []
@@ -171,8 +185,8 @@ def main():
 
     if args.out:
         png = os.path.abspath(os.path.expanduser(args.out))
-        run(browser, ["--screenshot=" + png,
-                      "--window-size=%d,%d" % (args.width, max(600, 240 * min(len(cards), 2)))])
+        # 必须把页面 URL 一起传给这一次 headless 进程；只给 --screenshot 会截到 Chrome 新标签页
+        run(browser, shot_args(png, args.width, max(600, 240 * min(len(cards), 2)), html))
         out["shot"] = png
 
     print(json.dumps(out, ensure_ascii=False, indent=2))
