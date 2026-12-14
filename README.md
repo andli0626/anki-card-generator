@@ -45,6 +45,17 @@ python3 scripts/tree_diagram.py --attach $OUT/cards.json --image img/tree.png --
 python3 scripts/code_diagram.py --spec figs/arch.json --out $OUT/figs/架构.png
 python3 scripts/code_diagram.py --spec figs/seq.json --out $OUT/figs/时序.png \
   --attach $OUT/cards.json --cards 4,8 --caption "看同步调用与事务边界"
+
+# 页面效果实证（有可运行界面）：spec 逐页设角色/前置状态，走页面自己的 go() 后截图，压 JPEG 并出对照缩略图
+python3 scripts/page_shots.py --html <入口.html> --spec $OUT/plan/pages.json \
+  --out $OUT/figs/pages --attach $OUT/gen/cards.json --cards K-0061
+
+# 已导入过的牌组补一章：只 merge 本章、正面查重、kid 续号、写盘前备份（别重跑 merge）
+python3 scripts/append_chapter.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json \
+  --atoms $OUT/plan/atoms/08-pages.json --subdeck-name "<父牌组>::08 章名" --dry-run
+
+# 导入前对账：声明的牌组是否存在、父名是否漂移、同一正面是否重复（漂移会让 guid 翻倍）
+python3 scripts/deck_align.py --cards $OUT/gen/cards.json --deck "<父牌组名>"
 ```
 
 导入本机 Anki（AnkiConnect，需用户同意装插件）：

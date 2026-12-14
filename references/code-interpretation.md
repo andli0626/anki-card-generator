@@ -199,6 +199,56 @@ atoms 写法：
 
 字段速查与反例见 `references/code-cards.md`。渲染由 `card_format.render_code_block()` 统一完成，出包与预览一致。
 
+## D2.2 页面效果实证（截图入卡 + 实现方式）
+
+有可运行界面的工程（单文件原型、H5、小程序、鸿蒙/客户端），**默认配页面截图**：只讲代码不给样子，接手的人得自己跑起来才能对上「他说的那个页面」。截图不是装饰，是证据链的一半：图回答「长什么样」，`file:line` 回答「怎么做的」，两者必须成对出现。
+
+**拍摄用脚本，不手写 Playwright**：
+
+```bash
+python3 "$SKILL_DIR/scripts/page_shots.py" --html "<单文件或入口 URL>" \
+  --spec plan/pages.json --out figs/pages --attach gen/cards.json --cards K-0061
+```
+
+spec 是一个 JSON，`shots[]` 每项 = 一页截图：
+
+```json
+{
+  "base": "#/dashboard",
+  "boot_wait": 900,
+  "shots": [
+    {"name": "01-login", "phase": "boot", "base": "", "wait": 2600, "caption": "登录页：编译动画进行中"},
+    {"name": "02-dashboard", "route": "dashboard", "role": "platform", "expect_route": "dashboard"},
+    {"name": "03-screen", "route": "ai-screening", "role": "ai",
+     "setup": "S.screening.flowDone = true; S.aiFlow = {phase:'confirmed', pct:100}",
+     "expect_route": "ai-screening", "caption": "AI 初筛完成态"}
+  ]
+}
+```
+
+字段：`name`（输出文件名，自排序）、`route`（目标路由）、`param`、`role`（写进 `S.role` 再切角色）、`setup`（切过去之前改状态的 JS）、`actions`（切过去之后的动作，如点按钮）、`phase: "boot"`（重载一次并短等，专拍加载/登录态）、`base`（覆盖顶层 base）、`wait`、`expect_route`（失败即报错，防拍错页）、`caption`、`cards`（要挂的卡号）。
+
+产物：`figs/pages/*.jpg`（默认压到宽 1400、JPEG q≈84，单张 100–200 KB）、`_report.json`/`_report.md`、`_contact-sheet.jpg`（一张缩略总览，**必须打开看一遍**再入卡）。
+
+四条硬约束（都是踩过的）：
+
+1. **headless 下自带启动动画不会自己跑完**：rAF 驱动的开场动画在无头模式被节流甚至冻结，等到超时还停在加载态。默认让 `base` 带 hash 直接进主界面（启动钩子命中 hash 就跳过动画）；加载态/登录页单独用 `phase:"boot"` 重载后短等再截。
+2. **单文件应用的状态对象多是 `const S = {...}`**，不挂在 `window` 上，`page.evaluate` 里只能写 `typeof S !== 'undefined' ? ... : 0`，写 `window.S` 会拿到 `undefined` 并静默拍出错误页面。
+3. **直接改 hash 打开非授权页会被渲染入口回落**（`if (!can(route)) S.route = homeRoute()`）。正确姿势是先进一个有权限的基线路由，再调页面自己的 `go(key, param)`。
+4. **只展示完成态的页面**（建模结果、初筛结果、修复结果）要先 `setup` 出终态，否则拍到的全是空壳/占位；对拍两张（空态 + 完成态）时用不同 `name`，让读者看到入口与结果的区别。
+
+**入卡三种写法**（同章混用，别每页都写三种）：
+
+- `img` 卡：正面「这个页面靠什么撑起信息密度？」背面 3–4 条实现方式 + 图 + `file:line`；
+- `qa` 卡带图：正面讲交互或状态流转，图作为背面佐证；
+- `code` 卡：正面「这一页的渲染入口做了什么」，`code_ref` 指向 ROUTES/组件函数，背面补「为什么这样组织」，图可挂可不挂。
+
+图注写「页面名 + 角色视角 + 关键交互点」（如「M7 载入不合格样例：红色越界行 + 右栏可下发工单」），不要写「截图」。
+
+**必出的一类卡：UI 声明 vs 代码执行**。原型里的「P2 不可签署」「四项校验全过才可执行」常常只是文案/静态勾选，代码里没有对应拦截。每条缺口一张卡，正面问「界面说 X，代码真的拦吗？」，背面写：UI 怎么声称 / 代码实际判据（`file:line`）/ 后果。这类卡是解读质量的试金石，比再补两个页面有用。
+
+规模与配图比例：页面 12–18 张（核心链路 + 有状态差异的页），配图占卡总量 20–35%，单卡不超 2 图。
+
 ## D3 拆套与子牌组（建议 + 用户确认，不自动改结构）
 
 阈值（`code_scan` 给建议，最终在 `plan/deck-plan.md` 确认）：
@@ -277,6 +327,22 @@ python3 "$SKILL_DIR/scripts/check_cards.py" \
 
 其余结构、去重、数字 grounding、子牌组碎片等检查与普通专题一致；有 error（退出码 1）先修。
 
+### D5.1 已出过包的牌组再补一章：用 append_chapter，不要重跑 merge
+
+`merge` 是按全部 atoms 重建 `cards.json`：它会把已有的 60 张整份重写、清空手工挂的配图、重排 kid，已导入的牌组等于从头再来。补一章（第 09 章「页面效果与实现方式」这类）走增量：
+
+```bash
+# 先把新章的 19 块并进 chunks.json，再：
+python3 "$SKILL_DIR/scripts/append_chapter.py" \
+  --cards "$OUT/gen/cards.json" --chunks "$OUT/ingest/chunks.json" \
+  --atoms "$OUT/plan/atoms/08-pages.json" \
+  --subdeck-name "<父牌组名>::08 页面效果与实现方式" \
+  --category "<父牌组名>" --dry-run     # 看 planned/new/dup 与 cards_after
+# 去掉 --dry-run 才写盘；写前自动备份 cards.before-append-<章>.json
+```
+
+它做四件事：只 merge 本章 atoms（临时目录）、**按正面归一化查重**（撞上旧卡就列出来并指向旧 `kid`，退出码 1 中止）、`kid` 接着已有最大值续号、补 `deck/category` 后追加。撞题是真问题（同一正面重复导入 = Anki 里两张卡），改正面再跑，别用 `--allow-dup`。
+
 ## D6 出包、验证、预览、导入
 
 ```bash
@@ -290,14 +356,23 @@ python3 "$SKILL_DIR/scripts/build_preview.py" \
 # 用户要求直接导入时：anki_import.py（先 --ping），命令见 SKILL.md A7
 ```
 
+**导入前先对账牌组名**（尤其接过别人的牌组、或自己以前改过牌组名）：
+
+```bash
+python3 "$SKILL_DIR/scripts/deck_align.py" --cards "$OUT/gen/cards.json" --deck "<父牌组名>"
+```
+
+只读检查三件事：声明的每个牌组在 Anki 里是否存在、父牌组名是否漂移（会给出 Anki 里的真实名）、同一正面是否重复。退出码 0 = 一致、1 = 漂移或重复、2 = 连不上 AnkiConnect。**发现漂移就改 `cards.json` 的 deck 名去对齐 Anki，绝不要在 Anki 里改名对齐 cards.json**——父名一改，`guid`（牌组名 + 正面）全变，重导会把每张卡再插一遍，60 张变 120 张。
+
 多子牌组时确认：父牌组在 Anki 牌组树可见（`verify_apkg` 已校验层级）、预览按子牌组聚合、手机端宽表/大图可读。
 
 ## D7 交付与后续维护
 
-交付物：`<牌组>.apkg`、`卡片总表*.html`、`解读笔记/`、`figs/`、`gen/code-map.*`、`plan/`、`使用说明.md`。
+交付物：`<牌组>.apkg`、`卡片总表*.html`、`解读笔记/`、`figs/`（含 `figs/pages/` 页面实拍）、`gen/code-map.*`、`plan/`（含 `pages.json` 截图 spec）、`使用说明.md`。
 
 `使用说明.md` 至少写清：牌组结构与子牌组对应模块、内容口径（哪些是代码事实/哪些待确认）、建议学习顺序、
-**六段生命周期里哪些章节已经写过、哪些仍是待补**、代码更新后的维护命令（重新 `code_scan` 对比、改解读笔记、增量补 atoms、同 deck+front 更新卡片）。
+**六段生命周期里哪些章节已经写过、哪些仍是待补**、代码更新后的维护命令（重新 `code_scan` 对比、改解读笔记、增量补 atoms、同 deck+front 更新卡片），
+以及**截图怎么复现**（`plan/pages.json` 的基线路由与各页前置状态、`page_shots.py` 一条命令）、**追加章节走 `append_chapter.py`**、**导入前 `deck_align.py` 对账**。
 
 目录结构、环境、构建部署这类内容会随环境漂移，写卡时优先写「判断方法」而不是「此刻的端口号」；
 确需写具体值，标清「以 `application.yml:12` 为准，换环境要改」。
