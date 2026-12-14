@@ -60,7 +60,7 @@ styles/<key>/
 
 - 结构由 `card_format.render_code_block()` 生成，出包与预览共用同一函数；样式只允许改颜色变量，不要各自重写 `.cl/.ln`。
 - 版式：`.codebar`（语言 · `file:start-end` · 长行横滑提示）→ `pre.code`（逐行 `.cl`，行号 `.ln` 固定 3.1em、`position:sticky` 横向滑动时钉在左侧）→ `.codenotes`（答案面逐行注释）。
-- 手机端硬指标（`_align.css`，所有 `pre.code` 共用）：字号 12.5px（≤430px 降 11.5px）、行高 1.62、`white-space:pre-wrap` + `overflow-wrap:anywhere`（长行折行，不横滑）、`tab-size:4`、圆角 8px + 左侧 3px 竖线；`.codeblock` 收口溢出，避免整页被撑宽。
+- 手机端硬指标（`_align.css`，所有 `pre.code` 共用）：字号 12.5px（≤430px 降 11.5px）、行高 1.62、`white-space:pre` + `overflow-x:auto`（长行块内左右滑动，行号 sticky 贴左，不折行、不裁切）、`tab-size:4`、圆角 8px + 左侧 3px 竖线；`.codeblock` 收口溢出，避免整页被撑宽。
 - 配色走 CSS 变量：`--code-bg / --code-fg / --code-border / --code-edge`。浅色样式不写默认值（落纸底 `#fbf7ec`），`code` 与 `dark` 在自己的 `.card` 里覆盖成深色，所以同一段规则既能在 paper 里是纸质代码框，也能在 code 主题里保持深底。
 - 知识卡里的 `pre.code`（判据 + 示例代码，非 `type: code`）同规则渲染；写作硬指标见 `references/example-code-cards.md`（≤14 行、单行 ≤76 字符、`// 输出：`）。
 - 一卡 ≤18 行、单行 ≤72 字符（`check_cards` 用 `code_snippet_too_long` / `code_line_too_wide` 把关）；超长函数只留关键段，用 `⋮` 标省略，`⋮3` 表示跳过 3 行。

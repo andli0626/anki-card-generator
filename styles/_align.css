@@ -181,7 +181,7 @@ img.zoomed {
   .figure .hint { font-size: 10.5px; }
 }
 
-/* ---------- 代码块：手机端可读（长行自动换行，不用左右拖） ---------- */
+/* ---------- 代码块：手机端可读（单行长行、块内左右滑动，不折行也不裁切） ---------- */
 pre.code {
   /* 颜色走 CSS 变量：浅色样式用纸底默认值，深色样式在 style.css 的 .card 里覆盖 */
   background: var(--code-bg, #fbf7ec) !important;

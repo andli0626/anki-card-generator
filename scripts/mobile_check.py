@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""手机宽度验收：把卡片按 390px 宽渲染一遍，报告哪张卡会横向溢出、哪段代码会横滑。
+"""手机宽度验收：把卡片按 390px 宽渲染一遍，报告哪张卡横向溢出、哪段代码被裁切。
 
-为什么单独做：Anki 里的卡片在手机上「撑出屏幕 / 代码要左右拖」是肉眼最容易漏掉的问题，
+为什么单独做：Anki 卡片在手机上「撑出屏幕 / 代码被截断」是肉眼最容易漏掉的问题，
 而 CSS 写了 `white-space: pre-wrap` 也不代表每张卡都没问题（超长表头、长 URL、行内公式都可能撑）。
-脚本用本机 Chrome/Edge 的无头模式渲染，按 390px 宽的容器逐卡检查：
+脚本用本机 Chrome/Edge 的无头模式渲染，按 390px 宽的容器逐卡检查（含 `type: code` 的代码字段）：
 
-  - 卡片内容宽度 > 390（撑出屏幕，需要横滑或断词）
-  - `pre.code` 的 scrollWidth > clientWidth（代码块内部仍要横滑，说明没折行）
+  - 卡片内容宽度 > 390（撑出屏幕，需要断词或收窄）
+  - `pre.code` 内容比容器宽、但 `overflow-x` 是 hidden/clip（代码被裁掉，滑也滑不动）→ 失败
+  - `pre.code` 内容比容器宽、`overflow-x` 是 auto/scroll（块内横滑，行号 sticky 贴左）→ 正常，只记录 `pre_scroll`
   - 页面文档宽 > 容器宽（整页横溢，通常是某个超长不可断词）
 
 运行（技能根目录下）：
@@ -16,7 +17,7 @@
     python3 scripts/mobile_check.py --cards $OUT/gen/cards.json --limit 20 --out 手机预览.png
 
 没有任何浏览器时返回 `skipped`，退出码 0（不阻断流水线）。
-有溢出时退出码 1，`overflow` 里带卡片 id 与最大宽度，便于逐张修。
+有溢出/裁切时退出码 1，`overflow` / `code_clipped` 里带卡片 id 与宽度，便于逐张修。
 """
 
 import argparse
@@ -59,7 +60,7 @@ DIAG_JS = """
 window.addEventListener('load', function () {
   var vp = document.getElementById('vp');
   var W = vp.clientWidth;
-  var out = {vp: W, doc: document.documentElement.scrollWidth, cards: [], overflow: [], pre_scroll: []};
+  var out = {vp: W, doc: document.documentElement.scrollWidth, cards: [], overflow: [], pre_scroll: [], code_clipped: []};
   document.querySelectorAll('.card').forEach(function (el, i) {
     var r = el.getBoundingClientRect();
     var cw = Math.round(r.width);
@@ -70,10 +71,13 @@ window.addEventListener('load', function () {
     }
   });
   document.querySelectorAll('pre.code, pre.out').forEach(function (el, i) {
-    if (el.scrollWidth > el.clientWidth + 2) {
-      out.pre_scroll.push({i: i + 1, scroll: el.scrollWidth, client: el.clientWidth,
-        head: el.textContent.trim().slice(0, 40)});
-    }
+    var over = el.scrollWidth > el.clientWidth + 2;
+    if (!over) { return; }
+    var ox = getComputedStyle(el).overflowX;
+    var item = {i: i + 1, scroll: el.scrollWidth, client: el.clientWidth, overflow_x: ox,
+                head: el.textContent.trim().slice(0, 40)};
+    if (ox === 'hidden' || ox === 'clip') { out.code_clipped.push(item); }
+    else { out.pre_scroll.push(item); }
   });
   var d = document.createElement('div');
   d.id = 'diag';
@@ -96,6 +100,9 @@ def card_html(c):
     typ = c.get("type") or "qa"
     f = str(c.get("front") or c.get("text") or "")
     b = str(c.get("back") or c.get("extra") or "")
+    # type=code 的代码不在 front/back 里，单独渲染成同一套 pre.code（否则代码卡等于没验）
+    if typ == "code":
+        f += card_format.render_code_block(c)
     return '<div class="card"><div class="front">%s</div><hr><div class="back">%s</div></div>' % (f, b)
 
 
@@ -106,7 +113,7 @@ def run(browser, args, timeout=120):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="390px 手机宽度验收：横向溢出 / 代码横滑")
+    ap = argparse.ArgumentParser(description="390px 手机宽度验收：横向溢出 / 代码被裁切")
     ap.add_argument("--cards", required=True)
     ap.add_argument("--style", default=None, help="样式 key（默认取 config.json 的 default_style）")
     ap.add_argument("--width", type=int, default=390, help="视口宽度，默认 390（iPhone 12/13/14）")
@@ -149,12 +156,15 @@ def main():
     diag = json.loads(raw[: raw.find("</div>")].replace("&quot;", '"'))
 
     overflow = diag["overflow"]
-    # 只按「卡内容超出 390px 容器」和「代码块内部仍要横滑」判定失败；
-    # 不能用 document.scrollWidth 比：无头浏览器的窗口宽度不是 390，文档宽会等于窗口宽。
-    ok = not overflow and not diag["pre_scroll"]
+    clipped = diag.get("code_clipped") or []
+    # 失败条件：卡内容超出 390px 容器，或代码块内容更宽却 overflow-x:hidden（被裁切、滑不动）。
+    # 代码块 overflow-x:auto 产生的 pre_scroll 属设计内横滑，只记录不判失败。
+    # 不能用 document.scrollWidth 比：无头浏览器窗口宽度不是 390，文档宽会等于窗口宽。
+    ok = not overflow and not clipped
     out = {"ok": ok, "style": style, "width": args.width, "cards": len(cards),
            "vp": diag["vp"], "window_width": diag["doc"],
            "overflow": overflow[:20], "overflow_count": len(overflow),
+           "code_clipped": clipped[:10], "code_clipped_count": len(clipped),
            "pre_scroll_count": len(diag["pre_scroll"]),
            "pre_scroll": diag["pre_scroll"][:10],
            "browser": os.path.basename(browser)}
