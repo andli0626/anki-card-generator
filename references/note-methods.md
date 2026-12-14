@@ -151,3 +151,21 @@ python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段
 6. **术语和长链接可断**：不要在词中间手动插空格或零宽字符，样式会自动断行；命令、路径、URL 保持原文完整，便于长按复制。
 7. **信息条从简**：分类/时间/来源由模板统一渲染，正文里不要再贴一长串文件路径；来源保留「文件 §章节」即可。
 8. **写完用手机视角验收**：生成预览 HTML 后把浏览器宽度调到 390px（或直接手机打开），逐张看是否需要横滑大表、是否一屏读不完、图上的字是否可辨；不合格回到 atoms 拆卡，而不是靠缩小字号硬塞。
+
+## 十二、解读层字段（文章 / 书籍解读）
+
+拆点只解决「记住」；解读层多四个字段，让卡片能看出「哪句是作者说的、哪句是我的判断」。
+**`plan_cards.py merge` 会原样透传这四个字段**（有则写、无则不写键）——不写它们的旧 atoms 产出与改动前逐字段一致。
+
+| 字段 | 取值 | 含义 | 校验（`check_cards.py --profile article`） |
+|---|---|---|---|
+| `layer` | `source` / `read` / `mine` | 原文 / 我的转述 / 我的判断 | 缺失是**硬错误**；`read`+`mine` 占比 <15% 报 `layer_ratio_low` |
+| `kpoint` | `claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码 | 知识点类型 | 缺失/非法告警；全篇缺 `claim` 或缺 `premise`/`bound` 报 `kpoint_structure`（摘抄式解读） |
+| `claim` | `plan/claims.json` 的 id | 卡背数字 / 统计 / 引用对应的事实条目 | id 不存在是**硬错误**；卡背有数字却没标报 `claim_unmarked` |
+| `image_origin` | `web` / `self`（`book` / `code` 沿用） | 图片来源 | `web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；`self` 图注以「自绘：」开头 |
+
+- 文章场景 `image_origin` 写 `web`：媒体来源是文章而不是书，**别混用 `book`**；`--web-media-root $OUT/source/media` 会校验图确实来自原文。
+- 事实清单状态只有 `unverified` / `self_contradict` / `suspect` / `ocr` 四种——**本流程不联网核实，没有「已核实」**；
+  后三种必须被处理（有卡引用，或在 `addressed_in` 写清解读稿哪一节交代了它）。
+- 出包时信息条会多一个 `原文 / 转述 / 我的判断` 徽标（仅当卡有 `layer`），不改变 guid 与媒体收集。
+- 完整口径见 `references/article-interpretation.md`（文章）与 `references/weread-interpretation.md`（书籍）。
