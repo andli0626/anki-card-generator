@@ -10,7 +10,9 @@
   max-width: 780px;
   margin: 0 auto;
   box-sizing: border-box;
-}
+
+  --code-bg: #fdfbf4; --code-fg: #33302a;
+  --code-border: #e5dfd1; --code-edge: #b08b5a;}
 
 /* ---------- 线索区 ---------- */
 .cue {

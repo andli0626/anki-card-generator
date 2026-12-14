@@ -1,10 +1,10 @@
 # anki-card-generator
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
-问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；支持按需配图与图片点击放大；
-工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
+问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；支持按需配图与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端自动折行）；
+工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
-四条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
+五条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、**E 技能工程解读（skills 仓库/技能平台 → 包清单/安装链/技能质量 → 分层与生命周期笔记）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
 
 ## 安装
 
@@ -29,14 +29,22 @@ python3 scripts/plan_cards.py merge --chunks $OUT/ingest/chunks.json --atoms $OU
   --out $OUT --deck "<父牌组名>" --deck-id <稳定id> [--subdeck chapter]
 # 不传 --style：默认取本机全局 config.json（当前 paper 纸张），也可 --style classic 临时覆盖
 python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
+# 技术类：盘点示例代码覆盖/注释/输出，长行、缺注释、旧结果框都会报警
+python3 scripts/inline_code.py --cards $OUT/gen/cards.json --stats
 python3 scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg
 # 多子牌组：--deck 传父名按前缀匹配，可加 --expect-deck-count <父+子数>
 python3 scripts/verify_apkg.py --apkg $OUT/<牌组>.apkg --expect-cards <张数> --deck "<父牌组名>"  # 出包体检
 python3 scripts/build_preview.py --cards $OUT/gen/cards.json --out $OUT/卡片总表 --style all
+python3 scripts/mobile_check.py --cards $OUT/gen/cards.json --out $OUT/手机预览.png  # 390px 逐卡查横向溢出
 
 # 工程结构图（目录树/模块/包结构），可自动扫描，也可 --spec 声明式，画完 --attach 挂卡
 python3 scripts/tree_diagram.py --from-dir <工程根> --depth 2 --out $OUT/img/tree.png
 python3 scripts/tree_diagram.py --attach $OUT/cards.json --image img/tree.png --cards 3,7 --caption "看模块分组"
+
+# 代码架构 / UML / 逻辑图（type: architecture|class|sequence|flow|er|state，从 tests/code_diagram/specs 改写）
+python3 scripts/code_diagram.py --spec figs/arch.json --out $OUT/figs/架构.png
+python3 scripts/code_diagram.py --spec figs/seq.json --out $OUT/figs/时序.png \
+  --attach $OUT/cards.json --cards 4,8 --caption "看同步调用与事务边界"
 ```
 
 导入本机 Anki（AnkiConnect，需用户同意装插件）：
@@ -46,7 +54,7 @@ python3 scripts/anki_import.py --ping
 python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数>
 # 导入默认跑内容级校验：逐条比字段、查模型 CSS、查图片是否落到 collection.media
 python3 scripts/anki_import.py --apkg $OUT/<牌组>.apkg --check-only --deck "<牌组名>" --expect <张数>
-# 旧模型 CSS 残留（仍居中）时补共享排版规范
+# 共享排版规范落后（仍居中 / 代码块深底不折行）时整段替换成当前版本
 python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数> --sync-styling
 ```
 
@@ -100,18 +108,42 @@ python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲
 ```
 
 按模块建议拆套/`父::模块` 子牌组（单模块预估 ≥10 卡或 ≥3000 行或 ≥12 接口；整套 45–80 张、>80 或多业务域拆多套），结论需用户确认；`check_cards` 校验代码文件真实存在、行号不越界、建议模块是否有卡覆盖。
-解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。
+解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。`code-map.json` 的 `symbols/relations` 给类图候选，读码后按维度用 `code_diagram.py` 画 2–3 张正式图：
+
+```bash
+python3 scripts/code_diagram.py --spec figs/arch.json --out figs/架构.png        # 分层架构
+python3 scripts/code_diagram.py --spec figs/class.json --out figs/类图.png       # UML 类图
+python3 scripts/code_diagram.py --spec figs/seq.json --out figs/下单时序.png     # UML 时序图
+python3 scripts/code_diagram.py --spec figs/flow.json --out figs/扣减逻辑.png    # 逻辑流程图
+python3 scripts/code_diagram.py --spec figs/er.json --out figs/ER.png            # ER 图
+python3 scripts/code_diagram.py --spec figs/state.json --out figs/状态机.png     # 状态机
+# 六类 spec 字段与选型见 references/code-diagrams.md，可改样例 tests/code_diagram/specs/
+```
+
+技能工程解读（轨道 E，详见 `references/skill-interpretation.md`）：
+
+```bash
+# 侦察技能数/frontmatter/包清单漂移/CLI 双实现/IDE 目标/供应链风险
+python3 scripts/skill_scan.py --root /path/to/skill-repo --theme "<主题>" --out <主题目录>/gen
+# 产物：gen/skill-map.json（机器可读）+ skill-map.md（人读总表）
+# 图：分层架构用 architecture，安装/路由用 sequence 或 flow
+python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分层.png
+# 后续同轨道 D：ingest 笔记 → atoms → merge → check
+```
+
+技能超过 40 个时不要逐技能出卡：按「定位分层 / 资产结构 / 包与安装 / 生命周期 / 技能规范 / 治理与供应链」六维出 45–60 张，技能明细放附录。数量一律以本次 `skill-map.json` 为准，写卡前回读 `config/products.yaml`、`scripts/bin/eai-zwbg`、`skills/*/SKILL.md` 确认。
 
 ## 目录
 
-- `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D 入口）
-- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）**，微信读书笔记解析（weread_notes.py）/章节地图（weread_map.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
+- `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D/E 入口）
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/章节地图（weread_map.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
 - `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
 - `templates/`：解读笔记（全书层）、章节精读（章层）两套书籍解读模板
-- `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
+- `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
 - `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染）
+- `tests/code_diagram/specs/`：六类代码图合成 spec（architecture/class/sequence/flow/er/state），可直接改写复用
 - `docs/`：历次升级说明；**新手从 0 到 1 搭建与迭代的完整顺序见 `docs/新手从0到1开发指南.md`**（最小闭环、接线六处、三条兼容红线、回归三层）
 
 ## 依赖

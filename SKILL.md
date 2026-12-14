@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。技能仓库/技能平台/Agent 方法库（`skills/*/SKILL.md` + commands/rules/knowledge/安装器）走技能工程解读轨道：`skill_scan.py` 侦察技能清单、frontmatter 质量、包清单漂移、CLI 双实现、IDE 部署目标与供应链风险，按「定位分层/资产结构/包与安装/生命周期/技能规范/治理」六维写解读笔记，用 `code_diagram.py` 画分层架构与安装时序，方法论见 `references/skill-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）、技术类精读的**示例代码卡**（知识卡内嵌 `<pre class="code">`：5–9 行代码 + 行内注释 + `// 输出：`，`inline_code.py` 做覆盖率盘点 / `<pre class="out">` 并入代码 / 按 front 批量灌代码库，`check_cards` 查行宽≤76、行数≤14、有无注释与输出、花括号配对，`mobile_check.py` 按 390px 逐卡查横向溢出与代码横滑，`_align.css` 代码块浅纸底自动折行，`anki_import --sync-styling` 整段更新已导入模型的旧 CSS）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，方法论见 `references/code-interpretation.md`。技能仓库/技能平台/Agent 方法库（`skills/*/SKILL.md` + commands/rules/knowledge/安装器）走技能工程解读轨道：`skill_scan.py` 侦察技能清单、frontmatter 质量、包清单漂移、CLI 双实现、IDE 部署目标与供应链风险，按「定位分层/资产结构/包与安装/生命周期/技能规范/治理」六维写解读笔记，用 `code_diagram.py` 画分层架构与安装时序，方法论见 `references/skill-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
 ---
 
 # Anki 卡片生成
@@ -218,6 +218,26 @@ python3 scripts/tree_diagram.py --attach "$OUT/cards.json" --image img/02-war-tr
 - 一张结构图最多挂 3 张卡，问法要不同（分几组 / 这层放什么 / 改动落在哪）；工程类笔记建议 2–3 张（总览 / 内部 / 包结构），正好把配图比例带到 20% 左右。
 - 完整规则、schema、坑表见 `references/diagram-trees.md`。
 
+### A3.7 示例代码卡（技术类精读必配）
+
+语法、API、命令、正则这类文档，只写判据会退化成背诵条文：**每张卡尽量配一段 5–9 行的示例代码 + 行内注释 + `// 输出：`**。细则见 `references/example-code-cards.md`，硬要点：
+
+- 代码写在 `back`（cloze 写 `extra`）里的 `<pre class="code">`，一卡只留一个代码框；不要再用 `<pre class="out">` 单独放结果（两个框手机上要来回滑）。
+- 行数 ≤ **14**（目标 5–9）、单行 ≤ **76** 字符（手机 11.5px 下约 44 个 ASCII 字符一行）；行尾注释太长就换到上一行。
+- 关键行带 `// 解释`；代码里有 `println/console.log/print` 就在末尾补 `// 输出：…`（多行用 `//      ` 续行，不写会变的「今天/当前时间」）。
+- 代码必须**真跑**：单文件 demo 放 `demo/DNN_*.java`（或 `.py`），卡里的数值与真实输出一致；散在各卡的关键断言集中到一个 `demo/verify/` 程序里跑一遍。
+- 纯文字卡批量补代码用脚本（幂等，可反复跑）：
+
+```bash
+python3 $SKILL_DIR/scripts/inline_code.py --cards $OUT/gen/cards.json --stats     # 盘点：覆盖率/注释率/输出率/最长行
+python3 $SKILL_DIR/scripts/inline_code.py --cards $OUT/gen/cards.json --normalize # <pre class="out"> 并进代码块
+python3 $SKILL_DIR/scripts/inline_code.py --cards $OUT/gen/cards.json --inject plan/codebank  # 外挂代码库按 front 灌入
+```
+
+- **420 字背面上限把代码文本也算进去了**：判据压到 2–3 条、代码 5–9 行，别靠删注释腾空间。
+- 手机端渲染规则在 `styles/_align.css` 的「代码块：手机端可读」段（浅纸底、`pre-wrap` 折行、≤430px 降字号），
+  改了这段 CSS 要 `anki_import.py --sync-styling` 推到已导入的模型（见 A7）。
+
 ### A4. 合并成笔记 + cards.json（脚本）
 
 ```bash
@@ -270,6 +290,8 @@ article 档在十项之外另查：配图比例 20–45%、术语 grounding 放�
 
 查十项：结构字段、原子性（正面多问/过长）、可答性（背面是否给了判据）、空话、近似重复、出处、grounding（数字/术语能在原文找到，支持 `chunks` 多块联合）、题型规则（cloze 恰好 1 空、judge 有「答案：」、mcq 有 `答案：` 且干扰项有错因）、信息条、覆盖率；另查 `type_mix_off`（实际题型偏离目标 >12pp）。生成时间由 merge 自动写入每张卡，不再逐卡报警。多子牌组时另查：卡级 `deck` 必须在顶层 `decks` 清单或等于父牌组（`deck_not_declared`，硬错误）、子牌组建议 `::` 分层；总量 ≥20 时某子牌组仅 1–3 张给 `subdeck_too_fragmented` 警告（建议并回上一级，不阻断）。结果里的 `decks.cards_by_deck` 是各牌组张数（父级无 `deck` 字段的卡计入父名）。代码解读轨道可加 `--code-root <工程根> --code-map gen/code-map.json`：校验卡 `source`/`refs` 里的代码文件真实存在（`code_source_missing`、行号越界 `code_line_out_of_range`，均为警告），并按模块统计溯源卡数，对建议覆盖却 0 卡的模块报 `module_no_cards`；结果在 `code` 字段。`problems` 非空即退出码 1，修完再跑。
 
+**内嵌示例代码**（知识卡里的 `<pre class="code">`，不是 `type=code`）另有一套检查，全部落在 `warnings`、不阻断：`code_inline_wide`（单行 >76 字符，手机上折成两行）、`code_inline_too_long`（>14 行）、`code_no_annotation`（一句注释都没有）、`code_no_output`（有 `println/console.log` 但既没写 `// 输出：`、判据里也没提输出）、`code_out_legacy`（残留 `<pre class="out">`）、`code_multi_block`（一卡多个代码框）、`code_brace_unbalanced`（花括号不配对，多半是抄漏的残码）。结果 JSON 多 `inline_code` 段：`coverage / annotation_rate / output_rate / avg_lines / max_line`，技术类精读的 `coverage` 应该接近 100%。
+
 ### A6. 出包 + 预览 + 交付（脚本）
 
 ```bash
@@ -288,6 +310,13 @@ python3 $SKILL_DIR/scripts/build_preview.py --cards $OUT/gen/cards.json --out $O
 - `build_apkg.py` 出包时自动把 `styles/_align.css` 拼到模型 CSS 末尾；`card_format.py` 负责 `basic/vocab` 题型归一、术语卡字段转换与编号答案逐行。历史包迁移可把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段，重导即为更新而非新增。
 - `--style` 选显示样式；`build_preview.py --style all` 额外产出 5 个 `卡片总表-style-<key>.html`，先让用户挑样式再定稿。预览会渲染 `image`（`.figure` + 图注），并把图片复制到 HTML 同目录，`media` 数应等于配图卡数。
 - 交付四件：`<牌组>.apkg`（双击导入）、`<牌组>.tsv`（并进既有类型时用）、`卡片总表.html`（先看再导）、`卡片总表.md`（归档）；轨道 A 额外给康奈尔笔记与 Obsidian 目录。
+- **手机宽度机检**（技术类、带代码/宽表/长链接的牌组建议每轮都跑）：
+
+```bash
+python3 $SKILL_DIR/scripts/mobile_check.py --cards $OUT/gen/cards.json --out $OUT/手机预览.png
+```
+
+  按 390px 宽的容器逐卡渲染（用本机 Chrome/Edge 无头模式），退出码 1 = 有卡撑出屏幕或 `pre.code` 仍要横滑；`overflow` / `pre_scroll` 里带卡号与最大宽度。没装浏览器时输出 `skipped`、不阻断。
 - 首次合作先出 3–5 张让用户确认口径（题型配比、样式、文案风格），确认后再跑全量。
 
 ### A7. 直接导入本机 Anki（可选，需用户同意）
@@ -301,7 +330,9 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 python3 $SKILL_DIR/scripts/anki_import.py --apkg $OUT/<牌组>.apkg \
   --check-only --deck "<牌组名>" --expect <张数>           # 不导入，只复核已导入牌组的内容
 python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
-  --deck "<牌组名>" --expect <张数> --sync-styling         # 旧模型 CSS 残留时补共享排版规范
+  --deck "<牌组名>" --expect <张数> --sync-styling         # 把当前 _align.css 推到同名模型（旧版会被替换）
+python3 $SKILL_DIR/scripts/anki_import.py --apkg $OUT/<牌组>.apkg \
+  --sync-styling --dry-run                                # 只报告哪些模型的共享规范落后，不写 Anki
 ```
 
 **张数对 ≠ 内容对**：`--import` 默认跑内容级校验（`--no-content-check` 可关），退出码 5 表示内容不符。校验项：包内每条笔记字段与本机逐条比对（防「包导进去了但界面还是旧内容」）、模型 CSS 是否含 `全局共享排版规范`、实际渲染卡片的 CSS、`.figure`/`.enum-item` 标记、图片引用是否落到 `collection.media`、字段里有无绝对路径。只用 `getDeckStats` 查张数会漏掉这些最隐蔽的故障。
@@ -319,7 +350,7 @@ python3 $SKILL_DIR/scripts/anki_import.py --import $OUT/<牌组>.apkg \
 - **牌组名必须用 `::` 分层**（`主题::子牌组`），不要用 `>`、`/`、`-`，否则 Anki 里不是层级而是普通字符。多子牌组包导入后，`--deck "<父牌组>" --expect <总数>` 即可：Anki 查询 `deck:"父"` 天然包含全部 `::` 子牌组（`findCards` 计数），内容级校验同样按父名覆盖子级；`getDeckStats` 只统计父牌组自身的直接卡，不能用它的 `total_in_deck` 当总数。
 - 退出码：**2** 连不上 / **3** 导入失败 / **4** 张数或牌组层级不符 / **5** 内容级不符。`--expect` 不符时先查是不是牌组名不一致导致进错牌组，或重复导入了两套。
 - 稳定 guid = 牌组名 + 正面文本：同一 `deck_id` 重复导入是**更新字段**，不会翻倍；改了牌组名会被当成新卡，改名要在 Anki 里改牌组（`createDeck` + `changeDeck` + `deleteDecks`），别重出包。重制包（补配图、改排版）后重导是安全的，但**重导完仍要跑一次 `--check-only`**，确认字段真的被更新（`fields_missing_in_anki` 必须为 0）。
-- **本机同名的旧模型不会被 apkg 自动覆盖 CSS**：Anki 导入遇到同 id 模型时可能保留旧样式，导致「新包进去了，卡片还是居中、编号挤成一团」。内容级校验会检查 `modelStyling` 与 `cardsInfo.css` 是否含 `全局共享排版规范`；缺了就加 `--sync-styling`，它只把 `_align.css` 追加到同名模型（不覆盖用户自定义 CSS）。
+- **本机同名的旧模型不会被 apkg 自动覆盖 CSS**：Anki 导入遇到同 id 模型时可能保留旧样式，导致「新包进去了，卡片还是居中、编号挤成一团、代码块还是深底不折行」。内容级校验会检查 `modelStyling` 与 `cardsInfo.css` 是否含 `全局共享排版规范`，并给出 `shared_version`（`current` / `stale` / `missing`）；`stale` 或 `missing` 就加 `--sync-styling`——它把 `styles/_align.css` **整段替换**到同名模型（样式自身的自定义 CSS 保持不动），所以 `_align.css` 升级（断词、代码块折行、安全区）后已导入的模型也能拿到新规则，不再是「有标记就跳过」。先 `--dry-run` 看清单再真推。
 - **图片是否落地要看 `collection.media`**：`verify_apkg.py` 只证明图在包里，导入后还要确认 `<img src>` 引用的文件在 `getMediaDirPath` 目录下，否则是破图。
 - **新牌组用 `::` 分层时，出包前必须让父牌组也作为独立 deck 存在**。genanki 只写完整名 `本体论笔记::第3章 …`，Anki 导入后 decks 表里只有子级、没有父级，主界面牌组树因此**整支不显示**（AnkiConnect 却能查到全部卡片，极易误判为导入失败）。出包后调一次 `createDeck("父牌组名")` 补建即可；`check_cards`/`anki_import.py` 的 `--expect` 通过不代表界面可见，导入后要再确认父级在 `deckNames` 里。
 - 装插件是对用户环境的**持久改动**，必须显式征得同意；未同意只交付 apkg + 一句「双击导入」。
@@ -829,6 +860,9 @@ PY
 | 导入后牌组不在「F10 开发」下面 | 牌组名用了 `>` 或 `-` | 牌组名统一 `::`；已导入的用 `createDeck` + `changeDeck` 迁移卡片，再 `deleteDecks` 删旧牌组，别重新出包 |
 | 导入后卡片翻倍 | 牌组名变了，guid（牌组名+正面）跟着变 | 改名前先迁移牌组再删旧包；同名的重复导入只会更新字段。**把旧的单牌组专题直接改成 `父::章节` 子牌组同样会翻倍**：先在 Anki 内 `createDeck`+`changeDeck` 迁移，或接受一次性重建并清理旧牌组；新专题无此历史包袱 |
 | 手机上宽表格/长链接把卡片撑出屏幕 | 旧 CSS 无断词与横滑容器，预览页也缺 viewport | 已修：`_align.css` 加 `overflow-wrap:anywhere`、表格/代码块卡内横滑、安全区；预览模板加 `viewport-fit=cover`。重出包/重新生成预览即可；写作上仍应把超宽表拆成多条列表卡（见 `note-methods.md` 手机写作规则） |
+| 手机上代码块要左右拖、或一行折成两行很难看 | ① 模型 CSS 停在旧版共享规范（没有 `white-space:pre-wrap`）② 单行超过 76 字符 | 先 `anki_import.py --sync-styling --dry-run` 看是否 `stale`，再 `--sync-styling` 整段替换；写作上把行尾注释换到上一行、长表达式拆两句（`references/example-code-cards.md`） |
+| 卡片里出现两个代码框（代码一个、输出一个） | 还在用 `<pre class="out">` 单独放运行结果 | `scripts/inline_code.py --cards <cards.json> --normalize` 并进代码块末尾写成 `// 输出：…`，幂等可反复跑 |
+| `// 输出：1` 和真跑结果不一致 | 凭印象写的运行结果 | 真跑 `demo/DNN_*.java` 再抄；散在各卡的断言集中到 `demo/verify/` 一个程序里跑 |
 | 子牌组只有两三张卡、牌组树很碎 | 章节切得太细或该章内容本来就少 | `check_cards.py` 的 `subdeck_too_fragmented` 仅警告不阻断；把该章并回上一级（merge 用 `--subdeck-level` 调高层级，或 atoms 用 `deck` 指定父名），不要为凑章节硬拆 |
 | 装插件后「工具 → 插件」里多一条 | AnkiConnect 已生效 | 不需要就删掉该插件并重启；已导入的卡不受影响 |
 | 导入成功、张数也对，但 Anki 主界面看不到新牌组 | 牌组名用了 `::`，但父牌组没有独立 deck 条目，牌组树整支不显示 | 用 `createDeck("父牌组名")` 补建父级；验证要看 `deckNames` 里父子两级都在，不能只看 `--expect` 通过 |
@@ -1062,6 +1096,7 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 - **文章解读层（A2.5）**：元数据与溯源、可信度分级、六类解读知识点、事实标注口径（不联网）、概念表与单篇内对齐、时效性、配图与 OCR、与轨道 C/D 的边界、失败模式与自查清单：`references/article-interpretation.md`；模板：`templates/文章解读.md`、`templates/文章精读.md`
 - 代码工程解读轨道 D：模式选择、侦察/读码/拆套/溯源/覆盖/维护全流程与命令：`references/code-interpretation.md`
 - 技能工程解读轨道 E：技能清单/frontmatter/包漂移/安装链/IDE 部署/供应链风险与六维写法：`references/skill-interpretation.md`
+- **示例代码卡**（知识卡内嵌 `<pre class="code">`：行宽/行数/注释/输出/批量补代码/手机端 CSS 与验收/坑表）：`references/example-code-cards.md`；脚本 `scripts/inline_code.py`（stats / normalize / inject）、`scripts/mobile_check.py`（390px 逐卡查横向溢出）
 - 笔记方法、七类知识点问法、题型规则、原子性自检、正反例：`references/note-methods.md`
 - 支持的格式矩阵、分块规则、文件夹遍历、出处生成、失败处置：`references/ingest-formats.md`
 - 五套样式对照、信息条规格、新增样式的步骤：`styles/README.md`

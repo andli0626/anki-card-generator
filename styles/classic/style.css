@@ -11,7 +11,9 @@
   margin: 0 auto;
   box-sizing: border-box;
   -webkit-font-smoothing: antialiased;
-}
+
+  --code-bg: #f8f8f6; --code-fg: #26262b;
+  --code-border: #e2e0d8; --code-edge: #5b7fa6;}
 
 /* ---------- 题干 ---------- */
 .q, .front {

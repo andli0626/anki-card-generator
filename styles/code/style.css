@@ -10,7 +10,9 @@
   max-width: 800px;
   margin: 0 auto;
   box-sizing: border-box;
-}
+
+  --code-bg: #161b22; --code-fg: #c9d1d9;
+  --code-border: #30363d; --code-edge: #39d353;}
 .q, .front {
   font-size: 18.5px;
   font-weight: 600;

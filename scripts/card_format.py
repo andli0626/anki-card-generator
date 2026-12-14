@@ -24,6 +24,8 @@ STYLES_DIR = os.path.join(SKILL_DIR, "styles")
 CONFIG_PATH = os.path.join(SKILL_DIR, "config.json")
 ALIGN_CSS_PATH = os.path.join(STYLES_DIR, "_align.css")
 ALIGN_MARKER = "全局共享排版规范"
+# 共享规范文件的第一行注释，用来定位「模型 CSS 里哪一段是共享规范」
+ALIGN_BANNER = "/* 全局共享排版规范"
 
 
 def skill_config():
@@ -57,15 +59,40 @@ def align_css():
     """读共享排版 CSS；文件不存在时返回空串（不阻断出包）。"""
     if not os.path.isfile(ALIGN_CSS_PATH):
         return ""
-    return open(ALIGN_CSS_PATH, encoding="utf-8").read()
+    with open(ALIGN_CSS_PATH, encoding="utf-8") as f:
+        return f.read()
+
+
+def split_align(css):
+    """把一段 CSS 拆成 (样式自身部分, 共享规范部分)。
+
+    共享规范永远是追加在末尾的一整段（以 ALIGN_BANNER 开头），
+    所以从 banner 处截断即可；没带规范时第二项为空串。
+    """
+    css = css or ""
+    i = css.find(ALIGN_BANNER)
+    if i < 0:
+        return css, ""
+    return css[:i], css[i:]
+
+
+def rebase_align(css):
+    """把 CSS 里的共享规范整段替换成当前 styles/_align.css。
+
+    旧实现是「有标记就跳过」，导致 `_align.css` 升级（新增手机端代码块规则等）
+    之后，已经拼过旧规范的样式永远拿不到新规则。这里改成幂等替换：
+    规范段每次都取当前文件内容，样式自身部分原样保留。
+    """
+    extra = align_css()
+    base, _old = split_align(css)
+    if not extra:
+        return css or ""
+    return base.rstrip() + "\n\n" + extra
 
 
 def with_align_css(css):
-    """把共享规范拼到样式 CSS 末尾，幂等（重复调用不会叠加）。"""
-    extra = align_css()
-    if not extra or ALIGN_MARKER in (css or ""):
-        return css or ""
-    return (css or "").rstrip() + "\n\n" + extra
+    """把共享规范拼到样式 CSS 末尾（版本化幂等：旧规范会被新规范替换）。"""
+    return rebase_align(css)
 
 
 def normalize_card(card):

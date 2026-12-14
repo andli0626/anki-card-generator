@@ -38,6 +38,14 @@ CLAIM_NEEDS_ADDRESS = {"self_contradict", "suspect", "ocr"}
 CODE_MAX_LINES = 18          # 一屏上限
 CODE_MAX_WIDTH = 72          # 单行字符上限，超过就要横向拖很久
 CODE_SKIP_RE = re.compile(r"^\s*(?:⋮|\.\.\.|…)\s*(\d+)?\s*$")
+
+# ---- 内嵌示例代码（知识卡里手写 <pre class="code">，不是 type=code 的源码摘抄）----
+# 手机 11.5px 等宽字体下，约 44 个 ASCII 字符就是一行；超过 76 字符会折成两行以上。
+INLINE_CODE_MAX_LINES = 14
+INLINE_CODE_MAX_WIDTH = 76
+INLINE_CODE_RE = re.compile(r'(?is)<pre\s+class="code"[^>]*>(.*?)</pre>')
+INLINE_OUT_BLOCK_RE = re.compile(r'(?is)<pre\s+class=["\']out["\'][^>]*>')
+INLINE_OUTPUT_RE = re.compile(r"(?:输出|OUTPUT)[\s:：]")
 CODE_REF_RE = re.compile(
     r"^(?P<path>.*?):(?P<start>\d+)(?:\s*[-–~]\s*(?P<end>\d+))?\s*$")
 
@@ -111,6 +119,70 @@ def bullets(back):
 
 CN_NUM = {"十四": "14", "十三": "13", "十二": "12", "十一": "11", "十": "10",
           "两": "2", "二十": "20", "十五": "15"}
+
+
+def inline_code_checks(c, kid, warn, stats):
+    """知识卡里手写的 `<pre class="code">` 示例代码体检（全部是警告，不阻断）。
+
+    技术类精读（Java/Python/前端语法、命令手册）的卡大多是「判据 + 一段示例代码」，
+    这类代码不在 `code` 字段上，`type=code` 那套校验覆盖不到，所以单独查：
+    行宽（手机折行）、行数（一屏）、注释（有没有解释）、运行结果（有没有 `// 输出：`）、
+    旧写法残留（`<pre class="out">` 会变成第二个框）、花括号配对（残码）。
+    """
+    text = "\n".join(str(c.get(k) or "") for k in ("front", "back", "extra", "code"))
+    if str(c.get("type") or "") == "code":
+        return  # type=code 的源码摘抄走 code_snippet_* 那一套，不重复查
+    if INLINE_OUT_BLOCK_RE.search(text):
+        warn("code_out_legacy", kid,
+             "还在用 <pre class=\"out\"> 单独放运行结果：手机上会变成两个框，"
+             "把结果并进代码块末尾写成 `// 输出：…`（scripts/inline_code.py --normalize）")
+    codes = [b for b in INLINE_CODE_RE.findall(text) if b.strip()]
+    if not codes:
+        return
+    if len(codes) > 1:
+        warn("code_multi_block", kid,
+             "一张卡里有 %d 个代码块：合并成一段，手机上一屏只留一个框" % len(codes))
+    stats["cards"] += 1
+    worst_w, lines_total, widest = 0, 0, ""
+    for b in codes[:1]:
+        body = re.sub(r"(?is)<code[^>]*>|</code>", "", b)
+        body = html.unescape(re.sub(r"(?i)<br\s*/?>", "\n", body))
+        rows = [r.rstrip() for r in body.split("\n") if r.strip()]
+        lines_total += len(rows)
+        for r in rows:
+            if len(r) > worst_w:
+                worst_w, widest = len(r), r
+    stats["_lines"] += lines_total
+    stats["max_line"] = max(stats.get("max_line", 0), worst_w)
+    if lines_total > INLINE_CODE_MAX_LINES:
+        warn("code_inline_too_long", kid,
+             "代码 %d 行，超过手机一屏上限 %d 行；只留能说明这一问的几行"
+             % (lines_total, INLINE_CODE_MAX_LINES))
+    if worst_w > INLINE_CODE_MAX_WIDTH:
+        warn("code_inline_wide", kid,
+             "有行 %d 字符（%s），手机 11.5px 下会折成两行；"
+             "拆成两句或把注释换到上一行" % (worst_w, widest[:46]))
+    first = codes[0]
+    if not re.search(r"(//|#|/\*|<!--|--\s)", first):
+        warn("code_no_annotation", kid,
+             "代码里一句注释都没有：至少给关键行补 `// 这行在干什么`")
+    else:
+        stats["with_annotation"] += 1
+    has_out = bool(INLINE_OUTPUT_RE.search(first))
+    if has_out:
+        stats["with_output"] += 1
+    runs = re.search(r"(System\.out\.print|console\.log|print\(|fmt\.Print|echo )", first)
+    if runs and not has_out:
+        explains = re.search(r"(输出|结果|打印)", plain(c.get("back") or "") + plain(c.get("extra") or ""))
+        if explains:
+            stats["with_output"] += 1
+        else:
+            warn("code_no_output", kid,
+                 "代码会打印东西，但没写运行结果：补一行 `// 输出：…` 或在判据里写明输出")
+    op, cl = first.count("{"), first.count("}")
+    if op != cl:
+        warn("code_brace_unbalanced", kid,
+             "花括号不配对（{ ×%d / } ×%d）：多半抄漏了收尾括号，代码跑不起来" % (op, cl))
 
 # 代码解读模式：从 source 文本里抽相对文件路径（去掉 URL 后使用）
 CODE_PATH_RE = re.compile(
@@ -284,6 +356,8 @@ def main():
     file_text_cache = {}
     code_stats = {"code_cards": 0, "snippet_checked": 0, "snippet_failed": 0,
                   "avg_lines": 0, "_lines": 0}
+    inline_stats = {"cards": 0, "with_annotation": 0, "with_output": 0,
+                    "avg_lines": 0, "_lines": 0, "max_line": 0}
 
     def bad(code, kid, msg):
         problems.append({"code": code, "card": kid, "msg": msg})
@@ -535,6 +609,9 @@ def main():
                 bad("bullet_count", kid, "背面要点 %d 条，要求 2–4 条（上限 6）" % n)
             if len(back_text) > 420:
                 bad("back_too_long", kid, "背面 %d 字，超 420" % len(back_text))
+
+        # 内嵌示例代码（知识卡里的 <pre class="code">）：手机可读 + 有注释 + 有输出
+        inline_code_checks(c, kid, warn, inline_stats)
 
         joined = plain(c.get("back")) + plain(c.get("extra"))
         for w in EMPTY_WORDS:
@@ -814,6 +891,19 @@ def main():
                                 % snippet_stats["ratio"]})
 
     result["code"] = code_result
+
+    # 内嵌示例代码统计：技术类精读看这几个数就够了
+    lines_total = inline_stats.pop("_lines", 0)
+    if inline_stats["cards"]:
+        inline_stats["avg_lines"] = round(lines_total / float(inline_stats["cards"]), 1)
+        inline_stats["coverage"] = round(100.0 * inline_stats["cards"] / max(1, len(cards)), 1)
+        inline_stats["annotation_rate"] = round(
+            100.0 * inline_stats["with_annotation"] / inline_stats["cards"], 1)
+        inline_stats["output_rate"] = round(
+            100.0 * inline_stats["with_output"] / inline_stats["cards"], 1)
+    else:
+        inline_stats["coverage"] = inline_stats["annotation_rate"] = inline_stats["output_rate"] = 0
+    result["inline_code"] = inline_stats
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(0 if not problems else 1)

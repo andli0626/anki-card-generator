@@ -38,15 +38,23 @@ code {
   color: #7a4b12;
 }
 pre.code {
-  background: #2f2a24;
-  color: #f5efe2;
-  padding: 14px 16px;
+  background: #fbf7ec;
+  color: #33291e;
+  border: 1px solid #e3d7bf;
+  border-left: 3px solid #c8a97e;
+  padding: 10px 12px;
   border-radius: 8px;
-  font-family: Menlo, Consolas, monospace;
-  font-size: .78em;
-  line-height: 1.6;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.62;
+  /* 长行保持单行、块内左右滑动（行号 sticky 钉在左侧），不折行也不裁切 */
   overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
   margin: 12px 0;
 }
 pre.code code { background: none; color: inherit; padding: 0; }

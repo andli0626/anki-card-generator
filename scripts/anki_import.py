@@ -33,6 +33,8 @@ ADDON_ID = "2055492159"
 ADDON_SRC = "https://codeload.github.com/FooSoft/AnkiConnect/zip/refs/heads/master"
 # styles/_align.css 的头部标记；模型 CSS 里没有它就说明左对齐/编号逐行没生效
 CSS_MARKER = "全局共享排版规范"
+# 共享规范段的第一行（整段追加在 CSS 末尾，可据此整段替换成新版）
+CSS_BANNER = "/* 全局共享排版规范"
 ALIGN_CSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "styles", "_align.css")
 
 
@@ -236,13 +238,33 @@ def content_check(apkg, deck, expect=None, sample=6):
     for name in pkg["model_names"]:
         try:
             st = call("modelStyling", modelName=name)["css"]
+            _base, block = split_align(st)
+            state = align_state(block)
             css_report[name] = {"len": len(st), "shared": CSS_MARKER in st,
+                                "shared_version": state,
                                 "left_rules": st.count("text-align: left !important")}
-            if CSS_MARKER not in st:
+            if state == "missing":
                 problems.append("模型「%s」CSS 缺共享排版规范（仍会居中/编号不逐行），用 --sync-styling 修复" % name)
+            elif state == "stale":
+                problems.append("模型「%s」的共享排版规范是旧版本（缺断词/代码块折行等新规则），"
+                                "用 --sync-styling 更新" % name)
         except Exception as e:  # noqa: BLE001
             css_report[name] = {"error": str(e)}
-            problems.append("读不到模型「%s」的 CSS：%s" % (name, e))
+            # 常见根因：包内 model.id 与本机某套模型撞车，Anki 复用了旧模型名，
+            # 于是「新名字」查不到。这里顺手把本牌组实际用的模型名报出来。
+            actual = []
+            try:
+                cids = call("findCards", query="deck:%s" % deck)[:5]
+                if cids:
+                    actual = sorted({c.get("modelName") for c in (call("cardsInfo", cards=cids) or [])
+                                     if c.get("modelName")})
+            except Exception:  # noqa: BLE001
+                actual = []
+            hint = ""
+            if actual:
+                hint = ("；本牌组实际用的是「%s」——多半是包内 model.id 与本机同 id 模型撞车，"
+                        "给本专题换一个独立 model.id 后重出包" % " / ".join(actual))
+            problems.append("读不到模型「%s」的 CSS：%s%s" % (name, e, hint))
     out["css"] = css_report
 
     # 字段里的渲染标记 + 实际卡片渲染出的 CSS
@@ -283,29 +305,62 @@ def content_check(apkg, deck, expect=None, sample=6):
     return out
 
 
-def sync_styling(apkg):
-    """把 _align.css 追加到本机同名模型，修复「旧模型 CSS 残留」。
+def split_align(css):
+    """拆成 (样式自身部分, 共享规范段)；共享规范永远追加在末尾。"""
+    css = css or ""
+    i = css.find(CSS_BANNER)
+    if i < 0:
+        return css, ""
+    return css[:i], css[i:]
 
-    不整个覆盖 CSS（会清掉用户自定义），只补共享排版规范；
-    已有标记或模型不存在时跳过。属于显式修复动作，需用户/调用方主动加 --sync-styling。
+
+def norm_css(text):
+    """比对用的归一化：去行尾空白、空行折叠、首尾去空白。"""
+    lines = [ln.rstrip() for ln in (text or "").replace("\r\n", "\n").split("\n")]
+    return "\n".join([ln for ln in lines if ln.strip()]).strip()
+
+
+def align_state(block):
+    """共享规范段的版本状态：missing / stale / current。"""
+    if not os.path.isfile(ALIGN_CSS):
+        return "unknown"
+    if not (block or "").strip():
+        return "missing"
+    with open(ALIGN_CSS, encoding="utf-8") as f:
+        want = norm_css(f.read())
+    return "current" if norm_css(block) == want else "stale"
+
+
+def sync_styling(apkg, dry_run=False):
+    """把当前 _align.css 推到本机同名模型。
+
+    规范段按整段替换（不是「有就跳过」）：`_align.css` 升级后，
+    已经拼过旧规范的模型也能拿到新规则（断词、代码块折行、安全区等）。
+    样式自身部分（用户自定义 CSS）保持不动。
     """
     if not os.path.isfile(ALIGN_CSS):
         return {"error": "找不到 %s" % ALIGN_CSS}
-    align = open(ALIGN_CSS, encoding="utf-8").read()
+    with open(ALIGN_CSS, encoding="utf-8") as f:
+        align = f.read()
     pkg = read_apkg(apkg)
-    fixed, skipped = [], []
+    added, updated, skipped = [], [], []
     for name in pkg["model_names"]:
         try:
             cur = call("modelStyling", modelName=name)["css"]
         except Exception as e:  # noqa: BLE001
             skipped.append({"name": name, "reason": "模型不存在或读不到：%s" % e})
             continue
-        if CSS_MARKER in cur:
-            skipped.append({"name": name, "reason": "已有共享排版规范"})
+        base, block = split_align(cur)
+        state = align_state(block)
+        if state == "current":
+            skipped.append({"name": name, "reason": "已是当前版本"})
             continue
-        call("updateModelStyling", model={"name": name, "css": cur.rstrip() + "\n\n" + align})
-        fixed.append(name)
-    return {"fixed": fixed, "skipped": skipped}
+        new_css = base.rstrip() + "\n\n" + align
+        if not dry_run:
+            call("updateModelStyling", model={"name": name, "css": new_css})
+        (added if state == "missing" else updated).append(name)
+    return {"fixed": added + updated, "added": added, "updated": updated,
+            "skipped": skipped, "dry_run": dry_run}
 
 
 def main():
@@ -321,7 +376,9 @@ def main():
     ap.add_argument("--no-content-check", action="store_true",
                     help="跳过内容级校验（只查张数与牌组层级）")
     ap.add_argument("--sync-styling", action="store_true",
-                    help="把 _align.css 追加到本机同名模型，修复旧 CSS 残留")
+                    help="把当前 _align.css 整段推到本机同名模型（旧版本会被替换，修复旧 CSS 残留）")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="配合 --sync-styling：只报告哪些模型该更新，不写 Anki")
     args = ap.parse_args()
 
     if args.ping:
@@ -360,7 +417,7 @@ def main():
             sys.exit(3)
         out = {"ok": bool(ok), "apkg": apkg}
         if args.sync_styling:
-            out["styling_sync"] = sync_styling(apkg)
+            out["styling_sync"] = sync_styling(apkg, dry_run=args.dry_run)
         if args.deck:
             out["verify"] = verify(args.deck, args.expect)
             if out["verify"].get("mismatch"):
