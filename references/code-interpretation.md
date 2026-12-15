@@ -249,6 +249,20 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 
 规模与配图比例：页面 12–18 张（核心链路 + 有状态差异的页），配图占卡总量 20–35%，单卡不超 2 图。
 
+**跑不起来的工程，不要硬拍截图**。以下四种情况先判定「能不能起服务」，别把时间花在 `npm install` 上：
+
+| 症状 | 判定 | 处理 |
+|---|---|---|
+| `vue.config.js` 里 `require('./build')` 但仓库无 `build/` | 构建链缺件 | 判断为不可跑，只讲调用链 |
+| 配置全在 `node_modules/<cli 包>` 里、仓库无 `node_modules` | 需私服装依赖 | 可跑但成本高，需用户明确授权再装 |
+| `devServerProxy` 指向 `localhost:8070`、`180.101.x.x:8080` | 后端不在本机 | 起了也是全 401/404 |
+| 需要 APP 容器（`ejs.os.ejs` 为真才出内容） | 无宿主 | H5 端只会看到降级占位 |
+
+这时改用**结构图/流程图**承担「图回答长什么样」的角色，替代关系写进交付物：结构图回答「它由哪几层组成、走哪条链」，`file:line` 回答「怎么写的」。并在 `使用说明.md` 的「已知限制」里明写一句「N 张图均为结构与流程自绘，不含真实运行截图」+ 原因（缺 `node_modules` / 后端在 localhost），别让读者以为是漏拍。
+
+容器类工程的图，优先选这五张（一套 8 章 / 130 张卡的量级刚好）：
+架构分层（谁调谁）、启动装配（入口几条分支）、协议/契约（宿主与页面的约定）、加密或鉴权链路（一条数据从进入到落地）、卡片/页面全景（在册 vs 历史、启用 vs 废弃）。
+
 ## D3 拆套与子牌组（建议 + 用户确认，不自动改结构）
 
 阈值（`code_scan` 给建议，最终在 `plan/deck-plan.md` 确认）：
@@ -290,9 +304,41 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 - `front/back` 两字段问答，背面 2–4 条要点、≤420 字，标出处；生成时间由出包统一补。
 - `deck` 是完整牌组名（最高优先）；不填则用 `chapter` 匹配或全部归父牌组。
 - `source` 可直接写 `file:line`；`refs` 是结构化代码出处，供 `check_cards --code-root` 校验。
+- **配图字段是 `image` + `image_caption`**，`image` 写**绝对路径**（相对路径会被当成缺失）。一图可以挂多张不同视角的卡（问法必须不同：协议是什么 / 为什么这样定 / 出错怎么查），但别让同一张图在相邻两卡重复出现。`check_cards --profile tech` 的配图比例下限是 0.15，低于只告警（`image_ratio_low`）不阻断；结构图 5–7 张撑 120+ 张卡时天然偏低，可接受，但要把每张图挂在它真正解释的那张卡上，而不是凑数。
 - **chunk 从哪来**：先把写好的解读笔记（`解读笔记/` 整个目录）喂给 `ingest_source.py` 生成 `chunks.json`，
   原子的 `chunk_id` 指向笔记块；`source/refs` 再指向真实代码。这样既满足 grounding，又保留代码溯源。
 - 业务模式优先「业务规则/流程/数据/接口/坑」类卡；技术模式增加代码对比、改错、配置类卡（`type: code`）。
+
+**填空卡（`type: cloze`）的字段是 `text` + `extra`，不是 `front` + `back`**：写成 `front` 的挖空文本会被 merge 静默丢弃，出包后是一批空卡（`check_cards` 报 `cloze_empty`）。正确写法：
+
+```json
+{"type": "cloze",
+ "text": "工程 <code>src/</code> 下共 {{c1::1098}} 个文件。",
+ "extra": "<ol><li>整包约 16MB</li><li>行数前八全是框架与第三方</li></ol>",
+ "chunk_id": "01-工程定位-0004", "source": "src/ 目录统计", "tags": ["体量"]}
+```
+
+`text` 里**只放一个 `{{c1::}}`**：`check_cards` 要求"填空一句恰好 1 个挖空"，多挖空（c2/c3）会同时触发 `cloze_count`。其余要点写进 `extra`，不要让 `text` 里出现 `…` 占位（读起来像缺字）。
+
+**`judge` 与 `mcq` 有硬格式，凭「写得像」一定会被 check 拦下**（都是 `problems`，退出码 1）：
+
+- `judge`：背面必须出现「答案」，且含「正确/错误/对/错」之一，否则 `judge_no_answer`。同时背面要点要 2–4 条（`bullet_count`），所以不能写成一段话，写成：
+
+```json
+{"type": "judge",
+ "front": "判断：直接编辑 <code>src/pages.json</code> 加页面，构建后会保留。",
+ "back": "<ol><li><b>答案：错误</b>。pages.json 是 78 个 router.js 合并的产物</li><li>手改会在下次构建被覆盖，要改对应目录的 router.js</li></ol>"}
+```
+
+- `mcq`：**4 个选项必须写在 `front` 里、行首是 `A.` `B.` `C.` `D.`**（正则逐行匹配 `^\s*[A-D][.、．:：]`），写在背面不算，报 `mcq_options … 实际 0`；背面还要有「答案：X」（`mcq_no_answer`）。选项放进正面后正面会变长，但 `front_too_long` 只对 `qa` 生效，不会误报。
+
+```json
+{"type": "mcq",
+ "front": "哪张卡片的数据不来自 homepage 聚合接口？<br>\nA. 轮播图\nB. 热门专区\nC. 新闻资讯\nD. 一件事",
+ "back": "<ol><li><b>答案：C</b>。新闻走配置项 + 栏目列表两段接口</li><li>其余三张都取 custom.*_json</li></ol>"}
+```
+
+批量修法：atoms 是 JSON，用一段脚本按 `type` 统一补齐（判定正误看背面首字是不是「错/不能/不一定」），比逐张手改快，但**改完要 grep 一遍确认语义没抄反**——「答案：正确/错误」一旦判反，比格式错误更伤。
 
 ## D5 merge 与质量闸门
 
@@ -316,6 +362,8 @@ python3 "$SKILL_DIR/scripts/check_cards.py" \
   --code-root /path/to/repo \
   --code-map "$OUT/gen/code-map.json"
 ```
+
+子牌组命名模板（`--deck-template`）的占位符是 **`{parent} {idx} {title}`**，`idx` 自动补两位；不是 `{index}` / `{chapter}`。写错不报错，只会静默生成一个名为 `::{index} {chapter}` 的牌组把全部卡装进去。改命名前先看 `plan_cards.py` 的 `render_deck_name`。
 
 代码模式新增的检查结果：
 
@@ -350,7 +398,7 @@ python3 "$SKILL_DIR/scripts/build_apkg.py" \
   --cards "$OUT/gen/cards.json" --out "$OUT/<牌组名>.apkg" --style paper
 python3 "$SKILL_DIR/scripts/verify_apkg.py" \
   --apkg "$OUT/<牌组名>.apkg" --expect-cards <张数> \
-  --deck "<父牌组名>" --expect-deck-count <父+子牌组数>
+  --deck "<父牌组名>" --expect-deck-count <子牌组数>   # 只数 :: 子牌组，不含父牌组
 python3 "$SKILL_DIR/scripts/build_preview.py" \
   --cards "$OUT/gen/cards.json" --out "$OUT/卡片总表" --style all
 # 用户要求直接导入时：anki_import.py（先 --ping），命令见 SKILL.md A7

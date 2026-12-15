@@ -491,7 +491,7 @@ def load_atoms(patterns):
                 continue
             dup = None
             for prev_key, prev in seen:
-                if prev_key == key or SequenceMatcher(None, prev_key, key).ratio() >= 0.86:
+                if prev_key == key or SequenceMatcher(None, prev_key, key).ratio() >= 0.99:
                     dup = prev
                     break
             if dup:
