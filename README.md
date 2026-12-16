@@ -80,6 +80,11 @@ OUT=./微信读书-思考快与慢
 python3 scripts/weread_notes.py --in ~/Downloads/笔记.txt --book "《思考，快与慢》" --out $OUT
 python3 scripts/weread_map.py --notes $OUT/source/*.book.json --out $OUT   # 章 → 屏/页/预估卡/状态
 
+# 书籍整体介绍（封面/评分/主要章节/阅读建议 → notes/书籍介绍.md + book-intro.json）
+python3 scripts/weread_cover.py --image cover.png --json > $OUT/book-cover.json   # 有封面/详情页截图时认书
+python3 scripts/weread_intro.py --out $OUT --book "《思考，快与慢》" --notes-json $OUT/source/*.book.json
+python3 scripts/weread_intro.py --check $OUT/notes/书籍介绍.md   # 补全语义块后校验，退出码 1 不通过
+
 # 入口 D（兜底）：GUI 逐屏截图（macOS）
 python3 scripts/weread_capture.py --start 54 --screens 16 --out $OUT/pages --dry-run
 python3 scripts/weread_capture.py --start 54 --screens 16 --out $OUT/pages [--mode single] [--resume]
@@ -96,7 +101,7 @@ python3 scripts/concept_diagram.py --spec $OUT/figs/rag-flow.json --out $OUT/fig
 python3 scripts/check_cards.py --cards $OUT/gen/cards.json --profile book --quote-source $OUT/source
 ```
 
-关键口径：先选入口，别默认去操作客户端；页码复核以 `page-map.json` 为准（左右分条 + 成对 `N/N+1`），章节边界禁止用拼图缩略图肉眼判断；章节地图按「章名」对齐、页码只作辅助；书中图走 `--detect` 后人工勾选，表格/代码优先重建成文本；知识点结构图自绘并适配手机（竖排、宽 ≤1080px、节点 ≤12）。详见 `references/weread-workflow.md` 与 `references/weread-interpretation.md`。
+关键口径：先选入口，别默认去操作客户端；页码复核以 `page-map.json` 为准（左右分条 + 成对 `N/N+1`），章节边界禁止用拼图缩略图肉眼判断；章节地图按「章名」对齐、页码只作辅助；解读一本书先出书籍整体介绍（封面、微信读书推荐值原值、主要章节、落到章号的阅读建议，缺的写「未获取」不编造，`weread_intro.py --check` 把关）；书中图走 `--detect` 后人工勾选，表格/代码优先重建成文本；知识点结构图自绘并适配手机（竖排、宽 ≤1080px、节点 ≤12）。详见 `references/weread-workflow.md` 与 `references/weread-interpretation.md`。
 
 代码工程解读（轨道 D，详见 `references/code-interpretation.md`）：
 
@@ -147,13 +152,13 @@ python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分
 ## 目录
 
 - `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D/E 入口）
-- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/章节地图（weread_map.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/封面认书（weread_cover.py）/章节地图（weread_map.py）/书籍整体介绍（weread_intro.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
 - `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
-- `templates/`：解读笔记（全书层）、章节精读（章层）两套书籍解读模板
+- `templates/`：书籍介绍（全书第 0 块：封面/评分/主要章节/阅读建议）、解读笔记（全书层）、章节精读（章层）三套书籍解读模板
 - `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
-- `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染）
+- `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）
 - `tests/code_diagram/specs/`：六类代码图合成 spec（architecture/class/sequence/flow/er/state），可直接改写复用
 - `docs/`：历次升级说明；**新手从 0 到 1 搭建与迭代的完整顺序见 `docs/新手从0到1开发指南.md`**（最小闭环、接线六处、三条兼容红线、回归三层）
 

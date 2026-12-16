@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Anki 卡片生成 — 把一篇文档，变成一副能复习的牌组</title>
-<meta name="description" content="anki-card-generator 是一个把文档、文件夹、网页文章、代码工程和微信读书书籍拆成知识点，产出笔记文档与 Anki 卡片的技能。问答为主，每张卡带分类、生成时间与来源，五套样式，出包体检与导入校验齐全。">
+<meta name="description" content="anki-card-generator 是一个把文档、文件夹、网页文章、代码工程和微信读书书籍拆成知识点，产出笔记文档与 Anki 卡片的技能。问答为主，每张卡带分类、生成时间与来源，五套样式，出包体检与导入校验齐全；微信读书解读先出书籍整体介绍（封面、推荐值评分、主要章节、阅读建议）。">
 <meta name="theme-color" content="#f5f5f7">
 <meta property="og:title" content="Anki 卡片生成 — 文档到牌组的一条流水线">
 <meta property="og:description" content="按卡片笔记法与康奈尔笔记法拆点，五套样式，每卡带来源与生成时间，出包体检 + 导入后内容级校验。">
@@ -280,6 +280,7 @@ section{padding:96px 0}
 .t-b{--tc:#1f7a4d;--tbg:rgba(31,143,85,.1)}
 .t-c{--tc:#8a5a12;--tbg:rgba(169,118,47,.12)}
 .t-d{--tc:#6b5bd2;--tbg:rgba(107,91,210,.1)}
+.t-e{--tc:#0b6b6b;--tbg:rgba(11,107,107,.1)}
 
 /* ============ quality ============ */
 .quality{background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.6) 40%,rgba(255,255,255,0))}
@@ -779,8 +780,8 @@ footer{
 <!-- ===== 数据条 ===== -->
 <div class="stats reveal">
   <div class="stat"><strong>5</strong><span>套卡片样式</span></div>
-  <div class="stat"><strong>27</strong><span>个确定性脚本</span></div>
-  <div class="stat"><strong>4</strong><span>条出卡轨道</span></div>
+  <div class="stat"><strong>46</strong><span>个确定性脚本</span></div>
+  <div class="stat"><strong>5</strong><span>条出卡轨道</span></div>
   <div class="stat"><strong>0</strong><span>次内容上传</span></div>
 </div>
 
@@ -788,9 +789,9 @@ footer{
 <section id="tracks">
   <div class="wrap">
     <div class="sec-head reveal">
-      <div class="eyebrow">四条轨道</div>
+      <div class="eyebrow">五条轨道</div>
       <h2>先判断你在哪条线上，再动手。</h2>
-      <p>文档、代码工程、微信读书，入口不一样，产物也不一样。它不会把所有输入都硬塞进同一条流程。</p>
+      <p>文档、微信读书、代码工程、技能仓库，入口不一样，产物也不一样。它不会把所有输入都硬塞进同一条流程。</p>
     </div>
     <div class="tracks">
       <article class="track t-a reveal">
@@ -808,14 +809,20 @@ footer{
       <article class="track t-c reveal">
         <span class="badge">轨道 C · 书籍</span>
         <h3>微信读书解读</h3>
-        <p>「解读这本书 / 第 X 章」。四个入口取原文：笔记导出、截图包、PDF，最后才是 GUI 逐屏截图。先出章节地图，再写解读稿，书中图检测 + 自绘结构图，最后续接轨道 A 出卡。</p>
-        <div class="out"><b>产物：</b>章节地图 · 解读稿 · 书中图与自绘图 · 引用核对表 · apkg</div>
+        <p>「解读这本书 / 第 X 章」。四个入口取原文：笔记导出、截图包、PDF，最后才是 GUI 逐屏截图。先出书籍整体介绍——封面、微信读书推荐值、主要章节与阅读建议（缺的写未获取，不编造），再出章节地图与解读稿，书中图检测 + 自绘结构图，最后续接轨道 A 出卡。</p>
+        <div class="out"><b>产物：</b>书籍介绍（封面 / 评分 / 章节 / 阅读建议）· 章节地图 · 解读稿 · 书中图与自绘图 · 引用核对表 · apkg</div>
       </article>
       <article class="track t-d reveal">
         <span class="badge">轨道 D · 新</span>
         <h3>代码工程解读</h3>
         <p>给一个真实项目目录，先侦察出 code-map，再按模块写解读笔记——每条结论都带 file:line 证据，按模块拆套出子牌组，能直接承接二开与资产盘点。</p>
         <div class="out"><b>产物：</b>code-map · 解读笔记（file:line）· 模块子牌组 · 溯源校验 · apkg</div>
+      </article>
+      <article class="track t-e reveal">
+        <span class="badge">轨道 E · 新</span>
+        <h3>技能工程解读</h3>
+        <p>给一个 skills 仓库或技能平台，先侦察技能清单、frontmatter、包漂移、安装链与供应链风险，再按六个维度写解读笔记，配上分层架构与安装时序图。</p>
+        <div class="out"><b>产物：</b>skill-map · 六维解读笔记 · 架构/时序图 · 治理风险表 · apkg</div>
       </article>
     </div>
   </div>
@@ -1106,7 +1113,7 @@ guid = genanki.<span class="k">guid_for</span>(card[<span class="s">"front"</spa
       </div>
     </div>
     <div class="foot-bottom">
-      <span>版本 v1.1.1 · 自带自动更新</span>
+      <span>版本 v1.9.0 · 自带自动更新</span>
       <span>本页示例卡片为演示内容</span>
     </div>
   </div>

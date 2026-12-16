@@ -47,6 +47,33 @@ BULLET_RE = re.compile(r"^\s*(?:[>》]\s*|[•·\-–—*]\s*|\d{1,3}[.、)）]\
 MD_HEAD_RE = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*$")
 
 
+# 导出文件头里的元信息行（作者：… / 出版社：… / 字数：…）→ book.json 的 meta 键
+META_MAP = {
+    "作者": "author", "译者": "translator", "出版社": "publisher",
+    "出版时间": "pubdate", "出版日期": "pubdate", "ISBN": "isbn", "字数": "words",
+    "页数": "pages", "书名": "title", "原名": "orig_title", "评分": "rating",
+    "推荐值": "rating",
+}
+
+
+def parse_meta(meta_lines):
+    """把「作者：黄佳」「《书名》」这类元信息行解析成 {key: value}，解析不了就跳过。"""
+    meta = {}
+    for raw in meta_lines or []:
+        s = raw.strip()
+        m = re.match(r"^《([^》]{1,60})》$", s)
+        if m:
+            meta.setdefault("title", m.group(1).strip())
+            continue
+        m = re.match(r"^\s*([^:：]{1,10}?)\s*[:：]\s*(.+?)\s*$", s)
+        if not m:
+            continue
+        key = META_MAP.get(re.sub(r"\s+", "", m.group(1)))
+        if key and m.group(2) and key not in meta:
+            meta[key] = m.group(2).strip()
+    return meta
+
+
 def norm_title(t):
     t = re.sub(r"^第\s*([0-9０-９一二三四五六七八九十百千]+)\s*([章部篇节回讲])", r"第\1\2 ", t.strip())
     return re.sub(r"\s+", " ", t).strip()
@@ -282,8 +309,11 @@ def main():
         with open(os.path.join(out_dir, "_unparsed.txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(unparsed))
 
+    meta = parse_meta(meta_lines)
+    meta.setdefault("title", args.book)
     book_json = {
         "book": args.book,
+        "meta": meta,
         "source_md": os.path.relpath(md_path, args.out),
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "chapters": [{"idx": c["idx"], "title": c["title"],

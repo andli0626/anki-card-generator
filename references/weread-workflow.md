@@ -44,6 +44,7 @@ C0 选入口（A 笔记导出 / B 截图包 / C PDF / D GUI）
     → C0.5 章节地图（weread_map.py）
     → C1 逐屏截图（仅 D）→ C2 拆分/OCR/页码复核 → C3 整理 Markdown
     → C3.5 配图（书中图 --detect / 自绘图 concept_diagram）
+    → C4.0 书籍整体介绍（weread_intro.py：封面 / 评分 / 主要章节 / 阅读建议，--check 校验）
     → C4 解读笔记（全书解读稿 + 章节精读）
     → A1 ingest_source → A2 plan_cards split → A3 atoms → A4 merge
     → A5 check_cards（--profile book --quote-source）→ A6 build_apkg + verify + preview
@@ -222,6 +223,25 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - `--attach` 写 `image` / `image_caption` / `image_origin="self"`，并自动给图注加「自绘：」前缀；元数据写 `<spec>.diagram.json`（不覆盖用户 spec）。
 - 自绘图只能画**解释性结构**（流程、层级、对比、论证、时间线），不做装饰插画、不生成「看起来像照片」的示意图冒充原书插图。
 
+### C4.0 书籍整体介绍（全书层第 0 块）
+
+交付最前面先给「这本书是什么」：封面、评分（微信读书推荐值）、主要章节、阅读建议。口径见 `references/weread-interpretation.md` 第九节，模板 `templates/书籍介绍.md`。
+
+```bash
+# 1) 有封面/详情页截图：先认书（OCR 出书名/作者/字数/推荐值/点评人数）
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png --json > "$OUT/book-cover.json"
+# 2) 生成 skeleton：元信息优先级 CLI > OCR > 笔记导出 meta；缺的写「未获取」
+python3 $SKILL_DIR/scripts/weread_intro.py --out "$OUT" --book "<书名>" \
+  [--cover cover.png] [--cover-from-pages "$OUT/pages"] [--notes-json "$OUT/source/<书名>.book.json"]
+# 3) 补全「这本书讲什么」「阅读建议」后校验（退出码 1 = 占位符没清 / 建议没落到章号 / 评分换算越界 / 封面文件缺失）
+python3 $SKILL_DIR/scripts/weread_intro.py --check "$OUT/notes/书籍介绍.md"
+```
+
+- 封面：`--cover` 给封面图；截图包入口自动取 `pages/` 第一屏有墨迹的一半裁成 `figs/书籍封面.png`；两者都没有就明示「封面：未获取」，**不 AI 造封面、不用网图冒充**。
+- 评分只写微信读书推荐值原值（如 `80.4%（42 人点评）`），不换算 10 分制；缺失写 `未获取`，不联网抓豆瓣。
+- 阅读建议六项（先读 / 精读 / 可略读 / 配速 / 怎么配合卡片复习 / 读前先问）必须落到具体章号与本次章节地图的数字，禁止「多读几遍」这类空话。
+- `notes/解读-<书名>.md` 文首嵌一段「书籍整体介绍」摘要（封面图 + 名片表 + 2–3 句阅读建议 + 指向 `notes/书籍介绍.md`），见 `templates/解读笔记.md`。
+
 ### C4 解读笔记（全书 + 章节）
 
 方法论见 `references/weread-interpretation.md`，模板见 `templates/解读笔记.md`、`templates/章节精读.md`。
@@ -268,6 +288,10 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 | 自绘图中文变方框 | 字体回退失败 | 脚本按 `Hiragino Sans GB / Songti / STHeiti` 回退；本机无 PingFang.ttc，别写死 |
 | `check_cards` 报 `quote_not_verbatim` | 引号里的句子被改写或截断跨段 | 回原文找连续片段；跨段就换位置或改成纯转述 |
 | 解读全成摘抄卡 | 只做「定义→解释」，没碰论证 | 按六类知识点补主张/前提/边界；见 `references/weread-interpretation.md` |
+| 笔记导出入口没有封面 | 笔记 txt 不带封面图 | `weread_intro.py` 会写「封面：未获取」；补一张微信读书封面/详情页截图 → `weread_cover.py --image … --json > "$OUT/book-cover.json"` → 重跑 `weread_intro.py --force`；不要用网图或 AI 图冒充 |
+| `weread_intro.py --check` 报 `placeholder_left` | 模板里的「待补充」没填 | 补全「这本书讲什么」5 项与「阅读建议」6 项；要重生成骨架加 `--force`（会覆盖手写内容，先备份） |
+| `--check` 报 `advice_no_chapter_ref` | 阅读建议写了空话没点名章号 | 先读/精读/可略读 至少两项写出「第 N 章」+ 理由 |
+| `--check` 报 `rating_scale_invalid` | 把推荐值换算成 9.2/10 或星级 | 写回推荐值原值（`80.4%`）或「未获取」 |
 
 ## 7. 实战参考数据
 

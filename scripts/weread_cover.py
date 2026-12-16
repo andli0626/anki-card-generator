@@ -223,10 +223,30 @@ def parse_cover(boxes):
     m = re.search(r"([\d.]+)\s*%", joined)
     if m:
         rating = m.group(0).replace(" ", "")
+    rating_count = ""
+    # 只认「N人点评 / N人评价」，不要把「1348人（在读）」当成点评人数
+    m = re.search(r"(\d[\d,]*)\s*人\s*(?:点评|评价)", joined)
+    if m:
+        rating_count = m.group(1).replace(",", "") + " 人"
     progress = ""
     m = re.search(r"(?:已读|读至|读到)[^\d%]{0,6}([\d.]+)\s*%", joined)
     if m:
         progress = m.group(1) + "%"
+    translator = ""
+    for ln in sorted(lines, key=lambda l: -l["y"]):
+        t = ln["text"].strip()
+        m = re.match(r"^(.{1,20}?)\s*译$", t)
+        if m and cjk_len(m.group(1)) >= 1:
+            translator = m.group(1).strip()
+            break
+    if not translator:
+        m = re.search(r"译者[:：]\s*([^\s，,。]{2,20})", joined)
+        if m:
+            translator = m.group(1)
+    publisher = ""
+    m = re.search(r"出版社[:：]\s*([^\s，,。]{2,30})", joined)
+    if m:
+        publisher = m.group(1)
 
     # 详情页 vs 纯封面：有字数/推荐值/人点评 → 详情页
     kind = "detail" if re.search(r"万字|推荐值|人点评", joined) else "cover"
@@ -234,8 +254,11 @@ def parse_cover(boxes):
     return {
         "title": title,
         "author": author,
+        "translator": translator,
+        "publisher": publisher,
         "words": words,
         "rating": rating,
+        "rating_count": rating_count,
         "progress": progress,
         "kind": kind,
         "lines": [ln["text"] for ln in lines],

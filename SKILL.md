@@ -1,6 +1,6 @@
 ---
 name: anki-card-generator
-description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）、技术类精读的**示例代码卡**（知识卡内嵌 `<pre class="code">`：5–9 行代码 + 行内注释 + `// 输出：`，`inline_code.py` 做覆盖率盘点 / `<pre class="out">` 并入代码 / 按 front 批量灌代码库，`check_cards` 查行宽≤76、行数≤14、有无注释与输出、花括号配对，`mobile_check.py` 按 390px 逐卡查横向溢出与代码裁切，`_align.css` 代码块浅纸底、长行块内横滑（行号贴左），`anki_import --sync-styling` 整段更新已导入模型的旧 CSS）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，有可运行界面时用 `page_shots.py` 逐页设角色与前置状态截图入卡（截图 + `file:line` 实现说明成对，另出「UI 声明 vs 代码执行」缺口卡）、已导入牌组补章用 `append_chapter.py` 增量追加（正面查重、kid 续号、写前备份）、导入前用 `deck_align.py` 对账牌组名防 guid 翻倍，方法论见 `references/code-interpretation.md`。技能仓库/技能平台/Agent 方法库（`skills/*/SKILL.md` + commands/rules/knowledge/安装器）走技能工程解读轨道：`skill_scan.py` 侦察技能清单、frontmatter 质量、包清单漂移、CLI 双实现、IDE 部署目标与供应链风险，按「定位分层/资产结构/包与安装/生命周期/技能规范/治理」六维写解读笔记，用 `code_diagram.py` 画分层架构与安装时序，方法论见 `references/skill-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
+description: 生成、批量生成、校验 Anki 记忆卡并导出可导入的 .apkg。主路径是「喂一篇文档或一个文件夹 → 按卡片笔记写作法（Zettelkasten）与康奈尔笔记法自动拆知识点 → 产出人类可读笔记（康奈尔表 + Obsidian 双链）→ 出 Anki 卡」，问答为主、混填空/判断/选择，内置 classic/paper/cornell/code/dark 五套显示样式，本机全局默认「纸张 paper」（config.json），每张卡带「分类 / 生成日期 / 来源」信息条，支持网页/公众号文章链接直接抓取（正文+图片一起落地）与按需配图（含代码工程目录/模块/包结构图，用 tree_diagram.py 自动扫描或声明式出图；代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机用 code_diagram.py 六类 spec 声明式出图，code_scan 的 symbols/relations 给类图候选）、图片点击放大（手机端优先排版：题型提示靠左、题干答案加重、辅助信息弱化、宽表横滑、长串断词、刘海安全区、大图近全屏）、技术类精读的**示例代码卡**（知识卡内嵌 `<pre class="code">`：5–9 行代码 + 行内注释 + `// 输出：`，`inline_code.py` 做覆盖率盘点 / `<pre class="out">` 并入代码 / 按 front 批量灌代码库，`check_cards` 查行宽≤76、行数≤14、有无注释与输出、花括号配对，`mobile_check.py` 按 390px 逐卡查横向溢出与代码裁切，`_align.css` 代码块浅纸底、长行块内横滑（行号贴左），`anki_import --sync-styling` 整段更新已导入模型的旧 CSS）；自动识别目录页与章节结构，对有清晰目录/章节且每章卡量充足的长文档**建议按章创建 `父牌组::序号 章名` 子牌组**（`chapters` 检测 + `merge --subdeck chapter`，deck id 稳定、前言留父级、单牌组旧流程完全不变）；解读真实代码工程（业务模块精讲/承接二开/技术实现精讲/工具资产盘点）时走代码解读轨道：`code_scan.py` 先侦察构建形态、模块规模、接口/表/任务/页面线索与目录骨架、构建/测试/部署/端口线索，`interpret_init.py` 生成解读笔记、模块详解、目录结构（含图位）、环境搭建、开发调试、构建部署测试、工程生命周期、拆套计划与 atoms 骨架，沿 Controller→Service→Mapper、前端路由→API 读码并记录 `file:line` 出处与文档差异，按模块建议拆套或 `父::模块` 子牌组，`check_cards.py --code-root/--code-map` 校验代码文件溯源与模块覆盖，有可运行界面时用 `page_shots.py` 逐页设角色与前置状态截图入卡（截图 + `file:line` 实现说明成对，另出「UI 声明 vs 代码执行」缺口卡）、已导入牌组补章用 `append_chapter.py` 增量追加（正面查重、kid 续号、写前备份）、导入前用 `deck_align.py` 对账牌组名防 guid 翻倍，方法论见 `references/code-interpretation.md`。技能仓库/技能平台/Agent 方法库（`skills/*/SKILL.md` + commands/rules/knowledge/安装器）走技能工程解读轨道：`skill_scan.py` 侦察技能清单、frontmatter 质量、包清单漂移、CLI 双实现、IDE 部署目标与供应链风险，按「定位分层/资产结构/包与安装/生命周期/技能规范/治理」六维写解读笔记，用 `code_diagram.py` 画分层架构与安装时序，方法论见 `references/skill-interpretation.md`。用于"生成 Anki 笔记/记忆卡/背诵卡/复习卡"、"把这个文档/这个文件夹转成 Anki"、"按卡片笔记法拆知识点"、"出康奈尔笔记再出卡"、"题型按问答+填空+判断+选择配比"、"换一套卡片样式"、"导到 Obsidian 再出卡"、"读取我本机 Anki 的笔记格式"、"先出 3 张验证再批量"、"导出 apkg / tsv / 卡片总表"、"做代码精讲卡/填空卡/看图卡"、"画工程目录结构图/模块分层图/包结构图"、"画代码架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机"、"每张卡带知识分类与生成时间"、"整理 anki 牌组目录、分类、重命名、生成索引、体检"；也用于更新既有牌组内容、按域分批出卡、为认证/考试/培训做题库卡片、检查生成包是否能正常导入。也支持「直接导入本机 Anki（走 AnkiConnect，用户同意后可自动装插件）」，以及导入后按牌组核对张数。还支持 macOS 微信读书**书籍解读**场景：四入口取原文（笔记/划线导出 → `weread_notes.py`，截图包直接进流水线，自有 PDF/EPUB 走 ingest，GUI 逐屏截图仅作兜底），`weread_map.py` 建「章 → 屏/页 → 预估卡」章节地图（按章名对齐，不依赖会漂移的页码），`weread_intro.py` 汇总书籍整体介绍（封面 / 微信读书推荐值评分 / 主要章节 / 阅读建议 → `notes/书籍介绍.md` + `book-intro.json`，缺失写「未获取」不编造、`--check` 校验），产出全书解读稿 + 章节精读（主张/论证链/前提假设/边界反例六类解读知识点，`references/weread-interpretation.md`），配图分两层——书中图用 OCR 文本框掩膜自动检测、支持跨页 `LR` 与整页 `full` 裁切，知识点用 `concept_diagram.py` 自绘 flow/tree/compare/chain/timeline 五种解释性结构图（手机优先：竖排、宽 ≤1080px、节点 ≤12），再续接轨道 A 出卡；卡片校验含引用逐字核对、原文/解读分层 `layer`、`image_origin` 防自绘图冒充原图。还支持**公众号 / 微信文章 / 网页文章的解读层**（轨道 A 的 A2.5）：`fetch_web.py` 抓取时一并落元数据（作者 / 公众号 / 发布时间 / 原文地址 / 外链 / 推广信号 → `source/fetch.json`），`article_ocr.py` 补一图流长图文字，`article_init.py` 生成一页解读稿 + 分节精读骨架与事实/概念候选（`plan/claims.json`、`plan/concepts.json`），atoms 带 `layer`（原文/转述/我的判断）、`kpoint`（知识点类型）、`claim`（事实条目 id）、`image_origin=web`，`check_cards.py --profile article --claims --web-media-root` 校验解读结构与事实标注（**不联网核实**，只有「原文声称·未核实 / 内部矛盾 / 存疑 / OCR 待校对」四种状态），方法论见 `references/article-interpretation.md`。
 ---
 
 # Anki 卡片生成
@@ -64,7 +64,7 @@ python3 $SKILL_DIR/scripts/update_skill.py --rollback # 装坏了退回上一份
 | **D. 代码工程解读** | 给一个真实项目/代码仓库目录，要业务模块精讲、承接二开、技术实现精讲或资产盘点 | code-map 侦察 + 解读笔记（含 file:line 证据）+ 模块拆套/子牌组 + 两字段卡 + apkg/总表（见下文「轨道 D」与 `references/code-interpretation.md`） |
 | **E. 技能工程解读** | 给的是 skills 仓库、技能平台/方法库、命令+规则+知识库+安装器一体的仓库 | skill-map 侦察（frontmatter/包清单/安装链/风险）+ 分层与生命周期笔记 + 架构/时序图 + 45–60 张卡（见下文「轨道 E」与 `references/skill-interpretation.md`） |
 | B. 仓库续写 | 框架/源码教学型代码走读、按技术栈成套出卡、并入 `10-牌组` 长期维护 | 固定 6 个子牌组、多笔记类型、分类目录、索引与体检（见第 6–12 节） |
-| **C. 微信读书解读** | 用户说「读微信读书第 X 章 / 解读这本书 / 指定页，输出笔记和 Anki」 | 四入口取原文（笔记导出 / 截图包 / PDF / GUI 截图）+ 章节地图 + 解读稿 + 书中图与自绘图 + **续接轨道 A 出卡** |
+| **C. 微信读书解读** | 用户说「读微信读书第 X 章 / 解读这本书 / 指定页，输出笔记和 Anki」 | 四入口取原文（笔记导出 / 截图包 / PDF / GUI 截图）+ 章节地图 + **书籍整体介绍（封面/评分/主要章节/阅读建议）** + 解读稿 + 书中图与自绘图 + **续接轨道 A 出卡** |
 
 脚本一律用 `python3` 执行，依赖由脚本自行准备，不要手写 `PYTHONPATH` 或改系统 Python。
 
@@ -418,6 +418,25 @@ python3 $SKILL_DIR/scripts/weread_map.py --notes ... --out "$OUT" --merge "$OUT/
 - **主键是「章序号 + 章名」，页码只作辅助**：微信读书页码会随字号/窗口整体漂移（同书第 3 章 54–84、第 4 章 79–98 就重叠过），换一次窗口页码全变。
 - 合并时页码不同只告警、不覆盖；`source` 统一写 `书名 §03 章名 §3.2 小节（p.56）`，页码缺失可省略，不得编造。
 
+### C0.6. 书籍整体介绍（全书层第 0 块，交付最前）
+
+用户要「解读这本书」时，交付里先给这本书是什么：**封面、评分（微信读书推荐值）、主要章节、阅读建议**，再进一句话主张与论证骨架。方法论见 `references/weread-interpretation.md` 第九节，模板 `templates/书籍介绍.md`。
+
+```bash
+# 有封面/详情页截图时先认书（OCR 出书名/作者/字数/推荐值/点评人数）
+python3 $SKILL_DIR/scripts/weread_cover.py --image cover.png --json > "$OUT/book-cover.json"
+# 生成骨架：元信息优先级 CLI > 截图 OCR > 笔记导出 meta；封面取 --cover 或 pages/ 第一屏裁切；缺的写「未获取」
+python3 $SKILL_DIR/scripts/weread_intro.py --out "$OUT" --book "<书名>" \
+  [--cover cover.png] [--cover-from-pages "$OUT/pages"] [--notes-json "$OUT/source/<书名>.book.json"]
+# 补全「这本书讲什么」「阅读建议」后校验（退出码 1 = 占位符没清 / 建议没落到章号 / 评分换算越界 / 封面文件缺失）
+python3 $SKILL_DIR/scripts/weread_intro.py --check "$OUT/notes/书籍介绍.md"
+```
+
+- 产出：`book-intro.json`（字段值 + 来源、封面、章节、重点章候选）+ `notes/书籍介绍.md`（封面 / 基本信息表 / 这本书讲什么 / 主要章节 / 阅读建议 / 数据来源）。
+- **不编造**：评分只写微信读书推荐值原值（如 `80.4%（42 人点评）`），不换算 10 分制、不抓豆瓣；没封面就明示「封面：未获取」，不用网图或 AI 图冒充；缺字段一律「未获取」。
+- **阅读建议要落地**：先读 / 精读 / 可略读 / 配速 / 怎么配合卡片复习 / 读前先问六项，其中先读、精读、可略读至少两项点名具体章号；配速数字来自本次章节地图。
+- `notes/解读-<书名>.md` 文首嵌一段「书籍整体介绍」摘要（封面图 + 名片表 + 2–3 句阅读建议 + 指向 `notes/书籍介绍.md`），见 `templates/解读笔记.md`；`--check` 不过不交付。
+
 ### C1. 逐屏截图（仅入口 D）
 
 ```bash
@@ -500,6 +519,7 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 
 用 `templates/解读笔记.md` 与 `templates/章节精读.md`：
 
+- 全书第 0 块：书籍整体介绍（C0.6 产出的 `notes/书籍介绍.md`：封面、评分、主要章节、阅读建议），解读稿文首嵌摘要；
 - 全书一页：一句话主张、作者在反对什么、三条主线、论证骨架（前提/结论/最脆一环）、我的反驳；
 - 每章一篇：主线句、3–8 条关键命题、≤3 段原文摘录、图解、我的批注、本章判据表；
 - 六类解读知识点（主张 / 论证链 / 概念 / 案例 / 前提假设 / 边界反例）与问法见 `references/weread-interpretation.md`；
@@ -909,6 +929,9 @@ PY
 | 自绘图在手机上看不清、字被挤成一团 | 横版、节点过多、字号太小 | `concept_diagram.py` 默认竖排、宽 ≤1080px、节点 ≤12、标题 ≤14 字；超限会告警，按提示拆图 |
 | 候选图检测出一堆整页/空白 | `--detect` 只是启发式，把页面噪声也当图 | 结果必须看 `figs/_review/candidates.png` 勾选；整页图版用 `full`，跨中缝用 `LR`，其余手写 `box` 精修 |
 | 解读写成了摘抄 | 全章都是定义卡，没有主张/论证/边界 | 按 `references/weread-interpretation.md`：每章至少 1 张主张卡 + 1 张前提假设卡，写不出主线句就回读 |
+| 解读交付没有书籍整体介绍 | 跳过 C0.6，只有解读稿与卡片，读者不知道这本书是什么、从哪读起 | 跑 `weread_intro.py` 生成 `notes/书籍介绍.md`，补全「这本书讲什么」「阅读建议」，`--check` 通过再交付 |
+| 笔记导出入口没有封面 / 评分 | 笔记 txt 不带封面图，可能也不带推荐值 | `weread_intro.py` 对缺项写「未获取」；补一张微信读书详情页截图 → `weread_cover.py --image … --json > "$OUT/book-cover.json"` → 重跑 `--force`；不 AI 造封面、不用网图冒充、不换算 10 分制 |
+| `weread_intro.py --check` 报 `placeholder_left` / `advice_no_chapter_ref` | 「待补充」没填，或阅读建议是空话没点名章号 | 补全「这本书讲什么」5 项与「阅读建议」6 项，先读/精读/可略读至少两项写「第 N 章」+ 理由 |
 | 重导后张数对，但卡片还是旧内容/旧样式 | 只查了 `getDeckStats`；同 id 旧模型 CSS 没被覆盖、字段没更新 | `--import` 默认内容级校验会报 `fields_missing_in_anki` 或「CSS 缺共享排版规范」；CSS 残留加 `--sync-styling`，字段没更新查 guid 是否漂移 |
 | 导完图是破图 | 图在 apkg 里，但没落到 `collection.media` | 内容级校验的 `media.missing` 会列出缺的文件；重新导入包（Anki 会补媒体），别手工改字段 |
 | 想复核已导入的牌组、但不想再导一次 | — | `--apkg <包> --check-only --deck "<牌组名>" --expect <张数>`，退出码 5 即内容不符 |
@@ -1117,7 +1140,7 @@ python3 20-脚本/check_decks.py "02-公司框架与平台/PC前端框架-代码
 ## 细节参考
 
 - 微信读书轨道 C 的双页换算、章节边界判定、页码复核规则、OCR 校对清单与实战数据：`references/weread-workflow.md`
-- 书籍解读方法论（三层结构、六类解读知识点、原文/解读分层、配图策略、失败模式）：`references/weread-interpretation.md`；模板：`templates/解读笔记.md`、`templates/章节精读.md`
+- 书籍解读方法论（三层结构、六类解读知识点、原文/解读分层、配图策略、失败模式、书籍整体介绍口径）：`references/weread-interpretation.md`；模板：`templates/书籍介绍.md`、`templates/解读笔记.md`、`templates/章节精读.md`
 - **文章解读层（A2.5）**：元数据与溯源、可信度分级、六类解读知识点、事实标注口径（不联网）、概念表与单篇内对齐、时效性、配图与 OCR、与轨道 C/D 的边界、失败模式与自查清单：`references/article-interpretation.md`；模板：`templates/文章解读.md`、`templates/文章精读.md`
 - 代码工程解读轨道 D：模式选择、侦察/读码/拆套/溯源/覆盖/维护全流程与命令：`references/code-interpretation.md`
 - 技能工程解读轨道 E：技能清单/frontmatter/包漂移/安装链/IDE 部署/供应链风险与六维写法：`references/skill-interpretation.md`
