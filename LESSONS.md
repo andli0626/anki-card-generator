@@ -1,0 +1,52 @@
+# LESSONS.md — 踩坑复盘与已固化检查
+
+每条格式：`## YYYY-MM-DD · 标题`，正文四项：现象 / 根因 / 规则（下次怎么做）/ 已固化为检查。
+新增条目追加在文末；能变成断言的就补进 `tests/`，不要只写在文档里。
+
+## 2026-12-14 · 代码块横滑被 `pre-wrap` 裁字
+
+- 现象：手机端代码块不能横滑，长行被裁掉；`styles/_align.css` 里 `pre.code` 命中 `white-space: pre-wrap !important` 与 `overflow-x: hidden !important`。
+- 根因：`_align.css` 的代码块规则被改回旧口径，覆盖了已发布的单行块内横滑方案。
+- 规则：`_align.css` 的 `pre.code` 必须保持单行块内横滑（`white-space: pre`、`overflow-x: auto`），改动后必须跑代码块 CSS 回归；以后再改回 `pre-wrap + overflow-x: hidden` 一律视为回归。
+- 已固化为检查：`tests/code/test_code_mobile_css.py`（`test_line_block_gets_intrinsic_width`、`test_no_clipping_rules_in_any_style`）。
+
+## 2026-12-15 · 本地快照"无消息"提交把横滑口径二次覆盖
+
+- 现象：已修复的 `_align.css` 再次出现 `pre-wrap` 口径（提交信息为 "no message"），全量单测 2 项失利。
+- 根因：合并/快照覆盖时未跑全量回归，提交也没写改了什么、为什么。
+- 规则：任何合并、快照导入、同步前先跑全量 `unittest`；提交信息必须写清「改了什么 / 为什么 / 怎么验证」。
+- 已固化为检查：自动化流水线的确定性校验门（`py_compile` + 全量 `unittest` + 冒烟脚本），未过门不产出可合并分支。
+
+## 2026-12-15 · 仓库改了但运行副本没同步
+
+- 现象：仓库里 `_align.css` 已是横滑版，用户端手机仍滑不动。
+- 根因：技能实际运行的是 `.user_skills/anki-card-generator` 副本，改仓库后没有 rsync 过去。
+- 规则：仓库合并后必须同步到运行副本（先备份再同步，同步后做 `py_compile` + `SKILL.md` 存在性 + 抽查样式口径），同步失败要能回滚。
+- 已固化为检查：`autodev approve` 的 sync 步骤（备份 → rsync → post_check，失败自动回滚 git 与运行副本）。
+
+## 2026-12-16 · `ingest_source --out` 不会自动补 `ingest` 子层
+
+- 现象：把主题目录直接传给 `--out`，`chunks.json` 落到主题根下，后续 `plan_cards merge --chunks OUT/ingest/chunks.json` 找不到文件。
+- 根因：`--out` 是原样使用的输出目录，脚本不会替你补层。
+- 规则：约定 `--out` 传 `<主题>/ingest`；下游命令统一按 `OUT/ingest/chunks.json`、`OUT/gen/cards.json` 取文件。
+- 已固化为检查：`tests/smoke/run_smoke.py`（按该目录约定走完整链路）。
+
+## 2026-12-17 · 把 `chunks.json` 当纯列表 / 纯字典键取 id
+
+- 现象：冒烟脚本首版 `chunks.keys()` 取到的是 `version/generated_at/files/chunks`，chunk id 全部对不上，`plan_cards merge` 产 0 张卡后报 `ZeroDivisionError`。
+- 根因：没有先读文件真实结构就写读取代码。`chunks.json` 形如 `{"version":1,"chunks":[{"id":"S-0001",...}]}`。
+- 规则：写脚本/测试读 JSON 前先 `json.load` 打印结构与键名；atoms 的 `chunk_id` 必须取自 `chunks[].id`；`atoms` 文件形如 `{"atoms":[...]}`。
+- 已固化为检查：`tests/smoke/run_smoke.py`（从 `chunks["chunks"]` 动态取 id 并逐条回填）。
+
+## 2026-12-17 · 文档里的路径表述会过期
+
+- 现象：`SKILL.md` 中权威仓库路径仍写着 `~/我的待办/Soft/anki笔记`，而重内容已外置到 `/Volumes/SanDis1TB/anki笔记/`。
+- 根因：目录迁移后没有全局扫一遍文档里的路径口径；路径类文字没有任何检查兜底。
+- 规则：文档里写路径前先 `ls` 验证；迁移目录后检索全部 `md/scripts` 里的旧路径；夜间巡检固定扫描路径漂移。
+- 已固化为检查：autodev nightly 提示词第 2 步（文档漂移扫描）；待补一条 tests 级路径断言。
+
+## 2026-12-17 · 发版要求 `VERSION` 与 tag 一致
+
+- 现象/约束：`release.yml` 校验 `VERSION` 与推送的 tag `vX.Y.Z` 必须一致，不一致不发版。
+- 规则：发版顺序固定为：更新 `docs/技能升级说明-*.md` 与索引 → 改 `VERSION` → 提交 → 推主远端 → 打 tag → 只推 github 远端 tag 触发 `release.yml`；先用 `release --dry-run --version X.Y.Z` 预演。
+- 已固化为检查：`autodev run <project> release --version X.Y.Z --dry-run` 的只读检查清单。
