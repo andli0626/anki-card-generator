@@ -10,7 +10,7 @@
 
 检查项：
   1. 包结构：collection.anki2、media 清单完整
-  2. 牌组：恰好 1 个非默认牌组、无 Default 残留
+  2. 牌组：一个或多个有效牌组，卡片路由完整、无 Default 残留
   3. 层级完整：分层牌组的每一级父牌组都有独立条目（本次踩的坑）
   4. 卡片数：与预期一致（--expect-cards），且 >0
   5. 模型字段：notes 的字段数与模型定义一致
@@ -26,6 +26,8 @@ import sqlite3
 import sys
 import tempfile
 import zipfile
+
+import media_util
 
 
 def collation(a, b):
@@ -62,6 +64,8 @@ def verify(path, expect_cards=None, deck=None, expect_deck_count=None):
         try:
             with zipfile.ZipFile(path) as z:
                 names = set(z.namelist())
+                if len(names) != len(z.namelist()):
+                    problems.append("重复 ZIP 条目")
                 z.extractall(tmp)
             db = os.path.join(tmp, "collection.anki2")
             if "collection.anki2" not in names or not os.path.isfile(db):
@@ -84,9 +88,23 @@ def verify(path, expect_cards=None, deck=None, expect_deck_count=None):
             non_default = [n for n in deck_names if n != "Default"]
             if "Default" in deck_names:
                 problems.append("包内残留 Default 牌组（id=1），导入会撞用户默认牌组")
+            if any(k != str(d.get("id", k)) or k == "1" for k, d in decks.items()):
+                problems.append("默认或不一致的牌组 ID")
             used_dids = {r[0] for r in cur.execute("select distinct did from cards")}
             carrying = [decks[str(did)].get("name") or "" for did in used_dids
                         if str(did) in decks]
+            if set(map(str, used_dids)) - decks.keys():
+                problems.append("卡片引用了未声明的牌组 ID")
+            if len(deck_names) != len(set(deck_names)):
+                problems.append("牌组名称重复")
+            result["cards_by_deck"] = {decks[str(did)]["name"]: n for did, n in
+                cur.execute("select did,count(*) from cards group by did") if str(did) in decks}
+            if cur.execute("select 1 from cards c left join notes n on c.nid=n.id where n.id is null limit 1").fetchone():
+                problems.append("卡片引用了不存在的笔记")
+            if cur.execute("select 1 from notes n left join cards c on c.nid=n.id where c.id is null limit 1").fetchone():
+                problems.append("存在无卡片的笔记")
+            if cur.execute("select guid from notes group by guid having count(*)>1 or trim(guid)='' or guid is null").fetchone():
+                problems.append("GUID 重复或为空")
             result["decks_with_cards"] = carrying
             if not carrying:
                 problems.append("没有任何承载卡片的牌组")
@@ -140,27 +158,32 @@ def verify(path, expect_cards=None, deck=None, expect_deck_count=None):
             for flds, mid in cur.execute("select flds, mid from notes"):
                 mi = model_info.get(str(mid))
                 parts = str(flds).split("\x1f")
-                if not mi or len(parts) != len(mi["fields"]):
+                if not mi or len(parts) != len(mi["fields"]) or len(parts) < 2:
                     field_mismatch += 1
-                elif not any(p.strip() for p in parts):
+                elif not any(p.strip() for p in parts) or (len(parts) == 2 and (not parts[0].strip() or
+                        (not models[str(mid)].get("type") and not parts[1].strip()))):
                     blank_field += 1
             result["field_mismatch"] = field_mismatch
             result["blank_notes"] = blank_field
             if field_mismatch:
                 problems.append("%d 条笔记的字段数与模型定义不一致" % field_mismatch)
             if blank_field:
-                problems.append("%d 条笔记所有字段均为空" % blank_field)
+                problems.append("%d 条笔记的必填字段为空" % blank_field)
 
             # 媒体：media 清单是 {"0": "hash-名.png", ...}，
             # genanki 把文件写成「键」（数字序号 0/1/2…），不是「值」（文件名）。
             # 拿值去 zip 里比对会误报「文件未进包」——两种命名都兼容。
             media_json = {}
-            if "media" in names:
-                try:
-                    text = open(os.path.join(tmp, "media"), encoding="utf-8").read()
-                    media_json = json.loads(text or "{}")
-                except (ValueError, OSError):
-                    pass
+            if "media" not in names:
+                problems.append("缺少 media 清单")
+            else:
+                with open(os.path.join(tmp, "media"), encoding="utf-8") as f:
+                    media_json = json.load(f)
+                if not isinstance(media_json, dict) or any(not k.isdigit() or not isinstance(v, str) or
+                        not v or os.path.basename(v) != v for k, v in media_json.items()):
+                    raise ValueError("media 清单格式错误")
+                if len(media_json) != len(set(media_json.values())) or {n for n in names if n.isdigit()} - media_json.keys():
+                    problems.append("媒体清单重复或存在未登记的文件")
             media_files = sorted(str(v) for v in media_json.values())
             missing_media = []
             for k, v in media_json.items():
@@ -173,19 +196,15 @@ def verify(path, expect_cards=None, deck=None, expect_deck_count=None):
                 problems.append("media 清单中的文件未进包：%s" % ", ".join(missing_media[:5]))
 
             # 字段里 <img src> 引用的名字必须能在包内找到，否则 Anki 显示「缺失媒体文件」
-            img_src = re.compile(r"""(?is)<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""")
             media_names = set(media_files)
             dangling = set()
-            for flds, mid in cur.execute("select flds, mid from notes"):
-                for m in img_src.finditer(str(flds)):
-                    ref = m.group(1).strip()
-                    if not ref or ref.startswith(("http:", "https:", "data:", "file:", "//")):
-                        continue
-                    if ref not in media_names and ref not in names:
+            for (flds,) in cur.execute("select flds from notes"):
+                for ref in media_util.scan_refs(str(flds)):
+                    if not ref.startswith(("http:", "https:", "data:", "//")) and ref not in media_names:
                         dangling.add(ref)
             result["media"]["dangling_refs"] = sorted(dangling)
             if dangling:
-                problems.append("字段引用了包内找不到的图片：%s" % ", ".join(sorted(dangling)[:5]))
+                problems.append("字段引用了包内找不到的媒体：%s" % ", ".join(sorted(dangling)[:5]))
 
             abs_refs = 0
             for flds, mid in cur.execute("select flds, mid from notes"):
@@ -193,11 +212,13 @@ def verify(path, expect_cards=None, deck=None, expect_deck_count=None):
                     abs_refs += 1
             result["absolute_path_refs"] = abs_refs
             if abs_refs:
-                warnings.append("%d 条笔记字段里仍有本地绝对路径，导入后可能缺图" % abs_refs)
+                problems.append("%d 条笔记字段里仍有本地绝对路径，导入后可能缺图" % abs_refs)
 
-            con.close()
         except Exception as exc:  # noqa: BLE001
             problems.append("读取包失败：%s" % exc)
+        finally:
+            if "con" in locals():
+                con.close()
 
     result["ok"] = not problems
     return result

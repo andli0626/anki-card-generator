@@ -23,12 +23,14 @@ merge:
 
 import argparse
 import glob
+import hashlib
+import card_quality as quality
+from pathlib import Path
 import html
 import json
 import os
 import re
 from datetime import datetime
-from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断", "mcq": "选择", "code": "代码", "img": "看图"}
@@ -70,15 +72,15 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ## 输出（写回 {atoms_out}）
 ```json
 {{"atoms": [
-  {{"chunk_id": "F10-FAQ-0001", "type": "qa", "category": "部署流水线", "level": "L2",
+  {{"point_id":"build-memory", "chunk_id": "F10-FAQ-0001", "type": "qa", "category": "部署流水线", "level": "L2",
     "front": "构建 vue 提示内存溢出时，先调哪个环境变量？",
     "back": "<ul><li>先调 <code>NODE_OPTIONS=--max-old-space-size=4096</code></li><li>不够再调 JAVA_OPTS</li></ul>",
     "summary": "先 Node 后 Java", "concept": "构建内存溢出", "links": ["Jenkins 流水线"]}},
-  {{"chunk_id": "F10-FAQ-0009", "type": "cloze", "category": "构建环境",
+  {{"point_id":"repo-user", "chunk_id": "F10-FAQ-0009", "type": "cloze", "category": "构建环境",
     "text": "获取凭据标识需要在 Jenkins 的 {{{{c1::仓库账号设置}}}} 中复制", "extra": "在凭据列表里按 IP 找对应仓库"}}
 ]}}
 ```
-- 每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
+- 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
 - `image` 可选：**只有不看图就说不清**的卡才加（界面/布局、流程图、架构图、对比图、报错截图）。从下面的「本批可用配图」挑一张，写绝对路径；`image_caption` 给一句图注，如「列表页未刷新时的渲染路径」。
 - 纯文字能讲清的定义、命令、阈值不配图；配图卡不超过本批的 20%，别把牌组做成图册。
@@ -90,7 +92,7 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 
 def norm(s):
     s = re.sub(r"<[^>]+>", "", s or "")
-    s = re.sub(r"[\s\W_]+", "", s).lower()
+    s = re.sub(r"\s+", "", s).lower()
     return s
 
 
@@ -278,8 +280,8 @@ def render_deck_name(template, parent, idx, title):
 
 
 def cmd_chapters(args):
-    data = json.load(open(args.chunks, encoding="utf-8"))
-    chunks = data.get("chunks") or []
+    data = json.loads(Path(args.chunks).read_text(encoding="utf-8"))
+    chunks = list(quality.index_chunks(data).values())
     if not chunks:
         raise SystemExit("chunks.json 为空，先跑 ingest_source.py")
     report = analyze_chapters(chunks, level=args.heading_level,
@@ -358,17 +360,20 @@ def media_matches(path, text):
 
 
 def cmd_split(args):
-    data = json.load(open(args.chunks, encoding="utf-8"))
-    chunks = data["chunks"]
+    data = json.loads(Path(args.chunks).read_text(encoding="utf-8"))
+    chunks = list(quality.index_chunks(data).values())
     if not chunks:
         raise SystemExit("chunks.json 为空，先跑 ingest_source.py")
 
     total_chars = sum(c["chars"] for c in chunks)
-    per1k = args.per_1k
-    est = max(1, int(total_chars / 1000 * 3.5))
-    if args.max_cards and args.max_cards < est:
-        est = args.max_cards
-    cards_budget = max(3, int(est * min(1.0, args.budget_chars / max(1, total_chars)) * len(chunks) / len(chunks)))
+    if not re.fullmatch(r"\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?", args.per_1k):
+        raise SystemExit("--per-1k 应为正数或区间")
+    rates = list(map(float, args.per_1k.split("-")))
+    if min(rates) <= 0 or rates != sorted(rates) or args.max_cards < 0 or args.budget_chars < 1:
+        raise SystemExit("密度或预算无效")
+    est = max(1, round(total_chars * sum(rates) / len(rates) / 1000))
+    if args.max_cards:
+        est = min(est, args.max_cards)
 
     parts, cur, cur_chars = [], [], 0
     if getattr(args, "by_page", False):
@@ -398,10 +403,13 @@ def cmd_split(args):
     for f in data.get("files", []):
         media_by_rel.setdefault(f.get("rel", ""), []).extend(f.get("media") or [])
     index = []
+    shares = [sum(c["chars"] for c in part) * est / max(1, total_chars) for part in parts]
+    budgets = list(map(int, shares))
+    for i in sorted(range(len(parts)), key=lambda i: budgets[i] - shares[i])[:est - sum(budgets)]:
+        budgets[i] += 1
     for i, part in enumerate(parts, 1):
         pid = "%02d" % i
-        share = sum(c["chars"] for c in part) / max(1, total_chars)
-        budget_cards = max(1, round(est * share))
+        budget_cards = budgets[i-1]
         md = [PROMPT_RULES.format(part=pid, mix=args.type_mix, per1k=args.per_1k,
                                   budget_cards=budget_cards,
                                   atoms_out="atoms/part-%s.json" % pid)]
@@ -452,54 +460,91 @@ def cmd_split(args):
                            "dims": ("%d×%d" % (image_meta(m)[0], image_meta(m)[1])
                                     if image_meta(m) and image_meta(m)[0] else ""),
                            "chunks": media_chunks.get(m, [])} for m in part_media]
-        open(os.path.join(args.out, "part-%s.md" % pid), "w", encoding="utf-8").write("\n".join(md))
+        Path(args.out, "part-%s.md" % pid).write_text("\n".join(md), encoding="utf-8")
         tmpl = {"part": pid, "topic": topic, "type_mix": args.type_mix,
                 "chunk_ids": [c["id"] for c in part], "budget_cards": budget_cards,
                 "media": part_media, "atoms": []}
         if part_media:
             tmpl["media_meta"] = json_media
-        json.dump(tmpl, open(os.path.join(args.out, "part-%s.json" % pid), "w", encoding="utf-8"),
-                  ensure_ascii=False, indent=2)
+        Path(args.out, "part-%s.json" % pid).write_text(
+            json.dumps(tmpl, ensure_ascii=False, indent=2), encoding="utf-8")
         index.append({"part": pid, "chunks": len(part), "chars": sum(c["chars"] for c in part),
                       "budget_cards": budget_cards})
 
-    json.dump({"topic": topic, "chunks": len(chunks), "chars": total_chars,
-               "est_cards": est, "parts": index, "per_1k": args.per_1k,
-               "type_mix": args.type_mix, "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M")},
-              open(os.path.join(args.out, "split-index.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
+    # 每次重切更新来源清单，手工维护的 points.json 和 atoms 始终保留。
+    inventory = [{"chunk_id": c["id"], "source": c["rel"], "heading": c["heading"],
+                  "anchors": anchors_of(c["text"]), "chars": c["chars"]} for c in chunks]
+    Path(args.out, "source-inventory.json").write_text(json.dumps(inventory, ensure_ascii=False, indent=2), encoding="utf-8")
+    with open(os.path.join(args.out, "split-index.json"), "w", encoding="utf-8") as stream:
+        json.dump({"topic": topic, "chunks": len(chunks), "chars": total_chars,
+                   "est_cards": est, "parts": index, "per_1k": args.per_1k,
+                   "type_mix": args.type_mix, "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M")},
+                  stream, ensure_ascii=False, indent=2)
     print(json.dumps({"parts": index, "est_cards": est, "chars": total_chars,
                       "out": args.out}, ensure_ascii=False, indent=2))
 
 
 # ---------------------------------------------------------------- merge
 
-def load_atoms(patterns):
+def load_atoms(patterns, chunks=None, pending=None, merged=None):
+    pending = [] if pending is None else pending
+    merged = [] if merged is None else merged
+    groups = {}
     files = []
-    for p in patterns:
-        files += glob.glob(p)
-    atoms, seen = [], []
-    for f in sorted(set(files)):
-        try:
-            data = json.load(open(f, encoding="utf-8"))
-        except Exception as e:
-            raise SystemExit("atoms 解析失败 %s：%s" % (f, e))
-        for a in data.get("atoms", []):
-            a["_src_file"] = os.path.basename(f)
-            key = norm(a.get("front") or a.get("text"))
-            if not key:
+    for pattern in patterns:
+        matches = [pattern] if os.path.isfile(pattern) else glob.glob(pattern)
+        if not matches:
+            pending.append({"ref": str(pattern), "reason": "未找到指定批次"})
+        files.extend(matches)
+    files = sorted(set(files))
+    for f in files:
+        data = json.loads(Path(f).read_text(encoding="utf-8"))
+        rows = data.get("atoms") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            raise ValueError(f + " 需要 atoms 数组")
+        if not rows and isinstance(data, dict) and data.get("budget_cards", 1) and not data.get("skip_reason"):
+            pending.append({"ref": f, "reason": "空批次，请补充卡片或 skip_reason"})
+        for index, a in enumerate(rows, 1):
+            ref = "%s#%d" % (f, index)
+            reason = quality.shape(a)
+            if not reason:
+                ids = quality.references(a)
+                if a.get("type", "qa") not in TYPES:
+                    reason = "未知题型"
+                elif not quality.question(a):
+                    reason = "正面为空"
+                elif chunks is not None and (not ids or set(ids) - chunks.keys()):
+                    reason = "缺少或未知来源块 " + ", ".join(x for x in ids if x not in chunks)
+            if reason:
+                pending.append({"ref": ref, "reason": reason, "atom": a})
                 continue
-            dup = None
-            for prev_key, prev in seen:
-                if prev_key == key or SequenceMatcher(None, prev_key, key).ratio() >= 0.99:
-                    dup = prev
-                    break
-            if dup:
-                dup.setdefault("_dups", []).append(a)
-                continue
-            seen.append((key, a))
-            atoms.append(a)
+            if ids:
+                a.update(chunk_id=ids[0], chunks=ids)
+            key = quality.question(a)
+            groups.setdefault(key, []).append((ref, a))
+    atoms = []
+    for group in groups.values():
+        first_ref, first = group[0]
+        # 仅折叠内容完全相同的副本，保留所有证据。含不同身份、图片、代码的题也需复核。
+        def payload(a):
+            return {k: v for k, v in a.items() if k not in ("chunk_id", "chunks")}
+        if any(payload(a) != payload(first) for _, a in group[1:]):
+            pending.extend({"ref": ref, "reason": "同题内容冲突，请核对答案和限定条件", "atom": a}
+                           for ref, a in group)
+            continue
+        for ref, a in group[1:]:
+            merged.append({"ref": ref, "into": first_ref})
+            first["chunks"] = list(dict.fromkeys(quality.references(first) + quality.references(a)))
+        first["_src_file"] = first_ref
+        atoms.append(first)
     return atoms
+
+
+def doc_name(rel, rels):
+    stem = Path(rel).stem
+    if sum(Path(r).stem.casefold() == stem.casefold() for r in rels) > 1:
+        return stem + "-" + hashlib.sha256(rel.encode()).hexdigest()[:10]
+    return stem
 
 
 def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=None):
@@ -543,9 +588,9 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
     # 代码示例卡：code=真实片段、code_ref=file:start-end、code_notes=逐行注释、code_lang=语言。
     # 有才写——不带这些字段的旧 atoms 产出的 cards.json 与改动前逐字段一致。
     for key in ("layer", "kpoint", "claim", "image_origin",
-                "code", "code_lang", "code_ref", "code_notes"):
+                "code", "code_lang", "code_ref", "code_notes", "guid", "point_id", "code_result"):
         val = a.get(key)
-        if val:
+        if val or (key == "code_result" and val is not None):
             card[key] = val
     if typ == "cloze":
         card["text"] = a.get("text", "")
@@ -567,18 +612,18 @@ def write_cornell(path, cards, chunks_by_id, title):
     lines = ["# %s · 康奈尔笔记" % title, "",
              "> 线索栏＝卡正面，笔记区＝判据，总结栏＝一句话。每行对应一张 Anki 卡（行尾 K 编号）。", ""]
     cur_head = None
-    lines += ["| 线索（正面） | 笔记（判据） | 总结 | K |", "|---|---|---|---|"]
     for c in cards:
         head = " > ".join(chunks_by_id.get(c["chunk_id"], {}).get("heading") or []) or "未分章"
         if head != cur_head:
             cur_head = head
             lines += ["", "**%s**" % head, ""]
+            lines += ["| 线索（正面） | 笔记（判据） | 总结 | K |", "|---|---|---|---|"]
         q = plain(c["front"]).replace("|", "\\|").replace("\n", "<br>")
         a = plain(c["back"]).replace("|", "\\|").replace("\n", "<br>")
         s = (c.get("summary") or "").replace("|", "\\|")
         lines.append("| %s | %s | %s | %s |" % (q, a, s, c.get("kid", "")))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w", encoding="utf-8").write("\n".join(lines))
+    Path(path).write_text("\n".join(lines), encoding="utf-8")
 
 
 def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vault=None):
@@ -591,7 +636,7 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
         by_file.setdefault(chunks_by_id[c["chunk_id"]]["rel"], []).append(c)
 
     for rel, cs in by_file.items():
-        doc = os.path.splitext(os.path.basename(rel))[0]
+        doc = doc_name(rel, by_file)
         name = "source-%s" % doc
         meta = files_meta.get(rel, {})
         lines = ["---", "tags: [source, %s]" % topic, "type: source", 'source: "%s"' % doc,
@@ -610,17 +655,17 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
                       "- %s —— %s" % (plain(c["front"]), plain(c["back"]).replace("\n", "；")),
                       "  来源：[[%s]]" % name, ""]
         p = os.path.join(base, name + ".md")
-        open(p, "w", encoding="utf-8").write("\n".join(lines))
+        Path(p).write_text("\n".join(lines), encoding="utf-8")
         written.append(p)
 
     concepts = [c for c in cards if c.get("concept")]
+    pages = {}
     for c in concepts:
         nm = re.sub(r'[\\/:*?"<>|]', "", c["concept"]).strip()
         if not nm:
             continue
         lines = ["---", "tags: [concept, %s]" % topic, "type: concept",
-                 'source: "[[source-%s]]"' % os.path.splitext(os.path.basename(
-                     chunks_by_id[c["chunk_id"]]["rel"]))[0],
+                 'source: "[[source-%s]]"' % doc_name(chunks_by_id[c["chunk_id"]]["rel"], by_file),
                  "created: %s" % gen_at, "category: %s" % c["category"], "---",
                  "", "# %s" % nm, "",
                  "> [!summary] %s" % (c.get("summary") or plain(c["front"])), "",
@@ -631,14 +676,18 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
         lines += ["", "## 关联", ""]
         for l in c.get("links") or []:
             lines.append("- [[%s]]" % l)
-        lines += ["", "## 出处", "", "- [[source-%s]]" % os.path.splitext(
-            os.path.basename(chunks_by_id[c["chunk_id"]]["rel"]))[0], ""]
-        open(os.path.join(base, nm + ".md"), "w", encoding="utf-8").write("\n".join(lines))
+        lines += ["", "## 出处", "", "- [[source-%s]]" % doc_name(chunks_by_id[c["chunk_id"]]["rel"], by_file), ""]
+        if nm in pages:
+            pages[nm].extend(lines[8:])
+        else:
+            pages[nm] = lines
+    for nm, lines in pages.items():
+        Path(base, nm + ".md").write_text("\n".join(lines), encoding="utf-8")
         written.append(os.path.join(base, nm + ".md"))
 
     idx = ["# %s · 索引片段" % topic, "", "## 📄 资料摘要 (Sources)", ""]
     for rel in by_file:
-        doc = os.path.splitext(os.path.basename(rel))[0]
+        doc = doc_name(rel, by_file)
         idx.append("- [[source-%s]] — %s，%d 张卡" % (doc, rel, len(by_file[rel])))
     if concepts:
         idx += ["", "## 💡 概念 (Concepts)", ""]
@@ -647,36 +696,40 @@ def write_obsidian(out_dir, topic, cards, chunks_by_id, files_meta, gen_at, vaul
             if nm:
                 idx.append("- [[%s]] — %s" % (nm, c.get("summary") or plain(c["front"])))
     p = os.path.join(base, "index.snippet.md")
-    open(p, "w", encoding="utf-8").write("\n".join(idx))
+    Path(p).write_text("\n".join(idx), encoding="utf-8")
     log = ["# 导入日志片段", "",
            "- %s 导入「%s」：%d 份资料、%d 张卡、%d 条概念笔记" % (
                gen_at, topic, len(by_file), len(cards), len(concepts))]
     p2 = os.path.join(base, "log.snippet.md")
-    open(p2, "w", encoding="utf-8").write("\n".join(log))
+    Path(p2).write_text("\n".join(log), encoding="utf-8")
     return base, written
 
 
 def cmd_merge(args):
     import card_format  # 同目录脚本；提供本机全局默认样式
     style = args.style or card_format.default_style()
-    data = json.load(open(args.chunks, encoding="utf-8"))
-    chunks = {c["id"]: c for c in data["chunks"]}
+    data = json.loads(Path(args.chunks).read_text(encoding="utf-8"))
+    chunks = quality.index_chunks(data)
     files_meta = {r["rel"]: r.get("meta") or {} for r in data.get("files", []) if r.get("status") == "ok"}
 
-    atoms = load_atoms(args.atoms)
+    if Path(args.out, "gen", "identity.json").exists():
+        raise SystemExit("已启用身份台账，请经 delivery.py 累计交付")
+    pending, merged = [], []
+    atoms = load_atoms(args.atoms, chunks, pending, merged)
+    review = Path(args.out, "review")
+    review.mkdir(parents=True, exist_ok=True)
+    (review / "merge.json").write_text(json.dumps({"pending": pending, "merged": merged},
+                                                ensure_ascii=False, indent=2), encoding="utf-8")
     if not atoms:
-        raise SystemExit("没有可合并的 atoms：%s" % ", ".join(args.atoms))
+        raise SystemExit("没有可合并的 atoms，见 review/merge.json")
 
     gen_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    cards, unknown = [], []
+    cards = []
     order = {cid: i for i, cid in enumerate(chunks)}
     # 只有一个层级的标题＝文档标题（H1），不作为出处前缀
     doc_titles = {c["heading"][0] for c in chunks.values() if len(c.get("heading") or []) == 1}
     for a in atoms:
         cid = a.get("chunk_id")
-        if cid not in chunks:
-            unknown.append(cid)
-            continue
         cards.append(build_card(a, chunks[cid], gen_at, args.category, doc_titles, files_meta))
     cards.sort(key=lambda c: order.get(c["chunk_id"], 10 ** 6))
     for i, c in enumerate(cards, 1):
@@ -693,12 +746,14 @@ def cmd_merge(args):
               "cards_by_type": {t: [c["kid"] for c in cards if c["type"] == t] for t in actual}}
 
     # coverage
-    covered = {c["chunk_id"] for c in cards}
+    covered = {k for c in cards for k in quality.references(c) if k in chunks}
     uncovered = [{"id": cid, "heading": " > ".join(c["heading"]), "chars": c["chars"]}
                  for cid, c in chunks.items() if cid not in covered]
     cov = {"chunks": len(chunks), "chunks_with_cards": len(covered),
            "coverage_rate": round(len(covered) / max(1, len(chunks)), 3),
-           "uncovered": uncovered[:40], "unknown_chunk_ids": unknown}
+           "uncovered": uncovered, "pending": len(pending), "merged": len(merged),
+           "unknown_chunk_ids": sorted({x for p in pending if "未知来源" in p["reason"]
+                                        for x in quality.references(p["atom"]) if x not in chunks})}
 
     out = os.path.abspath(args.out)
     gen_dir = os.path.join(out, "gen")
@@ -713,15 +768,21 @@ def cmd_merge(args):
     deck_json_path = os.path.join(gen_dir, "deck.json")
     if os.path.exists(deck_json_path):
         try:
-            old_deck_json = json.load(open(deck_json_path, encoding="utf-8"))
+            old_deck_json = json.loads(Path(deck_json_path).read_text(encoding="utf-8"))
             for d in old_deck_json.get("subdecks") or []:
                 if isinstance(d, dict) and d.get("name") and d.get("id") is not None:
                     prior_ids[d["name"]] = int(d["id"])
-        except (ValueError, OSError):
-            pass
+        except (ValueError, OSError) as exc:
+            raise ValueError("无法读取历史牌组 ID，停止重分配") from exc
     next_subdeck_id = int(args.subdeck_id_start or (args.deck_id + 100))
-    used_deck_ids = {int(args.deck_id)} | set(prior_ids.values())
+    used_deck_ids = {int(args.deck_id), args.model_id, args.cloze_model_id} | set(prior_ids.values())
     chap_index, chap_title = {}, {}
+    if args.subdeck == "chapter" and args.deck_template == "{parent}::{idx:02d} {title}":
+        for prior in prior_ids:
+            m = re.fullmatch(re.escape(args.deck) + r"::(\d+) (.+)", prior)
+            if m:
+                key = norm(m[2])
+                chap_index[key], chap_title[key] = int(m[1]), m[2]
     sub_decks, deck_id_by_name, deck_counts = [], {}, {}
 
     for c in cards:
@@ -738,8 +799,11 @@ def cmd_merge(args):
             title = chapter_hint or chapter_of(chunks[c["chunk_id"]], args.subdeck_level)
             if title:
                 key = norm(title)
+                m = re.match(r"^(\d{1,2})[.、)）\s]+(.+)", title)
+                if m and chap_index.get(norm(m[2])) == int(m[1]):
+                    key = norm(m[2])
                 if key not in chap_index:
-                    chap_index[key] = len(chap_index) + 1
+                    chap_index[key] = max(chap_index.values(), default=0) + 1
                     chap_title[key] = title
                 name = render_deck_name(args.deck_template, args.deck,
                                        chap_index[key], chap_title[key])
@@ -763,10 +827,6 @@ def cmd_merge(args):
         c.pop("chapter", None)
         deck_counts[name] = deck_counts.get(name, 0) + 1
 
-    qa_cards = [{k: v for k, v in c.items() if k not in ("kid", "concept", "links", "level")}
-                for c in cards if c["type"] != "cloze"]
-    cloze_cards = [{k: v for k, v in c.items() if k not in ("kid", "concept", "links", "level")}
-                   for c in cards if c["type"] == "cloze"]
     cfg = {
         "title": "%s · 卡片总表" % args.deck,
         "deck": args.deck,
@@ -778,30 +838,31 @@ def cmd_merge(args):
         "cloze_model": {"name": "%s·填空" % args.deck, "id": args.cloze_model_id, "fields": ["Text", "Extra"]},
         "stamp_time": True,
         "generated_at": gen_at,
-        "cards": qa_cards + cloze_cards,
+        "cards": cards,
     }
     if sub_decks:
         cfg["decks"] = sub_decks
-    json.dump(cfg, open(os.path.join(gen_dir, "cards.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
+    quality.validate_config(cfg)
+    Path(gen_dir, "cards.json").write_text(
+            json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     deck_meta = {"deck": args.deck, "deck_id": args.deck_id, "model_id": args.model_id,
                  "cloze_model_id": args.cloze_model_id, "style": style,
                  "type_mix": args.type_mix, "category": args.category, "generated_at": gen_at}
     if sub_decks:
         deck_meta["subdecks"] = sub_decks
         deck_meta["cards_by_deck"] = deck_counts
-    json.dump(deck_meta, open(os.path.join(gen_dir, "deck.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
-    json.dump(report, open(os.path.join(plan_dir, "type-mix-report.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
+    Path(gen_dir, "deck.json").write_text(
+            json.dumps(deck_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    Path(plan_dir, "type-mix-report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     cov["cards_by_deck"] = deck_counts
-    json.dump(cov, open(os.path.join(plan_dir, "coverage.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
+    Path(plan_dir, "coverage.json").write_text(
+            json.dumps(cov, ensure_ascii=False, indent=2), encoding="utf-8")
 
     notes = []
     if args.notes in ("both", "cornell"):
         for rel in sorted({chunks[c["chunk_id"]]["rel"] for c in cards}):
-            doc = os.path.splitext(os.path.basename(rel))[0]
+            doc = doc_name(rel, {ch["rel"] for ch in chunks.values()})
             path = os.path.join(out, "notes", "康奈尔", doc + ".md")
             write_cornell(path, [c for c in cards if chunks[c["chunk_id"]]["rel"] == rel],
                           chunks, doc)
@@ -811,14 +872,14 @@ def cmd_merge(args):
         obs, written = write_obsidian(out, args.deck, cards, chunks, files_meta, gen_at, args.vault)
         notes += written
 
-    print(json.dumps({"cards": total, "actual": actual, "deviation_pp": report["deviation_pp"],
+    print(json.dumps({"pending": len(pending), "merged": len(merged), "cards": total, "actual": actual, "deviation_pp": report["deviation_pp"],
                       "coverage": cov["coverage_rate"], "notes": len(notes),
                       "subdecks": sub_decks, "cards_by_deck": deck_counts,
                       "cards_json": os.path.join(gen_dir, "cards.json"),
                       "obsidian": obs}, ensure_ascii=False, indent=2))
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -867,7 +928,7 @@ def main():
     mg.add_argument("--subdeck-id-start", dest="subdeck_id_start", type=int, default=0,
                     help="子牌组起始 deck id；默认 deck_id+100，已分配 id 以 gen/deck.json 为准")
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.cmd == "split":
         cmd_split(args)
     elif args.cmd == "chapters":

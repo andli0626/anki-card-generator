@@ -9,6 +9,9 @@
 """
 
 import argparse
+from pathlib import Path
+import card_quality as quality
+import unicodedata
 import html
 import json
 import os
@@ -234,17 +237,17 @@ def load_quote_source(path):
                     except UnicodeDecodeError:
                         continue
     elif path.lower().endswith(".json"):
-        data = json.load(open(path, encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         if isinstance(data, dict) and data.get("chunks"):
             texts = [c.get("text", "") for c in data["chunks"]]
         else:
             texts = [json.dumps(data, ensure_ascii=False)]
     else:
-        texts = [open(path, encoding="utf-8").read()]
+        texts = [Path(path).read_text(encoding="utf-8")]
     return norm("\n".join(texts)), path
 
 
-def main():
+def check(argv=None, media_base=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cards", required=True)
     ap.add_argument("--chunks", default=None, help="给了就做 grounding 与覆盖检查")
@@ -272,7 +275,7 @@ def main():
     ap.add_argument("--no-code-snippet-check", dest="no_code_snippet_check",
                     action="store_true",
                     help="跳过代码示例卡的片段比对（默认开启：code 字段必须能在 code_ref 行区间逐字命中）")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.profile == "book":
         # 书籍解读：原文图 + 自绘结构图都会配，比例天然更高
@@ -307,13 +310,13 @@ def main():
                 break
     if fig_map_path and os.path.isfile(fig_map_path):
         try:
-            fm = json.load(open(fig_map_path, encoding="utf-8"))
+            fm = json.loads(Path(fig_map_path).read_text(encoding="utf-8"))
             figure_names = {os.path.basename(f.get("path") or f.get("name") or "")
                             for f in fm.get("figures") or []}
         except ValueError:
             figure_names = set()
 
-    cfg = json.load(open(args.cards, encoding="utf-8"))
+    cfg = json.loads(Path(args.cards).read_text(encoding="utf-8"))
     cards = cfg.get("cards") or []
     problems, warnings = [], []
 
@@ -322,7 +325,7 @@ def main():
     if args.claims:
         claims_path = args.claims
         try:
-            raw_claims = json.load(open(args.claims, encoding="utf-8"))
+            raw_claims = json.loads(Path(args.claims).read_text(encoding="utf-8"))
             claims = raw_claims.get("claims") if isinstance(raw_claims, dict) else raw_claims
             claims = [x for x in (claims or []) if isinstance(x, dict)]
             claim_by_id = {str(x.get("id")): x for x in claims if x.get("id")}
@@ -345,7 +348,7 @@ def main():
                 break
     if cm_path and os.path.isfile(cm_path):
         try:
-            code_map = json.load(open(cm_path, encoding="utf-8"))
+            code_map = json.loads(Path(cm_path).read_text(encoding="utf-8"))
         except ValueError:
             code_map = None
     if code_root and not os.path.isdir(code_root):
@@ -365,6 +368,13 @@ def main():
     def warn(code, kid, msg):
         warnings.append({"code": code, "card": kid, "msg": msg})
 
+    if not isinstance(cards, list) or not cards:
+        bad("empty_cards", "-", "无候选卡")
+        cards = []
+    try:
+        quality.validate_config(cfg)
+    except (TypeError, ValueError) as e:
+        return {"ok": False, "problems": [{"card": "-", "code": "config", "msg": str(e)}], "warnings": []}
     if not cfg.get("deck"):
         bad("no_deck", "-", "cards.json 缺少 deck")
     qa = cfg.get("model") or {}
@@ -380,12 +390,13 @@ def main():
     chunks = {}
     ci_chunks = {}
     if args.chunks:
-        data = json.load(open(args.chunks, encoding="utf-8"))
-        chunks = {c["id"]: c for c in data["chunks"]}
+        data = json.loads(Path(args.chunks).read_text(encoding="utf-8"))
+        chunks = quality.index_chunks(data)
         # chunk_id 是人手抄进卡片的，大小写常和 doc_key（全大写）不一致
         ci_chunks = {k.upper(): k for k in chunks}
 
-    seen = []
+    seen, guids, kids, covered = {}, set(), set(), set()
+    similar = {}
     types = {}
     missing_stamp = 0
     quote_cards = 0
@@ -395,7 +406,19 @@ def main():
     layer_counts = {}
     claim_refs = set()
     for i, c in enumerate(cards, 1):
+        defect = quality.shape(c)
+        if defect:
+            bad("schema", "K-%04d" % i, defect)
+            cards[i-1] = {}
+            continue
         kid = c.get("kid") or "K-%04d" % i
+        if kid in kids:
+            bad("duplicate_kid", "-", "重复卡号 " + kid)
+        kids.add(kid)
+        if c.get("guid") in guids:
+            bad("duplicate_guid", "-", "重复 GUID " + c["guid"])
+        if c.get("guid"):
+            guids.add(c["guid"])
         typ = c.get("type") or "qa"
         types[typ] = types.get(typ, 0) + 1
         if typ not in TYPES:
@@ -415,6 +438,8 @@ def main():
             if raw_deck != parent_deck and raw_deck not in declared_decks:
                 bad("deck_not_declared", kid,
                     "卡级 deck「%s」不在 cards.json 顶层 decks 清单（出包会缺 id/路由）" % raw_deck)
+            if raw_deck != parent_deck and not raw_deck.startswith(parent_deck + "::"):
+                bad("deck_parent", kid, "目标不在父牌组下 " + raw_deck)
             if raw_deck != parent_deck and "::" not in raw_deck:
                 warn("deck_not_hierarchical", kid,
                      "子牌组建议用 `%s::章节名` 的 :: 分层命名" % parent_deck)
@@ -519,15 +544,16 @@ def main():
                                     break
 
         img = c.get("image")
+        if typ == "img" and not img and "<img" not in c.get("front", ""):
+            bad("image_missing", kid, "看图题缺图")
         if img:
             image_use.setdefault(os.path.normpath(img), []).append(kid)
             # 图片路径可能是相对 cards.json 的，也可能是相对任务根目录的
             # （weread_figures 写回的就是 figs/xxx.png）。两处都找，避免误报。
-            base = os.path.dirname(os.path.abspath(args.cards))
+            base = str(media_base or os.path.dirname(os.path.abspath(args.cards)))
             cands = [img] if os.path.isabs(img) else [
                 os.path.join(base, img),
                 os.path.join(os.path.dirname(base), img),
-                os.path.abspath(img),
             ]
             if not any(os.path.isfile(x) for x in cands):
                 bad("image_missing", kid, "配图找不到：%s（已查 %s）"
@@ -569,7 +595,7 @@ def main():
             text = c.get("text") or ""
             if text.count("{{c") != 1:
                 bad("cloze_count", kid, "填空一句必须恰好 1 个挖空，实际 %d 个" % text.count("{{c"))
-            if "{{c" not in text:
+            if not quality.valid_cloze(text):
                 bad("cloze_empty", kid, "填空卡没有 {{c1::}} 挖空")
             # 挖空内容本身是 `<applet>` 这类标签名时，若渲染前就被当标签剥掉，
             # 卡面只剩一个空的【】，学员看不到答案。这里按「渲染后的题干」拦。
@@ -594,14 +620,19 @@ def main():
             if typ == "qa" and len(front_text) > args.max_front:
                 bad("front_too_long", kid, "正面 %d 字，超 %d" % (len(front_text), args.max_front))
             if typ == "judge":
-                if "答案" not in back_text or not re.search(r"(正确|错误|对|错)", back_text):
+                verdict = re.search(r"答案\s*[:：]?\s*(正确|错误|对|错)", back_text)
+                if not verdict:
                     bad("judge_no_answer", kid, "判断题背面必须写「答案：正确/错误」")
+                elif not back_text[verdict.end():].strip("。 \n，；:："):
+                    bad("judge_no_reason", kid, "判断题缺理由或正确表述")
+                elif verdict[1] in ("错误", "错") and not re.search(r"应为|应当|正确|应是|改为|实际|而是", back_text[verdict.end():]):
+                    bad("judge_no_correction", kid, "请补充正确表述")
             if typ == "mcq":
-                letters = len(re.findall(r"(?m)^\s*[A-DＡ-Ｄ][.、．:：]", front_text))
-                if letters < 4:
-                    bad("mcq_options", kid, "选择题需 4 个 A/B/C/D 选项，实际 %d" % letters)
-                if "答案" not in back_text:
-                    bad("mcq_no_answer", kid, "选择题背面必须写「答案：X」")
+                opts = re.findall(r"(?m)^\s*([A-D])[.、．:：)][ \t]*\S", unicodedata.normalize('NFKC', front_text))
+                if sorted(opts) != list("ABCD"):
+                    bad("mcq_options", kid, "A/B/C/D 各一项，选项之间请分行")
+                if not re.search(r"答案\s*:?\s*[A-D](?![A-Za-z]|\s*[,、/]?\s*[A-D]\b)", unicodedata.normalize('NFKC', back_text)):
+                    bad("mcq_no_answer", kid, "选择题须给出唯一答案 A/B/C/D")
 
         if typ in ("qa", "judge", "mcq"):
             n = bullets(c.get("back"))
@@ -676,35 +707,38 @@ def main():
                 if quote_text is not None and norm(q) not in quote_text:
                     warn("quote_not_verbatim", kid, "引用在原文里找不到（逐字比对失败）：%s…" % q[:24])
 
-        key = norm(c.get("front") or c.get("text"))
-        for pk, p in seen:
-            if SequenceMatcher(None, pk, key).ratio() >= args.dup_threshold:
-                bad("duplicate", kid, "与 %s 近重复（相似度 ≥%.2f）" % (p, args.dup_threshold))
+        key = (cdeck, quality.question(c))
+        if key in seen:
+            bad("duplicate", kid, "题干与 %s 重复" % seen[key])
+            bad("duplicate", seen[key], "题干与 %s 重复" % kid)
+        seen[key] = kid
+        # 按首尾分桶预筛近似项，仅提示语义复核，不自动删卡。
+        text = key[1]
+        for prefix in (text[:4], text[-4:]):
+            bucket = similar.setdefault((cdeck, prefix), {})
+            match = next((p for pk, p in bucket.items() if pk != text and
+                          2 * min(len(pk), len(text)) >= args.dup_threshold * (len(pk) + len(text)) and
+                          SequenceMatcher(None, pk, text).ratio() >= args.dup_threshold), None)
+            bucket[text] = kid
+            if match:
+                warn("near_duplicate", kid, "与 %s 近似，复核差异" % match)
                 break
-        seen.append((key, kid))
 
-        if chunks and typ != "cloze":
-            cid = c.get("chunk_id")
-            if cid and cid not in chunks and str(cid).upper() in ci_chunks:
-                cid = ci_chunks[str(cid).upper()]
-                c["chunk_id"] = cid
-            cids = [x for x in (c.get("chunks") or []) if x in chunks] or ([cid] if cid in chunks else [])
-            if cids:
+        if args.chunks:
+            cids = [ci_chunks.get(k.upper(), k) for k in quality.references(c)]
+            unknown = set(cids) - chunks.keys()
+            if unknown or not cids:
+                bad("unknown_chunk", kid, "缺少或未知来源块 " + ", ".join(sorted(unknown)))
+            else:
+                covered.update(cids)
                 src = "\n".join(chunks[x]["text"] for x in cids)
-                # 比例写法（16:9 / 9:16 / 21:9）会被拆成两个数字，误报「原文找不到」；
-                # 比对前先把比例整体抹掉。
-                _ratio = re.compile(r"\d{1,3}\s*[:：]\s*\d{1,3}")
-                # 「几十秒」「几十人」是模糊量词，中文数字归一化会把「十」转成 10，
-                # 于是凭空多出一个原文没有的数字。比对前先把「几十」整体抹掉。
-                _fuzzy = re.compile(r"几十|两")
-                _ident = re.compile(r"\bp\d+(?:\.js)?|\d+\s*[Kk]\b")
-                src = _ident.sub(" ", src)
-                back_text = _ident.sub(" ", back_text)
-                src_n = cn_num_norm(_fuzzy.sub(" ", _ratio.sub(" ", src)))
-                back_n = cn_num_norm(_fuzzy.sub(" ", _ratio.sub(" ", back_text)))
-                missing = [n for n in NUM.findall(back_n) if n not in src_n]
+                if typ == "cloze" and quality.valid_cloze(c.get("text", "")):
+                    answer = quality.visible(quality.CLOZE.search(c["text"])[1].partition("::")[0])
+                    if re.sub(r"\s+", "", answer) not in re.sub(r"\s+", "", html.unescape(src)):
+                        bad("cloze_ungrounded", kid, "挖空答案在来源块中找不到，请核对原句")
+                missing = quality.unsupported(c, front_text, back_text, src)
                 if missing:
-                    warn("ungrounded_number", kid, "数字 %s 在原文找不到" % ", ".join(missing[:5]))
+                    bad("ungrounded_number", kid, "原文缺少数字或单位依据 " + ", ".join(missing))
                 # 书籍/文章解读以转述为主，术语不要求逐字出现在原文（否则每个同义替换都报错）；
                 # 技术/教材 profile 才做术语落地检查。
                 if getattr(args, "profile", "tech") not in ("book", "article"):
@@ -712,12 +746,9 @@ def main():
                     miss2 = [w for w in idents if w not in src]
                     if len(miss2) >= 2:
                         warn("ungrounded_term", kid, "术语 %s 在原文找不到" % ", ".join(miss2[:5]))
-            elif cid:
-                bad("unknown_chunk", kid, "chunk_id %s 不在 chunks.json" % cid)
 
     coverage = None
     if chunks:
-        covered = {c.get("chunk_id") for c in cards if c.get("chunk_id")}
         uncovered = [cid for cid in chunks if cid not in covered]
         coverage = {"chunks": len(chunks), "covered": len(covered),
                     "rate": round(len(covered) / max(1, len(chunks)), 3),
@@ -905,8 +936,13 @@ def main():
         inline_stats["coverage"] = inline_stats["annotation_rate"] = inline_stats["output_rate"] = 0
     result["inline_code"] = inline_stats
 
+    return result
+
+
+def main():
+    result = check()
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    sys.exit(0 if not problems else 1)
+    sys.exit(0 if result["ok"] else 1)
 
 
 if __name__ == "__main__":

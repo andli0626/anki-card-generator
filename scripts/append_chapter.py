@@ -25,11 +25,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import card_quality as quality
 
 
 def norm(s):
     s = re.sub(r"<[^>]+>", "", s or "")
-    s = re.sub(r"[^\w\u4e00-\u9fff]+", "", s)
+    s = re.sub(r"[\s?？。]+", "", s)
     return s.strip().lower()
 
 
@@ -63,13 +64,27 @@ def main():
     if "::" not in args.subdeck_name:
         raise SystemExit("--subdeck-name 要写完整名（父::子），否则会被当成父牌组")
     if not args.subdeck_name.startswith(parent + "::"):
-        print("! 子牌组名与父牌组不一致：父=%s 子=%s" % (parent, args.subdeck_name), file=sys.stderr)
+        raise SystemExit("子牌组名与父牌组不一致：父=%s 子=%s" % (parent, args.subdeck_name))
 
     m = re.match(r"(\d{1,2})[^\d]", args.subdeck_name.split("::", 1)[1].strip())
     idx = int(m.group(1)) if m else len(data.get("decks") or [])
     deck_id = args.deck_id or (int(data["deck_id"]) + 100 + idx)
 
-    tmp = tempfile.mkdtemp(prefix="append-chapter-")
+    if os.path.exists(os.path.join(os.path.dirname(args.cards), "identity.json")):
+        raise SystemExit("已有交付台账，请使用 delivery.py")
+    taken = quality.validate_config(data)
+    existing = next((int(d["id"]) for d in data.get("decks", []) if d["name"] == args.subdeck_name), None)
+    if existing:
+        if args.deck_id and args.deck_id != existing:
+            raise SystemExit("同名牌组必须沿用原 ID")
+        deck_id = existing
+    elif args.deck_id and deck_id in taken:
+        raise SystemExit("牌组 ID 已占用")
+    else:
+        while deck_id in taken:
+            deck_id += 1
+    workspace = tempfile.TemporaryDirectory(prefix="append-chapter-")
+    tmp = workspace.name
     cmd = [sys.executable, merge_py, "merge", "--chunks", args.chunks, "--atoms", *args.atoms,
            "--out", tmp, "--deck", parent, "--deck-id", str(int(data["deck_id"])),
            "--subdeck", "none", "--notes", "none"]
@@ -87,6 +102,10 @@ def main():
         return 1
     new_cards = json.load(open(os.path.join(tmp, "gen", "cards.json"), encoding="utf-8"))["cards"]
 
+    with open(os.path.join(tmp, "review", "merge.json"), encoding="utf-8") as fh:
+        pending = json.load(fh)["pending"]
+    if pending:
+        raise SystemExit("本章有待处理卡，请先处理：" + json.dumps(pending, ensure_ascii=False))
     old = data["cards"]
     old_norm = {norm(c.get("front", "")): i + 1 for i, c in enumerate(old)}
     dups = [c.get("front", "") for c in new_cards if norm(c.get("front", "")) in old_norm]
@@ -114,14 +133,21 @@ def main():
               "decks_total": len(decks)}
     if args.dry_run:
         print(json.dumps(dict(report, dry_run=True), ensure_ascii=False, indent=1))
-        shutil.rmtree(tmp, ignore_errors=True)
+        workspace.cleanup()
         return 0
 
     backup = args.cards.replace(".json", ".before-append-%s.json" % re.sub(r"\D", "", args.subdeck_name)[:6])
-    shutil.copy(args.cards, backup)
+    from pathlib import Path
+    from publish_files import publish
     data["cards"] = old + new_cards
-    json.dump(data, open(args.cards, "w"), ensure_ascii=False, indent=1)
-    shutil.rmtree(tmp, ignore_errors=True)
+    quality.validate_config(data)
+    guids = [c["guid"] for c in data["cards"] if c.get("guid")]
+    if len(set(guids)) != len(guids):
+        raise SystemExit("重复 GUID，未追加")
+    ready = Path(tmp, "updated.json")
+    ready.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    publish([(Path(args.cards), Path(backup)), (ready, Path(args.cards))])
+    workspace.cleanup()
     print(json.dumps(dict(report, backup=backup), ensure_ascii=False, indent=1))
     return 0
 

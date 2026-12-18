@@ -49,10 +49,12 @@ def walk_ids(obj, out, where):
         for k, v in obj.items():
             if k in ID_KEYS and isinstance(v, int) and not isinstance(v, bool):
                 out.setdefault(v, []).append("%s#%s" % (where, k))
-            if k == "decks" and isinstance(v, list):
+            if k in ("model", "cloze_model") and isinstance(v, dict) and type(v.get("id")) is int:
+                out.setdefault(v["id"], []).append("%s#%s.id" % (where, k))
+            if k in ("decks", "subdecks") and isinstance(v, list):
                 for i, d in enumerate(v):
                     if isinstance(d, dict) and isinstance(d.get("id"), int):
-                        out.setdefault(d["id"], []).append("%s#decks[%d].id" % (where, i))
+                        out.setdefault(d["id"], []).append("%s#%s[%d].id" % (where, k, i))
             walk_ids(v, out, where)
     elif isinstance(obj, list):
         for it in obj:

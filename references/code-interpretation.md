@@ -19,7 +19,7 @@
 2. 确认范围：大仓只选 **3–6 个核心业务模块/链路**先做，其余在全景笔记里列「未覆盖/二期」。不要试图一次读完几百个文件。
 3. 确认产出位置：
    - 被解读工程内：`<代码根>/anki/<主题>/`（默认，随仓库走）；
-   - 或 anki 笔记仓库：`~/我的待办/Soft/anki笔记/10-牌组/<分类>/<主题>-业务模块精讲/`
+   - 或 anki 笔记仓库：`/Volumes/SanDis1TB/anki笔记/10-牌组/<分类>/<主题>-业务模块精讲/`
      （业务承接默认分类 `06-业务与解决方案`，技术/框架放 `02-公司框架与平台` 或 `05-全栈与后端`，工具盘点放 `04-AI与智能体`）。
 4. 用 `id_alloc.py` 分配 deck_id 段，避免复制旧 `deck.json` 撞 ID；模型 ID 全库共用，不要新造。
 
@@ -41,7 +41,7 @@
 ## D1 自动侦察：code_scan
 
 ```bash
-SKILL_DIR=~/我的待办/Soft/anki笔记/20-脚本/skills/anki-card-generator
+SKILL_DIR=/Volumes/SanDis1TB/anki笔记/20-脚本/skills/anki-card-generator
 python3 "$SKILL_DIR/scripts/code_scan.py" \
   --root /path/to/repo --theme <主题>
 # 可选：--out <主题目录>/gen --max-files 4000 --max-file-kb 512

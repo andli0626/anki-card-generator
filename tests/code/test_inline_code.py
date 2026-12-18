@@ -30,7 +30,8 @@ class TestAlignVersioning(unittest.TestCase):
         new = card_format.rebase_align(old)
         self.assertTrue(new.startswith("body{}.card{}"))
         self.assertNotIn(".x{color:red}", new)          # 旧规范段被丢弃
-        self.assertIn("pre-wrap", new)                  # 新版规则进来了
+        self.assertEqual(card_format.split_align(new)[1], card_format.align_css())
+        self.assertIn("white-space: pre !important", new)  # 单行代码，避免误匹配旧注释
         self.assertEqual(new.count(card_format.ALIGN_BANNER), 1)
 
     def test_rebase_is_idempotent(self):

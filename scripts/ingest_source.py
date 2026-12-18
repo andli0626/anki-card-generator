@@ -12,6 +12,7 @@
 """
 
 import argparse
+from pathlib import Path
 import csv
 import glob
 import hashlib
@@ -59,7 +60,7 @@ def sha1(text):
 
 def read_text(path, encoding=None):
     """编码探测：utf-8 → utf-8-sig → gb18030。"""
-    raw = open(path, "rb").read()
+    raw = Path(path).read_bytes()
     if len(raw) > MAX_BYTES:
         raise ValueError("file_too_large")
     candidates = [encoding] if encoding else []
@@ -115,7 +116,7 @@ class _HTMLText(HTMLParser):
 
 
 def from_html(path, encoding=None):
-    text = open(path, "rb").read().decode(encoding or "utf-8", "ignore")
+    text = Path(path).read_bytes().decode(encoding or "utf-8", "ignore")
     p = _HTMLText()
     p.feed(text)
     out = "".join(p.out)
@@ -306,7 +307,7 @@ def extract_embedded_media(path, media_dir, key, seen_hashes, text=""):
             if e in SKIP_MEDIA_EXTS or e not in MEDIA_EXTS:
                 continue
             try:
-                data = open(local, "rb").read()
+                data = Path(local).read_bytes()
             except Exception:
                 continue
             p = save_media_bytes(data, os.path.basename(local), media_dir, key, seen_hashes)
@@ -526,7 +527,7 @@ def doc_key(rel):
     return key.upper()
 
 
-def ingest_one(path, root_list, max_chars, min_chars, encoding, want_images, media_dir=None, seen_media=None):
+def ingest_one(path, root_list, max_chars, min_chars, encoding, want_images, media_dir=None, seen_media=None, unique_rel=None):
     ext = os.path.splitext(path)[1].lower()
     rel = os.path.basename(path) if os.path.isfile(path) else path
     for r in root_list:
@@ -538,6 +539,8 @@ def ingest_one(path, root_list, max_chars, min_chars, encoding, want_images, med
                 pass
     if rel.startswith(".."):
         rel = os.path.abspath(path)
+    if unique_rel:
+        rel = unique_rel
     rec = {"path": os.path.abspath(path), "rel": rel, "chars": 0, "format": ext.lstrip("."),
            "status": "ok", "reason": ""}
     try:
@@ -577,18 +580,19 @@ def ingest_one(path, root_list, max_chars, min_chars, encoding, want_images, med
 
     meta, body = split_meta(text)
     rec["meta"] = meta
-    key = doc_key(rel)
+    key = doc_key(rel) + ("-" + sha1(rel)[:10] if unique_rel else "")
     rec["media"] = []
     if want_images and media_dir:
-        rec["media"] = extract_embedded_media(path, media_dir, key, seen_media or {}, body)
+        rec["media"] = extract_embedded_media(path, media_dir, key, seen_media if seen_media is not None else {}, body)
     raw_chunks = parse_markdown(body, max_chars, min_chars, key)
     out, seen = [], set()
     for idx, c in enumerate(raw_chunks, 1):
         t = c["text"]
         h = sha1(t)
-        if h in seen:
+        identity = (h, tuple(c.get("heading") or []))
+        if identity in seen:
             continue
-        seen.add(h)
+        seen.add(identity)
         imgs = extract_images(t) if want_images else []
         out.append({
             "id": "%s-%04d" % (key, idx),
@@ -605,7 +609,7 @@ def ingest_one(path, root_list, max_chars, min_chars, encoding, want_images, med
     return rec, out
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description="文档/文件夹 → chunks.json")
     ap.add_argument("--in", dest="inputs", action="append", required=True,
                     help="文件或文件夹，可多次给（--in a --in b）")
@@ -616,7 +620,7 @@ def main():
     ap.add_argument("--no-images", action="store_true")
     ap.add_argument("--report", action="store_true", default=True)
     ap.add_argument("--quiet", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     # --out 既可以是目录（写 <dir>/chunks.json），也可以直接是 .json 文件。
     # 旧版无论给什么都再拼一层 "ingest"，导致 ingest/ingest/chunks.json，白跑。
@@ -629,7 +633,23 @@ def main():
         chunks_path = os.path.join(_out, "chunks.json")
     os.makedirs(out_dir, exist_ok=True)
 
-    files = walk_inputs(args.inputs)
+    from collections import Counter
+    roots = {os.path.realpath(os.path.expanduser(p)) for p in args.inputs}
+    excluded = {os.path.realpath(out_dir)} - roots
+    if os.path.basename(out_dir) == "ingest":
+        # 排除有明确生成标志的输出目录，不能因名字叫 notes 或 plan 就漏读用户原文。
+        for name, markers in {"plan": ["split-index.json", "knowledge-points.json"],
+                              "review": ["merge.json"], "gen": ["cards.json"],
+                              "delivery": ["cards.apkg"], "notes/康奈尔": ["../../gen/deck.json"],
+                              "obsidian": ["index.snippet.md"]}.items():
+            d = os.path.realpath(os.path.join(out_dir, "..", name))
+            if d not in roots and any(os.path.isfile(os.path.join(d, m)) for m in markers):
+                excluded.add(d)
+    files = [p for p in dict.fromkeys(map(os.path.realpath, walk_inputs(args.inputs)))
+             if not any(p.startswith(d + os.sep) for d in excluded)
+             and p != os.path.realpath(os.path.join(out_dir, "report.md"))]
+    common = os.path.commonpath([os.path.dirname(p) for p in files]) if files else out_dir
+    counts = Counter(map(doc_key, files))
     if len(files) > 200:
         raise SystemExit("一次最多 200 个文件，请分批：%d" % len(files))
 
@@ -639,7 +659,11 @@ def main():
     seen_media = {}
     for f in files:
         try:
-            fh = sha1(open(f, "rb").read().decode("utf-8", "ignore"))
+            with open(f, "rb") as raw:
+                hasher = hashlib.sha256()
+                for block in iter(lambda: raw.read(1048576), b""):
+                    hasher.update(block)
+                fh = hasher.hexdigest()
         except Exception:
             fh = ""
         if fh and fh in seen_files:
@@ -649,7 +673,8 @@ def main():
             seen_files[fh] = f
         rec, cs = ingest_one(f, args.inputs, args.max_chars, args.min_chars,
                              args.encoding, not args.no_images,
-                             media_dir=media_dir, seen_media=seen_media)
+                             media_dir=media_dir, seen_media=seen_media,
+                             unique_rel=os.path.relpath(f, common) if counts[doc_key(f)] > 1 else None)
         records.append(rec)
         chunks.extend(cs)
 
@@ -669,11 +694,11 @@ def main():
             "media": sum(len(r.get("media") or []) for r in records),
         },
     }
-    json.dump(manifest, open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
-    json.dump({"version": 1, "generated_at": gen_at, "files": records, "chunks": chunks},
-              open(chunks_path, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=2)
+    Path(out_dir, "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    with open(chunks_path, "w", encoding="utf-8") as stream:
+        json.dump({"version": 1, "generated_at": gen_at, "files": records, "chunks": chunks},
+                  stream, ensure_ascii=False, indent=2)
 
     # 人读报告
     long_chunks = [c for c in chunks if c["chars"] > args.max_chars * 1.5]
@@ -707,7 +732,7 @@ def main():
                   "- 共 %d 块，例如：%s" % (len(no_head), ", ".join(c["id"] for c in no_head[:8])), ""]
     if dup:
         lines += ["## 重复文件（按内容哈希跳过）", ""] + ["- `%s` = `%s`" % (d["file"], d["same_as"]) for d in dup]
-    open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8").write("\n".join(lines))
+    Path(out_dir, "report.md").write_text("\n".join(lines), encoding="utf-8")
 
     result = {"out": out_dir, "chunks_path": chunks_path,
               "chunks": len(chunks), "chars": manifest["stats"]["chars"],

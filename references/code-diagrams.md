@@ -102,7 +102,7 @@
 ## 3. 命令与挂卡
 
 ```bash
-SKILL_DIR=~/我的待办/Soft/anki笔记/20-脚本/skills/anki-card-generator
+SKILL_DIR=/Volumes/SanDis1TB/anki笔记/20-脚本/skills/anki-card-generator
 # 渲图（产出 <name>.png + <name>.diagram.json 元数据）
 python3 "$SKILL_DIR/scripts/code_diagram.py" --spec figs/arch.json --out figs/arch.png
 # 渲图并直接挂卡（一条命令完成，避免「图没生成就挂上去」）

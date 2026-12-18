@@ -15,6 +15,7 @@
 """
 
 import argparse
+from collections import Counter
 import json
 import os
 import re
@@ -27,6 +28,8 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+
+import verify_apkg
 
 URL = "http://127.0.0.1:8765"
 ADDON_ID = "2055492159"
@@ -222,15 +225,16 @@ def content_check(apkg, deck, expect=None, sample=6):
     out["anki_notes"] = len(ank_flds)
     out["anki_cards"] = len(cards)
 
-    missing = pkg["flds_set"] - set(ank_flds)
-    extra = set(ank_flds) - pkg["flds_set"]
-    out["fields_missing_in_anki"] = len(missing)
-    out["fields_unexpected_in_anki"] = len(extra)
-    if missing:
-        problems.append("有 %d 条笔记字段没更新到本机（重导时包进了、界面还是旧内容）" % len(missing))
-    if extra:
-        problems.append("本机多出 %d 条包内没有的笔记（重复导入或牌组名不一致）" % len(extra))
-    if expect is not None and out["anki_cards"] != expect:
+    expected, actual = Counter(pkg["flds"]), Counter(ank_flds)
+    missing = sum((expected - actual).values())
+    extra = sum((actual - expected).values())
+    out["fields_missing_in_anki"] = missing
+    out["fields_unexpected_in_anki"] = extra
+    if missing or extra:
+        problems.append("字段不一致：缺少 %d 条，多出 %d 条（含重复笔记）" % (missing, extra))
+    if expect is None:
+        expect = pkg["cards"]
+    if out["anki_cards"] != expect:
         problems.append("卡片数期望 %d，实际 %d" % (expect, out["anki_cards"]))
 
     # 模型 CSS：本机同 id/同名的旧模型不会被 apkg 自动覆盖，必须单独确认
@@ -240,6 +244,9 @@ def content_check(apkg, deck, expect=None, sample=6):
             st = call("modelStyling", modelName=name)["css"]
             _base, block = split_align(st)
             state = align_state(block)
+            expected_base = split_align(pkg["css_by_name"][name])[0]
+            if norm_css(_base) != norm_css(expected_base):
+                problems.append("模型「%s」主题与包内不一致，请核对本地自定义样式" % name)
             css_report[name] = {"len": len(st), "shared": CSS_MARKER in st,
                                 "shared_version": state,
                                 "left_rules": st.count("text-align: left !important")}
@@ -355,6 +362,9 @@ def sync_styling(apkg, dry_run=False):
         if state == "current":
             skipped.append({"name": name, "reason": "已是当前版本"})
             continue
+        if "var(--page)" in align and "--page:" not in base:
+            skipped.append({"name": name, "reason": "旧主题缺少配色变量，须人工核对完整 CSS 与模板"})
+            continue
         new_css = base.rstrip() + "\n\n" + align
         if not dry_run:
             call("updateModelStyling", model={"name": name, "css": new_css})
@@ -378,7 +388,7 @@ def main():
     ap.add_argument("--sync-styling", action="store_true",
                     help="把当前 _align.css 整段推到本机同名模型（旧版本会被替换，修复旧 CSS 残留）")
     ap.add_argument("--dry-run", action="store_true",
-                    help="配合 --sync-styling：只报告哪些模型该更新，不写 Anki")
+                    help="只读预演，不导入、不安装，配合 --sync-styling 可查看待更新模型")
     args = ap.parse_args()
 
     if args.ping:
@@ -386,6 +396,8 @@ def main():
         print(json.dumps(r, ensure_ascii=False, indent=2))
         sys.exit(0 if r["ok"] else 2)
 
+    if args.install_addon and (args.check_only or args.dry_run):
+        ap.error("只读模式不能安装插件或重启 Anki")
     if args.install_addon:
         r = install_addon()
         if args.launch:
@@ -397,6 +409,16 @@ def main():
         apkg = os.path.abspath(os.path.expanduser(args.apkg))
         if not os.path.isfile(apkg):
             raise SystemExit("apkg 不存在：%s" % apkg)
+        if args.dry_run and not args.check_only:
+            result = {"dry_run": True, "apkg": apkg, "imported": False}
+            if args.sync_styling:
+                result["styling_sync"] = sync_styling(apkg, dry_run=True)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        if not args.check_only:
+            checked = verify_apkg.verify(apkg, args.expect, args.deck)
+            if not checked["ok"]:
+                raise SystemExit("导入前验包失败：" + "；".join(checked["problems"]))
         p = ping()
         if not p["ok"]:
             print(json.dumps(p, ensure_ascii=False, indent=2))
@@ -416,9 +438,9 @@ def main():
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False, indent=2))
             sys.exit(3)
         out = {"ok": bool(ok), "apkg": apkg}
-        if args.sync_styling:
+        if ok and args.sync_styling:
             out["styling_sync"] = sync_styling(apkg, dry_run=args.dry_run)
-        if args.deck:
+        if ok and args.deck:
             out["verify"] = verify(args.deck, args.expect)
             if out["verify"].get("mismatch"):
                 print(json.dumps(out, ensure_ascii=False, indent=2))

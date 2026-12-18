@@ -43,7 +43,7 @@
 ## E1 自动侦察：skill_scan
 
 ```bash
-SKILL_DIR=~/我的待办/Soft/anki笔记/20-脚本/skills/anki-card-generator
+SKILL_DIR=/Volumes/SanDis1TB/anki笔记/20-脚本/skills/anki-card-generator
 python3 "$SKILL_DIR/scripts/skill_scan.py" \
   --root /path/to/skill-repo --theme "<主题>" \
   --out <主题目录>/gen

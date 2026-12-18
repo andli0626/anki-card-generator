@@ -36,7 +36,7 @@ def plain(s):
     # 出包时的 typetag（问答题/填空题）是包内加的，归一化时先摘掉，才贴近 cards.json 的原始正面
     s = re.sub(r'<div class="typetag[^"]*">.*?</div>', "", s or "", flags=re.S)
     s = re.sub(r"<[^>]+>", "", s)
-    return re.sub(r"[^\w\u4e00-\u9fff]+", "", s).strip().lower()
+    return re.sub(r"[\s?？。]+", "", s).strip().lower()
 
 
 def main():
@@ -76,12 +76,19 @@ def main():
         if nids:
             info = call(args.url, "notesInfo", notes=nids)
             seen = {}
+            ids = [cid for n in info for cid in n.get("cards", [])]
+            decks = {x["note"]: x["deckName"] for x in (
+                call(args.url, "cardsInfo", cards=ids) if ids else [])}
             for n in info:
-                key = plain((n.get("fields") or {}).get("正面", {}).get("value", ""))
-                seen.setdefault(key, []).append(n["noteId"])
-            for key, ids in seen.items():
+                fields = n.get("fields") or {}
+                first = next((fields[k] for k in ("Front", "正面", "Text") if k in fields),
+                             min(fields.values(), key=lambda x: x.get("order", 0), default={}))
+                key = plain(first.get("value"))
+                if key:
+                    seen.setdefault((decks.get(n["noteId"], parent), key), []).append(n["noteId"])
+            for (deck, key), ids in seen.items():
                 if len(ids) > 1:
-                    dups.append({"front_norm": key[:40], "notes": ids, "count": len(ids)})
+                    dups.append({"deck": deck, "front_norm": key[:40], "notes": ids, "count": len(ids)})
         total = len(nids)
     else:
         total = None

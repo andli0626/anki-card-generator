@@ -47,7 +47,7 @@ def default_style():
 # 中文圈号 / 带括号数字 / 阿拉伯数字加点 / 全角数字
 ENUMS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽"
 ENUM_RE = re.compile(
-    r"([%s]|\d{1,2}\s*[.．、]|（\d{1,2}）|\(\d{1,2}\))" % ENUMS
+    r"([%s]|(?<![\w.．])\d{1,2}\s*(?:[.．](?!\d)|、)|（\d{1,2}）|\(\d{1,2}\))" % ENUMS
 )
 # 已结构化的答案不再重排
 STRUCTURED_RE = re.compile(r"(?is)<(li|ul|ol|p|div|table|pre|h[1-6])\b")
@@ -129,12 +129,17 @@ def normalize_answer(back):
     text = str(back)
     if STRUCTURED_RE.search(text):
         return text
-    # 纯 <br> 分行的编号已经是一行一条，只补容器样式类
-    if re.search(r"(?i)<br\s*/?>", text) and ENUM_RE.search(text):
-        return '<div class="enum-list">' + text + "</div>"
-
-    plain = TAG_RE.sub("", text)
-    marks = list(ENUM_RE.finditer(plain))
+    # 在原文上切分。跳过属性、代码及嵌套标签，禁止切断内联 HTML。
+    plain = text
+    marks, depth, start = [], 0, 0
+    for tag in re.finditer(r"</?[A-Za-z][^>]*>|$", text):
+        if depth == 0:
+            marks.extend(ENUM_RE.finditer(text, start, tag.start()))
+        if tag.group().startswith("</"):
+            depth = max(0, depth - 1)
+        elif tag.group() and not re.match(r"<(?:img|br|hr|input|wbr)\b|.*?/>$", tag.group(), re.I):
+            depth += 1
+        start = tag.end()
     if len(marks) < 2:
         return text
 
@@ -146,7 +151,7 @@ def normalize_answer(back):
 
     tail = ""
     last = items[-1]
-    dot = last.find("。")
+    dot = last.find("。") if "<" not in last else -1
     if dot >= 0 and len(last[dot + 1:].strip()) >= TAIL_MIN:
         tail = last[dot + 1:].strip()
         items[-1] = last[:dot + 1]
@@ -156,6 +161,7 @@ def normalize_answer(back):
         m = ENUM_RE.match(seg)
         mark = m.group(1) if m else ""
         body = seg[m.end():] if m else seg
+        body = re.sub(r"(?i)(?:<br\s*/?>\s*)+$", "", body)
         body = re.sub(r"[；;，,、\s]+$", "", body.strip())
         body = body.rstrip("。") if body.endswith("。") else body
         cleaned.append((mark, body))
@@ -165,7 +171,7 @@ def normalize_answer(back):
         out.append('<div class="enum-lead">%s</div>' % lead)
     out.append('<div class="enum-list">')
     for mark, body in cleaned:
-        out.append('<div class="enum-item"><span class="enum-mark">%s</span>%s</div>'
+        out.append('<div class="enum-item"><span class="enum-mark">%s</span><span class="enum-body">%s</span></div>'
                    % (mark, body))
     out.append("</div>")
     if tail:

@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""逐卡审核、隔离、累计交付。只读输入，不连接 Anki。"""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import redirect_stdout
+import hashlib
+import io
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import zipfile
+
+import build_apkg
+import build_preview
+import card_quality as quality
+import card_render
+import check_cards
+import ingest_source
+import media_util
+import plan_cards
+from publish_files import publish
+import verify_apkg
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def checksum(path):
+    with path.open('rb') as f:
+        h = hashlib.sha256()
+        for block in iter(lambda: f.read(1048576), b''):
+            h.update(block)
+        return h.hexdigest()
+
+
+def unique(rows, field):
+    result = {}
+    for row in rows:
+        key = row.get(field)
+        if not isinstance(key, str) or not key.strip() or key in result:
+            raise ValueError("缺失或重复 " + field + " " + str(key))
+        result[key] = row
+    return result
+
+
+def freeze(card, base, staged, previous=None):
+    refs = [r for key in ("front", "back", "text", "extra", "summary")
+            for r in media_util.scan_refs(card.get(key, ""))]
+    if card.get("image"):
+        refs.append(card["image"])
+    saved = (previous or {}).get("media_snapshot", {})
+    assets = {}
+    for raw in dict.fromkeys(refs):
+        if raw in saved:
+            assets[raw] = saved[raw]
+            continue
+        _, files, missing = media_util.build_media_map([], str(base), [raw])
+        if missing:
+            raise ValueError("请补齐媒体 " + raw)
+        source = Path(next(iter(files.values())))
+        relative = Path("assets", checksum(source), source.name)
+        target = staged / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            shutil.copy2(source, target)
+        assets[raw] = relative.as_posix()
+    if assets:
+        card["media_snapshot"] = assets
+
+
+def restore_assets(cards, base, staged):
+    for c in cards:
+        for name in c.get("media_snapshot", {}).values():
+            target = staged / name
+            if (staged.resolve() / "assets") not in target.resolve().parents:
+                raise ValueError("历史媒体路径异常")
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(base / name, target)
+            if checksum(target) != target.parent.name:
+                raise ValueError("媒体内容不符 " + name)
+
+
+def validate_package(path, cfg, tmp):
+    checked = verify_apkg.verify(str(path), expect_cards=len(cfg["cards"]), deck=cfg["deck"])
+    if not checked["ok"]:
+        raise ValueError(checked["problems"])
+    with zipfile.ZipFile(path) as z:
+        db = z.extract("collection.anki2", tmp)
+    con = sqlite3.connect(db)
+    try:
+        actual = set(con.execute("select n.guid,c.did,n.mid from notes n join cards c on n.id=c.nid"))
+    finally:
+        con.close()
+    decks = {d["name"]: int(d["id"]) for d in cfg.get("decks", [])}
+    decks[cfg["deck"]] = int(cfg["deck_id"])
+    expected = {(c["guid"], decks[c.get("deck") or cfg["deck"]],
+                 int(cfg["cloze_model" if c.get("type") == "cloze" else "model"]["id"])) for c in cfg["cards"]}
+    if expected != actual or len(expected) != len(cfg["cards"]):
+        raise ValueError("实际 GUID、模型或牌组与台账不符")
+
+
+def baseline(root, stage, args):
+    gen = root / "gen"
+    ledger = gen / "identity.json"
+    cards = gen / "cards.json"
+    package = root / "delivery" / "cards.apkg"
+    if ledger.exists():
+        history = read(ledger)
+        if checksum(cards) != history["cards_hash"] or checksum(package) != history["package_hash"]:
+            raise ValueError("历史清单或包已被改动，停止覆盖")
+        cfg = read(cards)
+        if history["identities"] != {c["point_id"]: c["guid"] for c in cfg["cards"]}:
+            raise ValueError("台账身份不一致")
+    elif cards.exists():
+        if not args.baseline_apkg:
+            raise ValueError("已有 gen/cards.json，首次迁移须提供 --baseline-apkg 并为旧卡填写 point_id")
+        package = Path(args.baseline_apkg)
+        cfg = read(cards)
+        cfg.setdefault("model", {"id": 1800000000001, "fields": ["正面", "背面"]})
+        cfg.setdefault("cloze_model", {"id": 1800000000002, "fields": ["Text", "Extra"]})
+        cfg.setdefault("deck_id", 1800000000003)
+        history = {}
+        prepared = card_render.prepare(cfg, str(gen))[0]
+        for c, p in zip(cfg["cards"], prepared):
+            c["guid"] = build_apkg.note_guid(p, c.get("deck") or cfg["deck"])
+            freeze(c, gen, stage / "gen")
+    elif package.exists() or args.baseline_apkg:
+        raise ValueError("缺少历史 gen/cards.json，不能推断身份")
+    else:
+        return {}, {}
+    quality.validate_config(cfg)
+    unique(cfg["cards"], "point_id")
+    unique(cfg["cards"], "guid")
+    validate_package(package, cfg, stage / "baseline")
+    if args.deck and args.deck != cfg["deck"]:
+        raise ValueError("牌组更名需要人工核对，已保留历史交付")
+    for flag, expected in [(args.deck_id, cfg["deck_id"]), (args.model_id, cfg["model"]["id"]),
+                           (args.cloze_model_id, cfg["cloze_model"]["id"])]:
+        if flag is not None and int(expected) != flag:
+            raise ValueError("禁止改变历史模型或牌组 ID")
+    for i, c in enumerate(cfg["cards"], 1):
+        c.setdefault("kid", "K-%04d" % i)
+    unique(cfg["cards"], "kid")
+    return cfg, history
+
+
+def merge(args, root, stage, old, chunks):
+    deck = old.get("deck") or args.deck
+    if not deck:
+        raise ValueError("首次交付需要 --deck")
+    if old:
+        write(stage / "gen/deck.json", {"subdecks": old.get("decks", [])})
+    index = root / "plan/split-index.json"
+    batches = args.atoms
+    if not batches and index.exists():
+        batches = [str(root / "plan/atoms" / ("part-%s.json" % p["part"]))
+                   for p in read(index)["parts"] if p["budget_cards"] or
+                   (root / "plan/atoms" / ("part-%s.json" % p["part"])).exists()]
+    argv = ["merge", "--out", str(stage), "--chunks", str(chunks), "--deck", deck,
+            "--notes", "none", "--atoms", *(batches or [str(root / "plan/atoms/*.json")]),
+            "--subdeck", args.subdeck, "--category", args.category or old.get("category", "")]
+    for flag, value in [("--style", args.style or old.get("style")),
+                        ("--deck-id", old.get("deck_id", args.deck_id)),
+                        ("--model-id", old.get("model", {}).get("id", args.model_id)),
+                        ("--cloze-model-id", old.get("cloze_model", {}).get("id", args.cloze_model_id))]:
+        if value is not None:
+            argv.extend([flag, str(value)])
+    try:
+        with redirect_stdout(io.StringIO()):
+            plan_cards.main(argv)
+    except SystemExit as e:
+        if not str(e).startswith("没有可合并的 atoms"):
+            raise
+        return {"deck": deck, "cards": []}, {"problems": [], "warnings": [], "ok": False}
+    cfg = read(stage / "gen/cards.json")
+    if old:
+        cfg.update(model=old["model"], cloze_model=old["cloze_model"])
+    argv = ["--cards", str(stage / "gen/cards.json"), "--chunks", str(chunks), "--profile", args.profile]
+    for opt in ("claims", "code_root", "quote_source", "figure_map", "code_map", "web_media_root"):
+        if getattr(args, opt):
+            argv.extend(["--" + opt.replace('_', '-'), getattr(args, opt)])
+    original = unique(old.get("cards", []), "point_id")
+    # 对明确沿用的图片检查已冻结的副本，原始资料可能已经移动。
+    check_cfg = dict(cfg, cards=[])
+    for card in cfg["cards"]:
+        saved = original.get(card.get("point_id"), {})
+        image = card.get("image") or saved.get("image")
+        if image and image in saved.get("media_snapshot", {}):
+            card = dict(card, image=saved["media_snapshot"][image])
+        check_cfg["cards"].append(card)
+    write(stage / "gen/candidates.json", check_cfg)
+    argv[1] = str(stage / "gen/candidates.json")
+    return cfg, check_cards.check(argv, media_base=root / "gen")
+
+
+def review(args, root, stage, old, history, cfg, report, sources):
+    existing = unique(old.get("cards", []), "point_id")
+    approved = dict(existing)
+    errors = defaultdict(list)
+    for problem in report["problems"]:
+        if problem["card"] == "-":
+            raise ValueError(problem["msg"])
+        errors[problem["card"]].append(problem["msg"])
+    tasks, changes = [], {"added": [], "updated": [], "retained": []}
+    pending = read(stage / "review/merge.json")["pending"]
+    decisions = Path(args.decisions) if args.decisions else root / "review/decisions.json"
+    votes = unique(read(decisions), "point_id") if decisions.exists() else {}
+    cards = cfg["cards"]
+    counts = Counter(c.get("point_id") for c in cards)
+    warnings = defaultdict(list)
+    for warning in report["warnings"]:
+        warnings[warning["card"]].append(warning)
+    for item in pending:
+        atom = item.get("atom")
+        if isinstance(atom, dict) and isinstance(atom.get("point_id"), str):
+            counts[atom["point_id"]] += 1
+    ids = [int(c["kid"][2:]) for c in existing.values() if c["kid"].startswith("K-") and c["kid"][2:].isdigit()]
+    next_id = max(ids, default=0)
+    previous_questions = {quality.question(c): k for k, c in existing.items()}
+    revisions = dict(history.get("revisions", {}))
+    for c in cards:
+        key = c.get("point_id", "").strip()
+        why = errors[c["kid"]]
+        prev = existing.get(key)
+        if not key or key != c.get("point_id") or counts[key] != 1:
+            why.append("请提供唯一且稳定的 point_id")
+        if key != previous_questions.get(quality.question(c), key):
+            why.append("题干已对应另一历史身份，请核对 point_id")
+        if prev:
+            if (prev.get("type", "qa") != c["type"] or prev.get("deck") != c.get("deck")
+                    or c.get("guid", prev["guid"]) != prev["guid"]):
+                why.append("历史题型、牌组或 GUID 冲突，请核对身份")
+            c["guid"] = prev["guid"]
+            if prev.get("image") and not c.get("image"):
+                for k in ("image", "image_caption", "image_origin"):
+                    if k in prev:
+                        c[k] = prev[k]
+        try:
+            freeze(c, root / "gen", stage / "gen", prev)
+        except ValueError as e:
+            why.append(str(e))
+        evidence = [sources[k] for k in quality.references(c)]
+        payload = {k: v for k, v in c.items() if k not in ("generated_at", "kid", "guid")}
+        revision = digest([payload, evidence, cfg["deck"], args.profile])
+        fingerprint = digest([revision, c.get("guid"), revisions.get(key), cfg.get("deck_id"),
+                              cfg.get("model"), cfg.get("cloze_model")])
+        vote = votes.get(key, {})
+        unchanged = prev and revisions.get(key) == revision
+        if not why and not unchanged:
+            tasks.append({"point_id": key, "fingerprint": fingerprint, "candidate": c,
+                          "evidence": evidence, "previous": prev,
+                          "warnings": warnings[c["kid"]]})
+            if vote.get("fingerprint") != fingerprint:
+                why.append("待语义审核或依据已更新")
+            elif vote.get("decision") != "pass" or not isinstance(vote.get("reason"), str) or not vote["reason"].strip():
+                why.append(str(vote.get("reason") or "缺少审核结论或理由"))
+        if why:
+            pending.append({"point_id": key, "reason": "；".join(why), "card": c})
+            continue
+        if unchanged:
+            continue
+        if prev:
+            c["kid"] = prev["kid"]
+        else:
+            next_id += 1
+            c["kid"] = "K-%04d" % next_id
+            prepared = card_render.prepare({"cards": [c]}, str(stage / "gen"), with_media=False)[0][0]
+            c["guid"] = build_apkg.note_guid(prepared, c.get("deck") or cfg["deck"])
+        changes["updated" if prev else "added"].append(key)
+        approved[key] = c
+        revisions[key] = revision
+    updated = set(changes["updated"])
+    changes["retained"] = [key for key in existing if key not in updated]
+    return approved, revisions, tasks, pending, changes
+
+
+def inventory(root, stage, sources, approved, pending, data):
+    path = root / "plan/points.json"
+    planned = unique(read(path), "point_id") if path.exists() else {}
+    touched = set()
+    for p in pending:
+        atom = p.get("atom") or {}
+        key = p.get("point_id") or (atom.get("point_id") if isinstance(atom, dict) else None)
+        if isinstance(key, str) and key:
+            touched.add(key)
+    for key, point in planned.items():
+        if key not in approved and key not in touched and not point.get("skip_reason", "").strip():
+            pending.append({"point_id": key, "reason": "计划中的知识点缺少卡片或跳过理由"})
+            touched.add(key)
+    ids = list(dict.fromkeys([*planned, *approved, *sorted(touched)]))
+    points = [{"point_id": key, "plan": planned.get(key), "delivered": key in approved,
+               "pending": key in touched, "chunks": quality.references(approved[key]) if key in approved else []}
+              for key in ids]
+    covered = {k for c in approved.values() for k in quality.references(c) if k in sources}
+    gaps = [k for k in sources if k not in covered]
+    files = [r for r in data.get("files", []) if r.get("status") in ("skipped", "failed")]
+    write(stage / "plan/knowledge-points.json", {"points": points, "uncovered_chunks": gaps,
+          "source_files_to_check": files, "covered": len(covered), "total": len(sources),
+          "rate": round(len(covered) / max(1, len(sources)), 4)})
+
+
+def plan(args, root):
+    if not args.inputs:
+        raise ValueError("plan 需要 --in 指定输入文件或目录")
+    ingest = root / "ingest"
+    inputs = [arg for name in args.inputs for arg in ("--in", name)]
+    ingest_source.main([*inputs, "--out", str(ingest), "--quiet"])
+    paths = ["--chunks", str(ingest / "chunks.json"), "--out", str(root / "plan")]
+    split = ["split", *paths, "--topic", args.deck or root.name, "--per-1k", args.per_1k,
+             "--max-cards", str(args.max_cards), "--budget-chars", str(args.budget_chars)]
+    if args.by_page:
+        split.append("--by-page")
+    with redirect_stdout(io.StringIO()):
+        plan_cards.main(["chapters", *paths])
+        plan_cards.main(split)
+    return {"manifest": str(ingest / "manifest.json"), "plan": read(root / "plan/split-index.json")}
+
+
+def notes(stage, cfg, sources, history, data, changes):
+    # 按知识点保留章节元数据，补交包可以只给修复章节的 chunks。
+    updated = set(changes["updated"])
+    refs, rows, by_file = {}, [], defaultdict(list)
+    for c in cfg["cards"]:
+        key = c["point_id"]
+        chunk = sources.get(c.get("chunk_id"), {})
+        ref = history.get("locations", {}).get(key, {})
+        if not ref or key in updated:
+            ref = {"rel": chunk.get("rel") or "历史资料", "heading": chunk.get("heading", [])}
+        refs[key] = ref
+        item = dict(c, chunk_id=key, front=c.get("front") or c.get("text", ""),
+                    back=c.get("back") or c.get("extra", ""))
+        rows.append(item)
+        by_file[ref["rel"]].append(item)
+    for rel, cards in by_file.items():
+        doc = plan_cards.doc_name(rel, by_file)
+        plan_cards.write_cornell(stage / "notes/康奈尔" / (doc + ".md"), cards, refs, doc)
+    meta = {m["rel"]: m.get("meta", {}) for m in data.get("files", [])}
+    plan_cards.write_obsidian(stage, cfg["deck"], rows, refs, meta, cfg["generated_at"])
+    return refs
+
+
+def run(args, root, stage):
+    chunks = Path(args.chunks) if args.chunks else root / "ingest/chunks.json"
+    data = read(chunks)
+    sources = quality.index_chunks(data)
+    build_apkg.ensure_genanki()
+    old, history = baseline(root, stage, args)
+    cfg, report = merge(args, root, stage, old, chunks)
+    approved, revisions, tasks, pending, changes = review(args, root, stage, old, history, cfg, report, sources)
+    # 补交可只提供修改过的批次；未涉及的历史待处理项继续显示。
+    prior = root / "review/pending.json"
+    if prior.exists() and args.atoms:
+        def pending_key(p):
+            atom = p.get("atom")
+            key = p.get("point_id") or (atom.get("point_id") if isinstance(atom, dict) else None)
+            return key if isinstance(key, str) else None
+        seen = {c.get("point_id") for c in cfg["cards"]} | {pending_key(p) for p in pending}
+        pending.extend(p for p in read(prior) if pending_key(p) and pending_key(p) not in seen)
+    delivered = unique(old.get("cards", []), "point_id") if args.action == "prepare" else approved
+    inventory(root, stage, sources, delivered, pending, data)
+    review_dir = stage / "review"
+    write(review_dir / "tasks.json", tasks)
+    write(review_dir / "pending.json", pending)
+    write(review_dir / "quality.json", report)
+    write(review_dir / "changes.json", changes)
+    rows = ["# 待处理卡片", "", "共 %d 条。完整候选与来源见 pending.json。" % len(pending), ""]
+    for p in pending:
+        raw = p.get("card") or p.get("atom") or {}
+        key = raw.get("point_id") if isinstance(raw, dict) else None
+        rows.append("- %s — %s" % (key or p.get("ref") or p.get("point_id") or "缺少编号", p["reason"]))
+    (review_dir / "待处理.md").write_text("\n".join(rows), encoding="utf-8")
+    files = [(p, root / p.relative_to(stage)) for p in review_dir.iterdir()]
+    files.append((stage / "plan/knowledge-points.json", root / "plan/knowledge-points.json"))
+    result = {"published": False, "history": len(old.get("cards", [])), "pending": len(pending),
+              "semantic_tasks": len(tasks), "review": str(root / "review")}
+    update = changes["added"] or changes["updated"] or (args.style and args.style != old.get("style"))
+    if args.action == "prepare" or not approved or not cfg["cards"] or not (update or (old and not history)):
+        publish(files)
+        return result
+    gen = stage / "gen"
+    cfg["cards"] = list(approved.values())
+    unique(cfg["cards"], "guid")
+    unique(cfg["cards"], "kid")
+    counts = Counter(c.get("deck") or cfg["deck"] for c in cfg["cards"])
+    decks = {d["name"]: d for d in old.get("decks", [])}
+    decks.update({d["name"]: d for d in cfg.get("decks", []) if d["name"] in counts})
+    cfg["decks"] = list(decks.values())
+    restore_assets(cfg["cards"], root / "gen", gen)
+    write(gen / "cards.json", cfg)
+    meta = read(gen / "deck.json")
+    meta.update(subdecks=cfg["decks"], cards_by_deck=dict(counts))
+    write(gen / "deck.json", meta)
+    out = stage / "delivery"
+    out.mkdir()
+    package = out / "cards.apkg"
+    build_apkg.build(str(gen / "cards.json"), str(package), str(out / "cards.tsv"))
+    validate_package(package, cfg, stage / "verify")
+    with redirect_stdout(io.StringIO()):
+        build_preview.main(["--cards", str(gen / "cards.json"), "--out", str(out / "卡片总表")])
+    locations = notes(stage, cfg, sources, history, data, changes)
+    files.extend((p, root / p.relative_to(stage)) for folder in ("notes", "obsidian")
+                 for p in (stage / folder).rglob("*.md"))
+    ledger = {"locations": locations, "generation": history.get("generation", 0) + 1, "identities": {k: c["guid"] for k, c in approved.items()},
+              "revisions": revisions, "cards_hash": checksum(gen / "cards.json"), "package_hash": checksum(package),
+              "previous_package_hash": history.get("package_hash")}
+    write(gen / "identity.json", ledger)
+    write(gen / "history" / ("%06d.json" % ledger["generation"]), dict(ledger, changes=changes))
+    files.extend((p, root / p.relative_to(stage)) for p in (gen / "history").iterdir())
+    write(out / "changes.json", changes)
+    (out / "交付说明.md").write_text(
+        "# %s\n\n第 %d 次累计交付，共 %d 张。新增 %d 张，更新 %d 张，保留 %d 张。\n\n"
+        "本次待处理 %d 条，详情见 ../review/待处理.md。请只导入 cards.apkg，TSV 仅供查阅。\n" %
+        (cfg["deck"], ledger["generation"], len(approved), len(changes["added"]), len(changes["updated"]),
+         len(changes["retained"]), len(pending)), encoding="utf-8")
+    assets = {gen / path for c in cfg["cards"] for path in c.get("media_snapshot", {}).values()}
+    for p in [*assets, gen / "cards.json", gen / "deck.json", *out.iterdir(), gen / "identity.json"]:
+        files.append((p, root / p.relative_to(stage)))
+    publish(files)
+    result.update(published=True, cards=len(approved), package=str(root / "delivery/cards.apkg"), changes=changes)
+    return result
+
+
+def doctor(copy):
+    root = Path(__file__).resolve().parents[1]
+    other = Path(copy).expanduser().resolve()
+    def manifest(base):
+        paths = [base / name for name in ("SKILL.md", "config.json", "VERSION")]
+        for name in ("scripts", "styles", "templates", "references"):
+            paths.extend(p for p in (base / name).rglob("*") if p.is_file() and not p.name.startswith(".")
+                         and "__pycache__" not in p.parts)
+        return {str(p.relative_to(base)): checksum(p) for p in paths if p.is_file()}
+    left, right = manifest(root), manifest(other)
+    diff = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
+    return {"same": not diff, "source": str(root), "copy": str(other), "differences": diff}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("plan", "prepare", "publish", "doctor"))
+    parser.add_argument("--in", dest="inputs", action="append")
+    parser.add_argument("--per-1k", default="3-6")
+    parser.add_argument("--max-cards", type=int, default=0)
+    parser.add_argument("--budget-chars", type=int, default=4000)
+    parser.add_argument("--by-page", action="store_true")
+    parser.add_argument("--copy", default="~/.codex/skills/anki-card-generator")
+    parser.add_argument("--out", help="专题根目录")
+    parser.add_argument("--atoms", nargs="+")
+    for key in ("deck", "style", "category", "chunks", "decisions", "baseline-apkg", "claims", "quote-source",
+                "code-root", "code-map", "web-media-root", "figure-map"):
+        parser.add_argument("--" + key)
+    for key in ("deck-id", "model-id", "cloze-model-id"):
+        parser.add_argument("--" + key, type=int)
+    parser.add_argument("--profile", choices=("tech", "book", "article"), default="tech")
+    parser.add_argument("--subdeck", choices=("chapter", "none"), default="none")
+    args = parser.parse_args(argv)
+    if args.action == "doctor":
+        report = doctor(args.copy)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return int(not report["same"])
+    if not args.out:
+        parser.error("需要 --out 专题根目录")
+    root = Path(args.out).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    lock = root / ".delivery.lock"
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        parser.error("已有交付任务，检查 " + str(lock))
+    try:
+        with tempfile.TemporaryDirectory(prefix="anki-delivery-") as tmp:
+            report = plan(args, root) if args.action == "plan" else run(args, root, Path(tmp))
+    finally:
+        lock.rmdir()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -21,6 +21,9 @@
 """
 
 import argparse
+from pathlib import Path
+import card_render
+import media_util
 import glob
 import json
 import os
@@ -57,7 +60,8 @@ def find_browser():
 
 DIAG_JS = """
 <script>
-window.addEventListener('load', function () {
+window.addEventListener('load', async function () {
+  await document.fonts.ready;
   var vp = document.getElementById('vp');
   var W = vp.clientWidth;
   var out = {vp: W, doc: document.documentElement.scrollWidth, cards: [], overflow: [], pre_scroll: [], code_clipped: []};
@@ -65,7 +69,7 @@ window.addEventListener('load', function () {
     var r = el.getBoundingClientRect();
     var cw = Math.round(r.width);
     out.cards.push(cw);
-    if (cw > W + 1 || Math.round(r.right) > W + 1) {
+    if (el.scrollWidth > el.clientWidth + 1 || cw > W + 1 || Math.round(r.right) > W + 1) {
       out.overflow.push({i: i + 1, w: cw,
         head: (el.querySelector('.front, .q, .text') || el).textContent.trim().slice(0, 30)});
     }
@@ -76,7 +80,7 @@ window.addEventListener('load', function () {
     var ox = getComputedStyle(el).overflowX;
     var item = {i: i + 1, scroll: el.scrollWidth, client: el.clientWidth, overflow_x: ox,
                 head: el.textContent.trim().slice(0, 40)};
-    if (ox === 'hidden' || ox === 'clip') { out.code_clipped.push(item); }
+    if (!['auto', 'scroll'].includes(ox)) { out.code_clipped.push(item); }
     else { out.pre_scroll.push(item); }
   });
   var d = document.createElement('div');
@@ -92,19 +96,16 @@ PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>{css}</style>
 <style>body{{margin:0;background:#efe7d6}}#vp{{width:{w}px;overflow:visible;background:#efe7d6}}
-.card{{margin:0}}hr{{display:none}}</style>
+.card{{margin:0}}</style>
 </head><body><div id="vp">{cards}</div>{js}</body></html>
 """
 
 
-def card_html(c):
-    typ = c.get("type") or "qa"
-    f = str(c.get("front") or c.get("text") or "")
-    b = str(c.get("back") or c.get("extra") or "")
-    # type=code 的代码不在 front/back 里，单独渲染成同一套 pre.code（否则代码卡等于没验）
-    if typ == "code":
-        f += card_format.render_code_block(c)
-    return '<div class="card"><div class="front">%s</div><hr><div class="back">%s</div></div>' % (f, b)
+def card_html(c, style=None):
+    cfg = {"cards": [c]}
+    prepared, _, _, _ = card_render.prepare(cfg, ".")
+    _, pairs = card_render.render(cfg, prepared, style or card_format.default_style())
+    return "".join('<div class="card">%s</div>' % face for face in pairs[0])
 
 
 def run(browser, args, timeout=120):
@@ -146,23 +147,23 @@ def main():
         return
 
     path = os.path.abspath(os.path.expanduser(args.cards))
-    cfg = json.load(open(path, encoding="utf-8"))
+    cfg = json.loads(Path(path).read_text(encoding="utf-8"))
     cards = cfg["cards"] if isinstance(cfg, dict) and "cards" in cfg else cfg
     if args.limit:
         cards = cards[: args.limit]
-    style = args.style or card_format.default_style()
-    css_path = os.path.join(SKILL_DIR, "styles", style, "style.css")
-    if not os.path.isfile(css_path):
-        raise SystemExit("样式不存在：%s" % css_path)
-    css = card_format.with_align_css(open(css_path, encoding="utf-8").read())
-
-    tmp = tempfile.mkdtemp(prefix="mobile-check-")
+    cfg = dict(cfg, cards=cards) if isinstance(cfg, dict) else {"cards": cards}
+    style = args.style or cfg.get("style") or card_format.default_style()
+    prepared, sources, missing, _ = card_render.prepare(cfg, os.path.dirname(path))
+    css, pairs = card_render.render(cfg, prepared, style)
+    temp = tempfile.TemporaryDirectory(prefix="mobile-check-")
+    tmp = temp.name
+    media_util.stage_media(sources, tmp)
     html = os.path.join(tmp, "cards.html")
     with open(html, "w", encoding="utf-8") as f:
         f.write(PAGE.format(css=css, w=args.width,
-                            cards="\n".join(card_html(c) for c in cards), js=DIAG_JS))
+                            cards="".join('<div class="card">%s</div>' % face for pair in pairs for face in pair), js=DIAG_JS))
 
-    dom = run(browser, ["--dump-dom", "--virtual-time-budget=3000", "file://" + html]).stdout
+    dom = run(browser, ["--window-size=%d,900" % args.width, "--dump-dom", "--virtual-time-budget=3000", "file://" + html]).stdout
     diag = parse_diag(dom)
     if diag is None:
         print(json.dumps({"ok": None, "skipped": "浏览器没渲染出诊断节点（headless 模式可能不支持）"},
@@ -174,8 +175,8 @@ def main():
     # 失败条件：卡内容超出 390px 容器，或代码块内容更宽却 overflow-x:hidden（被裁切、滑不动）。
     # 代码块 overflow-x:auto 产生的 pre_scroll 属设计内横滑，只记录不判失败。
     # 不能用 document.scrollWidth 比：无头浏览器窗口宽度不是 390，文档宽会等于窗口宽。
-    ok = not overflow and not clipped
-    out = {"ok": ok, "style": style, "width": args.width, "cards": len(cards),
+    ok = bool(cards) and not overflow and not clipped and not missing
+    out = {"ok": ok, "missing_media": missing, "style": style, "width": args.width, "cards": len(cards),
            "vp": diag["vp"], "window_width": diag["doc"],
            "overflow": overflow[:20], "overflow_count": len(overflow),
            "code_clipped": clipped[:10], "code_clipped_count": len(clipped),
@@ -189,6 +190,7 @@ def main():
         run(browser, shot_args(png, args.width, max(600, 240 * min(len(cards), 2)), html))
         out["shot"] = png
 
+    temp.cleanup()
     print(json.dumps(out, ensure_ascii=False, indent=2))
     sys.exit(0 if ok else 1)
 

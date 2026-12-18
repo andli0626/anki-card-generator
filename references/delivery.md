@@ -1,0 +1,81 @@
+# 审核、累计交付和五主题验收
+
+从技能根目录运行，`OUT` 指向一个专题根目录。新流程面向问答两字段和填空 Text/Extra 模型，保留现有模型 ID、牌组 ID、问答字段名以及 GUID 计算方式。旧版五字段代码精讲仍在独立轨道维护。仓库 VERSION 保持原值，以下是工作区升级内容。
+
+## 从原文到累计包
+
+```bash
+python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK" --per-1k 3-6 --max-cards 60
+```
+
+`--in` 可重复，`--by-page` 按来源页分批。可用 `--budget-chars` 调节批次大小。检查 `ingest/manifest.json` 中失败、跳过及重复文件，按 `plan/split-index.json` 当次清单工作。不要把过期批次混入新稿。多次摄取不删除既有 atoms。
+
+先由 Agent 通读 `plan/source-inventory.json` 和原文，在 `plan/points.json` 写出预期考点，再按批次写题。知识点清单和卡片分开维护，否则只能发现未覆盖的块，无法发现同一块里漏写的第二个考点。下面是两个文件的示例，示例 ID 需替换成真实来源。
+
+```json
+[
+  {"point_id":"cache-period","chunk_id":"CACHE-0001","goal":"缓存有效期"},
+  {"point_id":"cache-note","chunk_id":"CACHE-0002","skip_reason":"仅为章节导航，无可考内容"}
+]
+```
+
+```json
+{"atoms":[{"point_id":"cache-period","chunk_id":"CACHE-0001","category":"缓存","type":"cloze","text":"缓存有效期为{{c1::30秒}}。","extra":"从写入时开始计时。"}]}
+```
+
+`point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
+
+```bash
+python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
+```
+
+新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。
+
+## 逐条语义审核
+
+`review/merge.json` 记录格式问题、合并来源和冲突，`review/quality.json` 记录确定性卡检。读取 `review/tasks.json`，对照 evidence、candidate、previous 和 warnings 逐项审查。是否同一知识点、错误选项为什么错、提取的数字属于哪个对象等需要语义判断。脚本不调用在线模型。不要用统一的通过理由代替复核。
+
+将逐条结论写到 `review/decisions.json`。以下 fingerprint 是占位值，必须从对应任务原样复制。通过必须附理由，其他决定、缺记录和过期指纹均留待处理。
+
+```json
+[
+  {"point_id":"cache-period","fingerprint":"从同一条审核任务复制","decision":"pass","reason":"原文明确为写入后30秒，挖空范围包含单位。"},
+  {"point_id":"cache-size","fingerprint":"从对应任务复制","decision":"pending","reason":"原文只说明了默认容量，缺少最大容量的依据。"}
+]
+```
+
+```bash
+python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
+```
+
+| 结果 | 处理办法 |
+|---|---|
+| 同题不同答案、缺图、数字无依据、未审核 | 查看 `review/待处理.md` 和 `pending.json`，其余可交付卡照常出包 |
+| 上一版已合格，本次改稿未通过 | 保留上一版卡和配图，新稿单列待处理 |
+| 仅修复一批卡 | 两次命令同时使用 `--atoms "$OUT/plan/atoms/part-02.json"`，沿用原 point_id，完整包包含此前交付的卡 |
+| 更换配图 | 使用新路径，已有相同引用默认沿用冻结副本 |
+| 无新增通过项 | 原包保持不变，`published=false`。查看本次 review 文件，旧交付说明对应旧版本 |
+| 来源块 ID 冲突、牌组漂移、身份冲突或包体检失败 | 停止发布，核对原始资料和台账，保持旧成果。不要通过改 GUID 或删除旧卡解决 |
+
+`plan/knowledge-points.json` 列已覆盖和未覆盖来源、失败文件、待处理和跳过项。覆盖率按有效来源块去重，不能替代语义核对。`review/changes.json` 是本轮拟变更，`delivery/changes.json` 是已发布差异。
+
+## 历史迁移和恢复
+
+1. 先备份旧专题。将原始两字段 `gen/cards.json` 和对应已交付 APKG 放在可读位置，按旧卡人工核实唯一 point_id。保持原样式、模型、牌组、字段和原始题干。自定义旧 GUID 要保留。已有图和音频须可读取。
+2. 首次 prepare 与 publish 都带 `--baseline-apkg "$OLD_APKG"`。脚本从包中逐条核对 GUID、模型 ID 和牌组 ID。没有可靠旧清单或对应关系时停止，不猜配对。旧包可作为只读输入，不覆盖旧路径。
+3. 此后保留 `gen/identity.json`、`gen/cards.json`、`gen/deck.json`、`gen/assets` 和 `delivery/cards.apkg`。重复发布时检查清单与包的摘要。必要时从同一份备份整体恢复。发布按文件同目录暂存、逐一替换，进程内失败逆序恢复。断电或进程被强杀无法保证整批原子性，需先核对备份和 `.delivery.lock`。
+4. 问答 GUID 沿用实际牌组名和原始 front，填空沿用实际牌组名、cloze 和原始 text。已核实的同一知识点沿用保存的 GUID。导入时只使用最新完整 APKG，TSV 供查阅，不要再叠加导入。真实客户端的更新选项和本地修改可能影响结果。
+
+## 主题维护与验收
+
+日常出包读取实际 `styles`。本次五主题 CSS 和 Cornell HTML 以 [人工维护补丁](anki-themes.patch) 交付，脚本不向受保护目录注入样式。补丁是以当前仓库样式为基线的统一差异，需由维护者独立审核并在样式维护流程中按 `-p1` 应用。已有客户端自定义样式和模板需分别核对，单独同步共享排版无法替换整套主题。
+
+```bash
+python3 scripts/style_matrix.py --patch --channel chrome --out "$REPORT/chrome"
+python3 scripts/style_matrix.py --patch --channel msedge --out "$REPORT/edge"
+python3 scripts/delivery.py doctor --copy "$RUNTIME"
+```
+
+`--patch` 只在临时副本应用并自动清理。人工合入后去掉该参数，直接验收本地样式。需本机具备 Python Playwright、目标浏览器、genanki 和 patch。只读 doctor 对比手册、脚本、主题、模板、配置、版本和参考资料内容。退出码 1 表示存在差异，不会自动同步。
+
+每个浏览器检查 5 主题 × 6 题型 × 5 宽度，覆盖双面及夜间。测试使用包内字段和模板，模拟本技能使用的字段展开，核查 HTML 预览、GUID、溢出、长行横滑及行号位置、宽表、图像、来源展开、数字与对比度。这里只覆盖合成样例和浏览器可见文字。真实 Anki Desktop、AnkiMobile、AnkiDroid 需要另外验证，尤其是翻面、夜间切换、图片放大和重导后的学习进度。

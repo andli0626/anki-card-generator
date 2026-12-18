@@ -90,7 +90,7 @@ def build_media_map(refs, base_dir, extra_paths=()):
         for r in roots:
             # 相对引用一律相对 cards.json 目录解析，不能用进程 cwd
             # （否则从仓库根调用脚本时，figs/xxx.png 会被误判成缺图）。
-            c = os.path.expanduser(os.path.join(base_dir, r, p))
+            c = os.path.abspath(os.path.expanduser(os.path.join(base_dir, r, p)))
             if os.path.isfile(c):
                 candidate = c
                 break
