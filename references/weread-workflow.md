@@ -199,7 +199,7 @@ python3 $SKILL_DIR/scripts/weread_figures.py --spec "$OUT/figures.json" --apply
 - `--apply` **默认保留**卡片已有 `image`（自绘图不会被抹），先写 `cards.pre-figures.json`，再写一份 `cards.pre-figures-<时间戳>.json`；整批替换必须显式 `--replace`；卡号越界直接退出、不落盘。
 - 写回时补 `image_origin="book"` 与 `image_page`，并更新 `figs/figure-map.json`。
 - 图注要写清图里的步骤/维度/数值（如「图3-2 四步流程：逻辑推理→一致性检查→完备性评估→不确定性处理」），别写「示意图」。
-- 同一张图最多挂 3 张卡且问法不同；目标比例见第 7 节。
+- 同一张图最多挂 3 张卡且问法不同；逐卡主题配图口径见第 7 节。
 
 **② 自绘图：书中没有、但看图才懂**
 
@@ -222,6 +222,21 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - **出图必须打开看**：中文有方框（字体回退失败）、文字被节点裁掉、箭头交叉难读——按告警拆图或换图型，不要直接挂卡。
 - `--attach` 写 `image` / `image_caption` / `image_origin="self"`，并自动给图注加「自绘：」前缀；元数据写 `<spec>.diagram.json`（不覆盖用户 spec）。
 - 自绘图只能画**解释性结构**（流程、层级、对比、论证、时间线），不做装饰插画、不生成「看起来像照片」的示意图冒充原书插图。
+
+**③ 其余卡补主题图（默认每卡必配）**
+
+书中裁图与自绘结构图未覆盖的卡，用 `scripts/card_illustration.py` 补齐（`references/topic-illustrations.md`）：
+
+```bash
+python3 $SKILL_DIR/scripts/card_illustration.py spec --cards "$OUT/gen/cards.json"
+# 按 spec.json 的 items[].prompt 生成到 items[].out
+python3 $SKILL_DIR/scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" \
+  --spec "$OUT/figs/illustrations/spec.json" --require-all
+# 无绘图工具时离线兜底
+python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json"
+```
+
+- 已有 `book` / `self` / `code` 图且文件存在时默认保留；只给缺图卡补。AI 主题图写 `image_origin="ai"`，图注以「主题图：」开头，不冒充原书插图；正面图不写背面答案。
 
 ### C4.0 书籍整体介绍（全书层第 0 块）
 
@@ -303,14 +318,14 @@ python3 $SKILL_DIR/scripts/weread_intro.py --check "$OUT/notes/书籍介绍.md"
 
 第 3 章曾因缩略图误读页码多截到 124/125，最终靠 OCR 页码条确认真实边界为 84/85 并删除 11 张越界图——这是最值得复用的教训。
 
-配图与校验口径（2026-12 起）：
+配图与校验口径（2026-12-20 起）：
 
-| 场景 | 配图下限/上限 | 校验命令 |
+| 场景 | 默认要求 | 校验命令 |
 |---|---|---|
-| 技术文档 / 教材章节 | 20% / 35% | `check_cards.py --cards …`（默认 15%/45%） |
-| 书籍解读（`--profile book`） | 20% / 50%，建议 25–40% | `check_cards.py --cards … --profile book --quote-source source/` |
+| 所有专题 | 每张卡至少 1 张主题配图（缺图 `image_required`）；原文图优先，其余用 `card_illustration.py` 补齐 | `check_cards.py --cards …` |
+| 书籍解读（`--profile book`） | 同上；旧专题加 `--allow-missing-image` 时按 20%/50% 告警 | `check_cards.py --cards … --profile book --quote-source source/` |
 
-`--profile book` 同时启用引用逐字核对（`quote_not_verbatim` / `quote_too_long` / `quote_too_many`）、`layer` 必填检查（有「我认为/我觉得」等评价措辞却缺 layer 会报 `layer_missing`）、`image_origin` 与 `figs/figure-map.json` 交叉校验（`self` 图注必须以「自绘」开头）。
+`--profile book` 同时启用引用逐字核对（`quote_not_verbatim` / `quote_too_long` / `quote_too_many`）、`layer` 必填检查（有「我认为/我觉得」等评价措辞却缺 layer 会报 `layer_missing`）、`image_origin` 与 `figs/figure-map.json` 交叉校验（`self` 图注必须以「自绘」开头，`ai` 图注以「主题图」开头）。逐卡主题配图完整规则见 `references/topic-illustrations.md`。
 
 第 4 章则暴露了裁剪框与路径两处坑（见第 6 节）：窗口从竖屏变横屏后沿用旧裁剪框导致页码被裁没，且 screencapture 写中文路径静默失败。教训是**每章开截前先确认窗口尺寸、用 auto 裁剪、脚本内截图一律走 /tmp**。
 

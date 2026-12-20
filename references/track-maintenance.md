@@ -29,7 +29,8 @@
 | 结构图/代码图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
 | 结构图太宽/太高，手机看不清 | 节点过多或层深 + 横向布局 | 降 `--depth`、拆成 2–3 张（总览/内部/包结构）、或 `--rankdir TB`；节点 >25 一律拆 |
 | 一张结构图挂了 5 张卡 | 图册化，不是记忆卡 | 一图最多 3 卡且问法不同（分几组/这层放什么/改动落哪）；超了就把图拆细 |
-| 配图卡比例过高／过低 | 把原文图全挂上，或一张没挂 | `check_cards.py` 输出 `image.ratio`，默认建议 15–45%（目标 20–35%）；太低用 `weread_figures.py` 从章节截图补裁图，太高按「不看图说不清」砍 |
+| 卡检报 `image_required` | 默认口径是逐卡至少一张主题配图 | 先挂原文图；其余跑 `card_illustration.py`（`spec` → 文生图 → `attach --require-all`，或离线 `render`）；旧专题排查临时加 `--allow-missing-image` 或 `delivery.py prepare/publish --allow-missing-image` |
+| 旧专题卡检报配图比例过高／过低 | 配图比例只在兼容模式告警 | 加 `--allow-missing-image` 后 `check_cards.py` 输出 `image.ratio`，按 `--profile` 建议区间（tech 15–45% / book 20–50% / article 20–45%）补图或拆分；默认逐卡必配模式下不限上限 |
 | 同内容出现两张 | 更换了 `front` 文案 | 稳定 guid 依赖 `front`，改写文案即视为新卡 |
 | `ingest` 报 `low_text` | 扫描件/图片型 PDF，抽不出正文 | 先 OCR（`verified-image-ocr` / mediakit），再喂 md |
 | 切块把整节吞进表格 | 段落紧贴表格行，没有空行 | 源文件表格前后留空行；脚本已做「短引导句并入表格」的兜底 |
@@ -78,7 +79,7 @@
 | 技术站抓下来的 md 里出现 `## public void start()`、`## 序号 方法描述` 这类脏标题 | `--promote-candidates` 只按「短句 + 后接长段」判形状，代码行与表头形状相同 | 已修（1.2.4）：候选过滤新增字符集拦截（括号、尖括号、等号、分号、箭头、竖线）、代码关键字开头、表头词 + 空格；仍有残留就剥掉 `##` 只留 H1，页级溯源足够 |
 | 重出包导入后卡片翻倍 | guid 基准被从「原始 front」改成「包装后的 HTML front」 | guid 固定用原始 `front`（cloze 用原始 `text`）；迁移历史包时把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段 |
 | 问题/答案仍然居中、①②③ 挤成一段 | 旧模板 CSS 写死 `text-align:center`；答案用分号连写不换行 | 已修：`styles/_align.css` 强制左对齐（`!important`）+ `card_format.normalize_answer()` 编号逐行；重出包即生效 |
-| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5：`weread_figures.py --detect` 找书中图 + `concept_diagram.py` 自绘结构图 |
+| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5：`weread_figures.py --detect` 找书中图 + `concept_diagram.py` 自绘结构图；其余卡用 `card_illustration.py` 补主题图 |
 | 页码复核「看着都对」，其实进了错章 | 旧版把底部条里任何数字都算命中，页脚年份/图注数字会假通过 | 已修：左页码只认左半页、右页码只认右半页，或整屏出现成对 `N/N+1`；出现别的页码对记 `mismatch_pairs`；要阻断加 `--strict` |
 | 重跑一次裁图，自绘图/结构图全没了 | 旧版 `--apply` 会清空所有已有 `image` | 已修：默认保留 + 写 `cards.pre-figures.json` 备份；整批替换要显式 `--replace` |
 | 自绘图在手机上看不清、字被挤成一团 | 横版、节点过多、字号太小 | `concept_diagram.py` 默认竖排、宽 ≤1080px、节点 ≤12、标题 ≤14 字；超限会告警，按提示拆图 |

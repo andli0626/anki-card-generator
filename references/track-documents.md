@@ -6,7 +6,7 @@
 
 ### A0. 网页 / 公众号链接（脚本，可选但优先）
 
-用户给的是 URL（公众号、知乎、博客、在线文档网页）时，**不要直接把 web_fetch 的文字存成 md**：公众号图片是 `data-src` 懒加载 + Referer 防盗链，纯文本抓取会丢掉全部配图，后面「按需配图」自然无图可配。
+用户给的是 URL（公众号、知乎、博客、在线文档网页）时，**不要直接把 web_fetch 的文字存成 md**：公众号图片是 `data-src` 懒加载 + Referer 防盗链，纯文本抓取会丢掉全部配图，后面「逐卡主题配图」的原文图就无图可挂。
 
 ```bash
 python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --name "<短名>"
@@ -24,7 +24,7 @@ python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --nam
 - **代码块保真**：`<pre>` 会先抽成占位符，最后还原成 ``` 围栏（语言从 `lang`/`class` 推断）。旧版按行过滤会把单独一行 `}` 当残留标点删掉，导致抓下来的 Java/JS 代码缺花括号、直接不可用；现在缩进、空行、花括号都原样保留。
 - **图片格式与体积**：公众号图 URL 常无后缀，脚本改为**先下载再按文件头嗅探**真实格式（GIF/PNG/JPEG/WebP），扩展名不再一律 `.jpg`；动图（GIF）只取首帧存静态图、宽 >1440 缩放、单张 >900KB 重编码 JPEG（q82→60 递减），每张处理都会打印一行说明。长图文常见 60MB+ 的动图包压到几 MB，Anki 渲染和 apkg 体积都正常。转换后的图**内容仍是首帧**，拆点时可正常 Read 复核。
 - 公众号尾部固定模块（「预览时标签不可点」「不喜欢」「点赞三连」）与断掉的开标签会被丢弃，不必再手工清；文件头现在写的是 `> 原文地址：…` 这类 META_KEYS 键，会被 ingest 抽进元信息、**不再变成一个只有「来源」一行的碎块**。
-- 装饰图（头像、二维码、公众号尾部 banner）也在 media 里，拆点时按 A3 的「不看图说不清」原则挑，不要全挂。
+- 装饰图（头像、二维码、公众号尾部 banner）也在 media 里，拆点时按 A3 的主题相关原则挑，不要全挂；没被原文图覆盖的卡用 `card_illustration.py` 补主题图。
 
 ### A0.5. 一图流 / 长图文章补文字（脚本，命中才跑）
 
@@ -124,20 +124,19 @@ python3 $SKILL_DIR/scripts/article_init.py \
 - **线索化**：正面是能回答的问句（不是话题名）；背面 2–4 条可勾选判据。
 - **可判据化**：数字、术语、命令必须能在原文找到；禁止「注意规范」「详见原文」。
 - 一张卡综合了两个小节时，atoms 里写 `"chunks": ["…-0004","…-0005"]`，让 grounding 同时查这两块；只写 `chunk_id` 会把另一块的数字误判为「原文找不到」。
-- **文章解读层的四个字段**（A2.5 跑过就写）：`"layer": "source|read|mine"`（原文 / 我的转述 / 我的判断）、`"kpoint"`（`claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码）、`"claim": "C01"`（指向 `plan/claims.json`）、`"image_origin": "web|self"`。`merge` 会原样透传进 `cards.json`；不写这些字段的旧 atoms 产出与改动前逐字段一致。
+- **文章解读层的四个字段**（A2.5 跑过就写）：`"layer": "source|read|mine"`（原文 / 我的转述 / 我的判断）、`"kpoint"`（`claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码）、`"claim": "C01"`（指向 `plan/claims.json`）、`"image_origin": "web|self|ai"`。`merge` 会原样透传进 `cards.json`；不写这些字段的旧 atoms 产出与改动前逐字段一致。
 
 七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
 
-**按需配图**（技术／教材类章节要主动提高比例，不是可省则省）：
+**逐卡主题配图（每张卡至少一张，详见 `references/topic-illustrations.md`）**：
 
-- **配图比例目标 20–35%**：`check_cards.py` 默认下限 15%、上限 45%，低于下限报 `image_too_few`（说明原文里的图/表/代码块漏挂了），高于上限报 `image_too_many`（成图册）。章节笔记 0 配图通常就是漏挂，不要默认「纯文字就够」。
-- 该配的：界面/布局、架构流程、状态变化、对比示意、报错截图、趋势图，**以及原文里的表格、公式块、关键代码段**（微信读书场景的图从 `pages/` 裁，见 C3.5；表格/代码优先重建成文本）。
-- 纯定义、纯观点、纯阈值且原文确实无图的，不硬凑装饰图，也不找网图；**但「看图才懂」的机制/层级/对比/论证链可以自绘**（`concept_diagram.py`）。
-- 图片只能来自 `part-XX.md` 的「本批可用配图」或原文已有图片；atoms 里写 `"image": "<路径>"` + `"image_caption": "这张图要看什么"`，图注要写清图里的步骤/维度/数值，别写「图片」「示意图」这类空话。
+- 默认口径：每张卡都要有说明当前主题的配图；`check_cards.py` 缺图报硬问题 `image_required`（旧专题兼容才加 `--allow-missing-image`）。不再按「配图比例 20–35%」抽配，也不再报 `image_too_many`。
+- 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余卡用 `card_illustration.py` 补齐：`spec` → 文生图 → `attach`（`ai`，图注「主题图：」），没有绘图工具时 `render` 离线画主题图（`self`，图注「自绘：」）。
+- 配图只说明主题，**正面不剧透**：问答/判断/选择/代码卡的图显示在正面，画面与图注不写背面答案、结论或判据；填空卡图在答案面，可强化答案。
+- atoms 写 `"image": "<路径>"` + `"image_caption": "看这张图先看什么"` + `"image_origin"`；图注别写「图片」「示意图」这类空话。字段内嵌 `<img>` 也算有图，但优先用结构化 `image` 字段。
 - 配图清单每行都带 **像素 / 体积 / 出现在哪些块 / 挂卡提示**（`800KB` 以上是大图、`1080×61` 这种超宽条幅多半是表头分割、`388×174` 多半是按钮截图），先按提示筛，再按「出现在哪个 chunk」对上原文上下文；清单上限 60 张，超过才折叠。
-- 一图最多挂 **3 张卡** 且问法必须不同；超过会让 `check_cards.py` 报 `image_overused`（不做硬失败，但这就是图册化的信号）。
-- 同一张图最多挂 **3 张卡**，且问法必须不同；一张图配五张卡就是图册，不是记忆卡。
-- **章节配图用 `scripts/weread_figures.py`**（C3.5）：`--detect` 先找候选图区 → 人工复核 → `--apply` 按卡号写回 `image`/`image_caption`/`image_origin` → 输出 `figure-map.json` 与配图比例；知识点自绘图用 `concept_diagram.py`。
+- 一图最多挂 **3 张卡** 且问法必须不同；超过报 `image_overused`。
+- **章节配图用 `scripts/weread_figures.py`**（C3.5）：`--detect` 先找候选图区 → 人工复核 → `--apply` 按卡号写回 `image`/`image_caption`/`image_origin` → 输出 `figure-map.json`；知识点自绘图用 `concept_diagram.py`，其余逐卡主题图用 `card_illustration.py`。
 - **敏感图先筛**：儿童/学生正脸、身份证件、聊天记录里的手机号、家庭住址、成绩单，一律不挂卡；要用就裁到只剩界面/流程部分，或改用不含个人信息的架构图、示意图。
 - 预览与出包同一套渲染：`build_preview.py` 会把 `image` 一起收进 HTML（`media` 字段会显示实际图片数），预览里看不到图就说明 `cards.json` 的 `image` 路径不对。
 
@@ -161,7 +160,7 @@ python3 scripts/tree_diagram.py --attach "$OUT/cards.json" --image img/02-war-tr
 - `tree.json` 结构：`{"title","theme","root":{"label","note","rows"},"nodes":[{"id","parent","label","note","rows"}]}`；`rows` 是「名称 + 弱化注释」两列，适合列关键文件。
 - 参数：`--theme paper|classic|code`、`--rankdir LR|TB`、`--font`（中文方框时指定）、`--dpi`、`--mermaid`（另出 `.mmd` 贴文档）。
 - **画完必须看图复核**：Read 打开 PNG（大图先 `sips -Z 900`），确认中文无方框、文字没被裁、父子关系一眼懂；节点数超 ~25 或高 > 3000 就拆图或降 `--depth`。
-- 一张结构图最多挂 3 张卡，问法要不同（分几组 / 这层放什么 / 改动落在哪）；工程类笔记建议 2–3 张（总览 / 内部 / 包结构），正好把配图比例带到 20% 左右。
+- 一张结构图最多挂 3 张卡，问法要不同（分几组 / 这层放什么 / 改动落在哪）；工程类笔记建议 2–3 张（总览 / 内部 / 包结构），其余卡的主题图用 `card_illustration.py` 补齐。
 - 完整规则、schema、坑表见 `references/diagram-trees.md`。
 
 ### A3.7 示例代码卡（技术类精读必配）

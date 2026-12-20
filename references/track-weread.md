@@ -137,8 +137,24 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - 手机优先：竖排、宽 ≤1080px（不足 900px 自动提 dpi）、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；脚本会自检告警。
 - 折行只切中文，不切 ASCII 标识符：`RuntimeException`、`InputStreamReader` 这类长名字整体换行，宁可某行略超也不出现 `RuntimeExcepti on`。
 - **生成后必须打开图复核**：中文无方框、文字没被裁、箭头关系一眼懂；超宽就拆图。
-- 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页·公众号原文配图）；自绘图图注以「自绘：」开头，不得冒充原书插图。
+- 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页·公众号原文配图）/ `ai`（文生图主题图）；自绘图图注以「自绘：」开头，AI 图注以「主题图：」开头，都不得冒充原书插图。
 - 口径与失败模式见 `references/weread-interpretation.md`。
+
+**③ 主题配图补齐——每张卡都要有图**
+
+书中裁图与自绘结构图只覆盖一部分卡，其余卡用 `card_illustration.py` 逐卡补主题图（`references/topic-illustrations.md`）：
+
+```bash
+python3 $SKILL_DIR/scripts/card_illustration.py spec --cards "$OUT/gen/cards.json"
+# 按 spec.json 的 items[].prompt 生成图片到 items[].out
+python3 $SKILL_DIR/scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" \
+  --spec "$OUT/figs/illustrations/spec.json" --require-all
+# 无绘图工具时离线兜底
+python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json"
+```
+
+- 已有配图（书中裁图/自绘图/结构图）且文件存在时默认保留；`spec`/`render` 只补缺图卡。
+- 正面图只表现主题，不写背面答案；图注写「看什么」。
 
 ### C4. 解读笔记（全书 + 章节）
 
@@ -148,7 +164,7 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - 全书一页：一句话主张、作者在反对什么、三条主线、论证骨架（前提/结论/最脆一环）、我的反驳；
 - 每章一篇：主线句、3–8 条关键命题、≤3 段原文摘录、图解、我的批注、本章判据表；
 - 六类解读知识点（主张 / 论证链 / 概念 / 案例 / 前提假设 / 边界反例）与问法见 `references/weread-interpretation.md`；
-- 每章至少 1 张图（书中裁图或自绘），配图比例 25–40%。
+- 每章至少 1 张图（书中裁图或自绘）；逐卡主题配图口径下每张卡至少 1 张主题图（旧专题兼容才加 `--allow-missing-image`）。
 
 出卡时：
 
@@ -158,5 +174,5 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
   --quote-source "$OUT/source"
 ```
 
-- `--profile book`：配图下限 20%、上限 50%；`--quote-source` 校验卡内引用逐字可查（`quote_not_verbatim` / `quote_too_long`）；`image_origin` 与 `figure-map.json` 交叉校验。
+- `--profile book`：默认逐卡要求主题配图（缺图 `image_required`）；旧专题加 `--allow-missing-image` 时按比例下限 20%、上限 50% 告警。`--quote-source` 校验卡内引用逐字可查（`quote_not_verbatim` / `quote_too_long`）；`image_origin` 与 `figure-map.json` 交叉校验。
 - A1–A7、guid 规则、子牌组策略完全不变。

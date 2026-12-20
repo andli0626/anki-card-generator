@@ -70,3 +70,10 @@
 - 根因：原测试只搜索字符串，命中的是旧注释，实际代码要求保持单行横滑。
 - 规则：校验共享段与当前文件逐字一致，并确认实际单行声明。浏览器矩阵同时运行代码样式及版本替换检查。
 - 已固化为检查：`tests/code/test_inline_code.py` 的 `test_rebase_replaces_old_block` 和 `scripts/style_matrix.py --patch`。
+
+## 2026-12-20 · 逐卡主题配图：正面不剧透，离线要有兜底
+
+- 现象：旧口径按 15–45% 比例「按需配图」，多数卡没有图；直接让模型给每卡配图又容易把背面答案画在正面，或依赖外部绘图工具导致离线断链。
+- 根因：配图被当成可选装饰而不是每卡必需；prompt 若直接吃整张卡（含 back/extra）会泄题；生成链路没有确定性落盘与校验。
+- 规则：默认每卡至少一张主题图，`check_cards.py` 报 `image_required`，旧专题用 `--allow-missing-image`；非填空卡的 prompt/离线图只取主题信息，不引用 `back/extra/summary`；提供 Pillow 离线 `render` 兜底，文生图走 `spec → 生成 → attach --require-all`，写回前校验/缩宽/备份。
+- 已固化为检查：`tests/code/test_card_illustration.py` 覆盖不剧透、离线渲染、attach 缺失/坏图/缩宽、保留已有图与 `image_required`；`tests/smoke/run_smoke.py` 断言包内每卡一张图。

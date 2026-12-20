@@ -1,0 +1,1038 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""card_illustration.py —— 逐卡主题配图：spec / render / attach
+
+目标：每张 Anki 笔记（卡片）至少有一张说明「当前主题」的配图。
+两种生成路线，写回的是同一组字段（image / image_caption / image_origin）：
+
+1. 文生图路线（默认推荐，由 Agent 的绘图工具完成）：
+   python3 scripts/card_illustration.py spec --cards OUT/gen/cards.json \
+       --out-dir OUT/figs/illustrations
+   # 按 figs/illustrations/prompts.md / spec.json 的 prompt 逐张生成图片，存到 spec 的 out 路径
+   python3 scripts/card_illustration.py attach --cards OUT/gen/cards.json \
+       --spec OUT/figs/illustrations/spec.json --require-all
+   # 也可以直接写回 atoms（累计交付流程，merge 会透传 image 字段）：
+   python3 scripts/card_illustration.py spec --atoms OUT/plan/atoms/part-*.json --root OUT
+   python3 scripts/card_illustration.py attach --atoms OUT/plan/atoms/part-*.json \
+       --root OUT --spec OUT/figs/illustrations/spec.json --require-all
+
+2. 离线路线（没有绘图工具 / 需要确定性兜底）：用 Pillow 画 paper 风格主题图并直接写回：
+   python3 scripts/card_illustration.py render --cards OUT/gen/cards.json
+   python3 scripts/card_illustration.py render --atoms OUT/plan/atoms/part-*.json --root OUT
+
+口径：
+- 每张卡一张图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
+- 填空卡配图显示在答案面，可适度强化答案；
+- 已有且文件存在的配图默认保留（加 --force 才重画）；
+- 写回前自动备份 <目标>.before-illustration.json；图默认存 figs/illustrations/；
+- 生成后在 manifest.json 留档，供复盘与重生成。
+"""
+
+import argparse
+import glob
+import hashlib
+import html
+import json
+import math
+import os
+import re
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断",
+              "mcq": "选择", "code": "代码", "img": "看图"}
+KPOINT_LABEL = {
+    "claim": "主张", "chain": "论证链", "concept": "概念", "case": "案例",
+    "premise": "前提假设", "bound": "边界", "def": "定义", "mech": "机制",
+    "cmp": "对比", "flow": "流程", "num": "数值", "pit": "易错", "code": "代码",
+}
+STOP_IDENT = {"the", "and", "for", "with", "this", "that", "www", "http", "https",
+              "html", "css", "json", "src", "div", "span", "class", "true", "false"}
+STOP_CLAUSES = {"是什么", "为什么", "怎么做", "会怎样", "有哪些", "指的是什么", "哪一项",
+                "这段", "这个", "图中", "关于", "下面", "下列"}
+
+THEMES = {
+    "paper": {
+        "bg": "#FBF8F1", "ink": "#1B2A41", "muted": "#7A6A50", "line": "#B9A88C",
+        "node": "#FFFDF7", "root": "#E8E2D2", "accent": "#EFE7D6",
+        "center": "#DCE6F5", "center_line": "#9DB2CE", "bulb": "#F4D98B",
+        "dot": "#EFE9DC", "border": "#E3DAC8",
+    },
+    "classic": {
+        "bg": "#FFFFFF", "ink": "#16233A", "muted": "#5B7392", "line": "#9DB2CE",
+        "node": "#F7FAFF", "root": "#DCE6F5", "accent": "#E8F0FB",
+        "center": "#DCE6F5", "center_line": "#7E99BC", "bulb": "#F4D98B",
+        "dot": "#EDF2F9", "border": "#D8E2EF",
+    },
+}
+
+FONT_CANDIDATES = [
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/STHeiti Light.ttc",
+    "/System/Library/Fonts/Supplemental/Songti.ttc",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+]
+
+CLOZE_RE = re.compile(r"\{\{c\d+::(.*?)\}\}", re.S)
+
+
+# ---------------------------------------------------------------- 文本与卡片主题
+
+def plain(s):
+    """HTML → 纯文本（保留 <pre> 内容，去标签）。"""
+    s = s or ""
+    s = re.sub(r"(?is)<pre[^>]*>(.*?)</pre>",
+               lambda m: "\n" + re.sub(r"<[^>]+>", "", m.group(1)) + "\n", s)
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s)
+    s = re.sub(r"(?i)</li>", "\n", s)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = html.unescape(s)
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n\s*\n+", "\n", s)
+    return s.strip()
+
+
+def trim(s, limit):
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    if len(s) <= limit:
+        return s
+    return s[:max(1, limit - 1)].rstrip() + "…"
+
+
+def first_line(s):
+    for ln in str(s or "").splitlines():
+        if ln.strip():
+            return ln.strip()
+    return str(s or "").strip()
+
+
+def split_mcq(text):
+    """返回 (题干, 选项行)。选项行形如 A. / B、/ C："""
+    text = text or ""
+    m = re.search(r"(?m)^\s*[A-DＡ-Ｄ]\s*[.、．:：)）]", text)
+    if not m:
+        return text.strip(), []
+    opt_text = text[m.start():]
+    opts = [ln.strip() for ln in opt_text.splitlines() if ln.strip()]
+    return text[:m.start()].strip(), opts
+
+
+def cloze_filled(text):
+    return CLOZE_RE.sub(lambda m: m.group(1), text or "")
+
+
+def card_view(rec):
+    """把 cards.json 的卡或 atoms 里的原子统一成主题视图。"""
+    typ = rec.get("type") or "qa"
+    category = re.sub(r"\s+", " ", str(rec.get("category") or "")).strip()
+    concept = re.sub(r"\s+", " ", str(rec.get("concept") or "")).strip()
+    answer = ""
+    if typ == "cloze":
+        raw_text = rec.get("text") or ""
+        m = CLOZE_RE.search(raw_text)
+        if m:
+            answer = plain(m.group(1))
+        topic_text = plain(cloze_filled(raw_text))
+        question = first_line(topic_text) or topic_text
+    else:
+        raw_text = rec.get("front") or ""
+        front = plain(raw_text)
+        if typ == "mcq":
+            stem, _ = split_mcq(front)
+            question = stem or front
+        else:
+            question = front
+        topic_text = question
+    if concept:
+        title = trim(concept, 24)
+    else:
+        base = first_line(topic_text).rstrip("？?。；;，,")
+        title = trim(base, 26)
+    if not title:
+        title = category or "知识主题"
+    return {
+        "type": typ,
+        "type_label": TYPE_LABEL.get(typ, "知识"),
+        "category": category,
+        "concept": concept,
+        "title": title,
+        "question": trim(re.sub(r"\s+", " ", question), 110),
+        "answer": answer,
+        "raw": raw_text,
+    }
+
+
+def extract_terms(raw, question):
+    """只从正面/问题里取主题词，绝不从 back/extra 取，避免正面配图剧透答案。"""
+    out = []
+
+    def add(s):
+        s = re.sub(r"\s+", " ", str(s or "")).strip(" 。；;，,")
+        if 2 <= len(s) <= 14 and s not in out:
+            out.append(s)
+
+    for m in re.finditer(r"[「“《\"]([^」”》\"\n]{2,14})[」”》\"]", raw or ""):
+        add(m.group(1))
+    for m in re.finditer(r"(?is)<code[^>]*>(.*?)</code>", raw or ""):
+        add(plain(m.group(1)))
+    for m in re.finditer(r"[A-Za-z][A-Za-z0-9_.+/\-]{2,}", plain(raw)):
+        tok = m.group(0)
+        if tok.lower() not in STOP_IDENT:
+            add(tok)
+    for part in re.split(r"[，。？?！!；;：:、（）()\s]+", question or ""):
+        p = part.strip()
+        if not p or p in STOP_CLAUSES:
+            continue
+        p = re.sub(r"^(为什么|为何|怎么|怎样|如何|什么|哪些|哪一项|这段|这个|图中|关于|下列)", "", p)
+        p = re.sub(r"(是什么|指的是什么|有哪些|怎么做|为什么|会怎样|的含义|的作用)$", "", p)
+        p = p.strip(" 的")
+        if 2 <= len(p) <= 12 and p not in STOP_CLAUSES:
+            add(p)
+    return out
+
+
+def branch_items(rec, view):
+    """主题图的分支（2–4 个短标签），只取主题信息，不取答案。"""
+    items = []
+
+    def add(tag, value):
+        value = re.sub(r"\s+", " ", str(value or "")).strip()
+        if not value:
+            return
+        value = trim(value, 14)
+        key = value.lower()
+        if any(x["value"].lower() == key for x in items):
+            return
+        items.append({"tag": tag, "value": value})
+
+    if view["category"]:
+        add("分类", view["category"])
+    if view["concept"] and view["concept"] != view["title"]:
+        add("概念", view["concept"])
+    for link in rec.get("links") or []:
+        add("关联", link)
+        if len(items) >= 4:
+            break
+    for tag in rec.get("tags") or []:
+        add("标签", tag)
+        if len(items) >= 4:
+            break
+    for term in extract_terms(view["raw"], view["question"]):
+        add("术语", term)
+        if len(items) >= 4:
+            break
+    kp = rec.get("kpoint")
+    if kp in KPOINT_LABEL and len(items) < 4:
+        add("考点", KPOINT_LABEL[kp])
+    if len(items) < 3:
+        add("题型", view["type_label"])
+    if len(items) < 2:
+        add("提示", "回忆核心判据")
+    return items[:4]
+
+
+def fingerprint(rec):
+    keys = ("type", "front", "back", "text", "extra", "category", "concept",
+            "links", "tags", "code", "kpoint")
+    payload = {k: rec.get(k) for k in keys if rec.get(k) not in (None, "", [], {})}
+    return hashlib.sha1(json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                        .encode("utf-8")).hexdigest()[:8]
+
+
+def build_caption(title, origin="ai"):
+    if origin == "self":
+        return "自绘：主题图「%s」，先看中心概念与分支关系" % title
+    return "主题图：%s——先看中心概念与分支关系" % title
+
+
+def build_prompt(view, branches, width, height):
+    labels = "、".join("「%s」" % b["value"] for b in branches[:4])
+    if view["type"] == "cloze":
+        side = ("这张填空题的配图显示在答案面（Extra），可适度强化答案「%s」的记忆，"
+                "但主体仍是主题结构，不要变成文字抄写。" % (view["answer"] or view["title"]))
+    else:
+        side = ("这张卡的配图显示在正面：只表现主题与概念关系，"
+                "绝对不要写出题目答案、结论或判据要点，避免剧透。")
+    lines = [
+        "请为一张 Anki 学习卡生成「主题说明配图」：它是解释当前主题的知识示意图，不是装饰插画，也不是书页/截图翻拍。",
+        "",
+        "【主题】%s" % view["title"],
+        "【题型与分类】%s%s" % (view["type_label"],
+                             (" · " + view["category"]) if view["category"] else ""),
+        "【卡面问题/陈述】%s" % (view["question"] or view["title"]),
+        "【画面结构】围绕主题画 2–4 个简洁的概念分支/示意图标，用箭头或连线表达关系；优先出现的短标签：%s。"
+        % (labels or "主题"),
+        "【视觉风格】扁平化知识信息图，浅米色纸张背景（#FBF8F1），深蓝灰主线条（#1B2A41），"
+        "低饱和棕金点缀（#B9A88C），圆角卡片、清晰留白、现代教材插图感，手机缩小后仍清楚。",
+        "【构图】%d:%d（建议 %d×%d），横向 4:3；中心突出主题，分支均匀分布在四周，不要拥挤。" % (
+            width, height, width, height),
+        "【文字】画面只允许出现极少量中文短标签（每处 ≤8 字），用词与上面给出的标签一致；"
+        "不要英文长句、不要乱码错字、不要水印、签名或边框文字。",
+        "【显示位置】" + side,
+        "【禁止】不要添加与主题无关的装饰、真实人物肖像、品牌 logo、真实照片或伪造的文献/书页截图。",
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 目标文件与路径
+
+def safe_name(text, limit=24):
+    s = str(text or "").strip()
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f\s]+', "-", s)
+    s = re.sub(r"-{2,}", "-", s).strip(".-_")
+    return s[:limit] or "topic"
+
+
+def resolve_glob_args(patterns):
+    files = []
+    for pat in patterns or []:
+        matches = sorted(glob.glob(pat))
+        if not matches and os.path.isfile(pat):
+            matches = [pat]
+        if not matches:
+            raise SystemExit("找不到 atoms 文件：%s" % pat)
+        for m in matches:
+            p = str(Path(m).resolve())
+            if p not in files:
+                files.append(p)
+    return files
+
+
+def infer_atoms_root(files, explicit=None):
+    if explicit:
+        return Path(explicit).resolve(), True
+    standard = all(Path(f).parent.name == "atoms" and Path(f).parent.parent.name == "plan"
+                   for f in files)
+    if standard:
+        roots = {str(Path(f).parent.parent.parent) for f in files}
+        if len(roots) == 1:
+            return Path(next(iter(roots))), True
+    dirs = {str(Path(f).parent) for f in files}
+    root = Path(next(iter(dirs))) if len(dirs) == 1 else Path(os.getcwd())
+    return root, False
+
+
+def build_context(args):
+    """读目标文件，返回 {kind, files, root, standard, entries, containers}。"""
+    if getattr(args, "cards", None):
+        path = Path(args.cards).resolve()
+        if not path.is_file():
+            raise SystemExit("找不到 cards.json：%s" % path)
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cards = cfg.get("cards") if isinstance(cfg, dict) else cfg
+        if not isinstance(cards, list) or not cards:
+            raise SystemExit("cards.json 为空或缺少 cards 数组：%s" % path)
+        parent = path.parent
+        root = parent.parent if parent.name == "gen" else parent
+        entries = []
+        for pos, card in enumerate(cards):
+            if not isinstance(card, dict):
+                continue
+            kid = card.get("kid") or "K-%04d" % (pos + 1)
+            entries.append({
+                "pos": pos, "index": pos + 1, "record": card, "file": str(path),
+                "kid": kid, "point_id": str(card.get("point_id") or ""),
+                "id": "card:%s" % kid,
+            })
+        return {"kind": "cards", "files": [str(path)], "root": str(root),
+                "standard": True, "entries": entries,
+                "containers": {str(path): cfg}}
+    files = resolve_glob_args(args.atoms)
+    root, standard = infer_atoms_root(files, getattr(args, "root", None))
+    entries, containers = [], {}
+    for file in files:
+        data = json.loads(Path(file).read_text(encoding="utf-8"))
+        rows = data.get("atoms") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            raise SystemExit("%s 需要 atoms 数组或 {\"atoms\": [...]}" % file)
+        containers[file] = data
+        for pos, atom in enumerate(rows):
+            if not isinstance(atom, dict):
+                continue
+            try:
+                rel = Path(file).resolve().relative_to(root.resolve()).as_posix()
+            except ValueError:
+                rel = os.path.basename(file)
+            pid = str(atom.get("point_id") or "")
+            aid = "atom:%s#%d" % (rel, pos + 1)
+            entries.append({
+                "pos": pos, "index": pos + 1, "record": atom, "file": file,
+                "kid": str(atom.get("kid") or "K-%04d" % (pos + 1)),
+                "point_id": pid, "id": aid, "rel_file": rel,
+            })
+    return {"kind": "atoms", "files": files, "root": str(root),
+            "standard": standard, "entries": entries, "containers": containers}
+
+
+def resolve_out_dir(args, ctx):
+    if getattr(args, "out_dir", None):
+        return Path(args.out_dir).resolve()
+    return Path(ctx["root"]) / "figs" / "illustrations"
+
+
+def make_image_ref(abs_img, ctx):
+    abs_img = os.path.abspath(abs_img)
+    if ctx["kind"] == "cards" or ctx.get("standard"):
+        rel = os.path.relpath(abs_img, ctx["root"])
+        return Path(rel).as_posix()
+    return abs_img
+
+
+def resolve_image_ref(ref, ctx, entry=None):
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    if os.path.isabs(ref) or re.match(r"^(?:[A-Za-z]:[\\/]|~)", ref):
+        p = os.path.abspath(os.path.expanduser(ref))
+        return p if os.path.isfile(p) else None
+    cands = []
+    roots = [ctx.get("root")]
+    if entry and entry.get("file"):
+        roots.append(os.path.dirname(entry["file"]))
+    for root in roots:
+        if root:
+            cands.append(os.path.join(root, ref))
+            # cards.json 在 gen/ 时，媒体常见两种写法：相对 gen 或相对专题根
+            cands.append(os.path.join(root, "gen", ref))
+    cands.append(os.path.abspath(ref))
+    for c in cands:
+        if os.path.isfile(c):
+            return os.path.abspath(c)
+    return None
+
+
+# ---------------------------------------------------------------- 图片校验与压缩
+
+def image_info(path):
+    size = os.path.getsize(path)
+    if size < 16:
+        raise ValueError("文件为空或过小")
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+    fmt = ""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        fmt = "png"
+    elif head.startswith(b"\xff\xd8\xff"):
+        fmt = "jpeg"
+    elif head[:6] in (b"GIF87a", b"GIF89a"):
+        fmt = "gif"
+    elif head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        fmt = "webp"
+    elif head.lstrip().lower().startswith(b"<svg"):
+        fmt = "svg"
+    else:
+        raise ValueError("不是可识别的图片文件（PNG/JPEG/GIF/WebP/SVG）")
+    info = {"path": path, "bytes": size, "format": fmt}
+    if fmt != "svg":
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                im.verify()
+            with Image.open(path) as im:
+                info["width"], info["height"] = im.size
+        except ImportError:
+            pass
+        except Exception as e:
+            raise ValueError("图片无法解码：%s" % e)
+    return info
+
+
+def shrink_to_width(path, info, max_width):
+    """超宽图片等比缩到 max_width，返回 (new_info, action)。"""
+    if not info.get("width") or info["width"] <= max_width:
+        return info, ""
+    if info.get("format") not in ("png", "jpeg", "webp"):
+        return info, ""
+    try:
+        from PIL import Image
+    except ImportError:
+        return info, "缺少 Pillow，跳过缩放（当前宽 %spx）" % info["width"]
+    with Image.open(path) as im:
+        new_h = max(1, int(round(im.height * max_width / float(im.width))))
+        if info["format"] == "jpeg" and im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        out = im.resize((max_width, new_h), Image.LANCZOS)
+        if info["format"] == "png":
+            out.save(path, "PNG", optimize=True)
+        elif info["format"] == "webp":
+            out.save(path, "WEBP", quality=86, method=6)
+        else:
+            out.save(path, "JPEG", quality=86, optimize=True)
+    return image_info(path), "缩放到宽 %dpx" % max_width
+
+
+# ---------------------------------------------------------------- Pillow 离线主题图
+
+def _pil():
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        return Image, ImageDraw, ImageFont
+    except ImportError:
+        return None
+
+
+def _load_font(size, bold=False):
+    mod = _pil()
+    if not mod:
+        return None, False
+    _, _, ImageFont = mod
+    for path in FONT_CANDIDATES:
+        if not os.path.exists(path):
+            continue
+        indexes = [1, 0] if (bold and path.endswith(".ttc")) else [0]
+        for idx in indexes:
+            try:
+                return ImageFont.truetype(path, size, index=idx), True
+            except Exception:
+                continue
+        try:
+            return ImageFont.truetype(path, size), True
+        except Exception:
+            continue
+    try:
+        return ImageFont.load_default(size=size), False
+    except Exception:
+        return ImageFont.load_default(), False
+
+
+def _text_w(draw, text, font):
+    try:
+        return draw.textlength(text, font=font)
+    except Exception:
+        return font.getlength(text)
+
+
+def _wrap(draw, text, font, max_width, max_lines=2):
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        return []
+    tokens = re.findall(r"[A-Za-z0-9_.+/\-]+|\s+|.", text)
+    lines, line = [], ""
+    for tk in tokens:
+        if tk.isspace():
+            if line:
+                line += " "
+            continue
+        cand = line + tk
+        if not line or _text_w(draw, cand, font) <= max_width:
+            line = cand
+        else:
+            lines.append(line.rstrip())
+            line = tk
+            if len(lines) >= max_lines:
+                break
+    if line and len(lines) < max_lines:
+        lines.append(line.rstrip())
+    elif line and len(lines) == max_lines:
+        # 还有剩余内容：给最后一行加省略号
+        last = lines[-1]
+        while last and _text_w(draw, last + "…", font) > max_width:
+            last = last[:-1]
+        if last != lines[-1]:
+            lines[-1] = last.rstrip() + "…"
+    return lines[:max_lines]
+
+
+def _fit_title(draw, text, max_width, bold=True):
+    for size in (44, 40, 36, 32, 28):
+        font, ok = _load_font(size, bold=bold)
+        lines = _wrap(draw, text, font, max_width, max_lines=2)
+        if lines and (len(lines) < 2 or not lines[-1].endswith("…")):
+            return font, lines, ok
+    font, ok = _load_font(28, bold=bold)
+    return font, _wrap(draw, text, font, max_width, max_lines=2), ok
+
+
+def _arrow(draw, p0, p1, color, width):
+    draw.line([p0, p1], fill=color, width=width)
+    ang = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
+    size = 12
+    p2 = (p1[0] - size * math.cos(ang - 0.45), p1[1] - size * math.sin(ang - 0.45))
+    p3 = (p1[0] - size * math.cos(ang + 0.45), p1[1] - size * math.sin(ang + 0.45))
+    draw.polygon([p1, p2, p3], fill=color)
+
+
+def render_topic_png(view, branches, out_path, width=1200, height=900, theme="paper"):
+    """用 Pillow 画一张 paper 风格的主题概念图（离线兜底）。"""
+    mod = _pil()
+    if not mod:
+        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请改用 spec + 文生图工具 + attach，"
+                         "或安装 Pillow（pip install pillow）。")
+    Image, ImageDraw, _ = mod
+    pal = THEMES.get(theme) or THEMES["paper"]
+    W, H = int(width), int(height)
+    sx, sy = W / 1200.0, H / 900.0
+    k = min(sx, sy)
+
+    def X(v):
+        return int(round(v * sx))
+
+    def Y(v):
+        return int(round(v * sy))
+
+    def S(v):
+        return max(1, int(round(v * k)))
+
+    im = Image.new("RGB", (W, H), pal["bg"])
+    draw = ImageDraw.Draw(im)
+    warnings = []
+
+    # 底纹小点 + 外框
+    step = max(24, S(46))
+    dot_r = max(1, S(2))
+    for gx in range(step // 2, W, step):
+        for gy in range(step // 2, H, step):
+            draw.ellipse((gx - dot_r, gy - dot_r, gx + dot_r, gy + dot_r), fill=pal["dot"])
+    draw.rounded_rectangle((X(18), Y(18), W - X(18), H - Y(18)),
+                           radius=S(24), outline=pal["border"], width=max(1, S(2)))
+
+    # 顶部标签
+    chip_font, _ = _load_font(S(20), bold=False)
+    chip_text = view["type_label"] + (" · " + view["category"] if view["category"] else "")
+    chip_text = trim(chip_text, 24)
+    chip_w = int(_text_w(draw, chip_text, chip_font)) + S(34)
+    draw.rounded_rectangle((X(64), Y(52), X(64) + chip_w, Y(52) + S(40)),
+                           radius=S(20), fill=pal["accent"])
+    draw.text((X(64) + S(17), Y(52) + S(9)), chip_text, font=chip_font, fill=pal["muted"])
+    # 右上角装饰三点
+    for i in range(3):
+        cx = W - X(80) - i * S(22)
+        draw.ellipse((cx - S(5), Y(62), cx + S(5), Y(72)), fill=pal["line"])
+
+    # 标题
+    title_font, title_lines, font_ok = _fit_title(draw, view["title"], X(1040), bold=True)
+    if not font_ok:
+        warnings.append("未找到中文字体，离线主题图可能显示方框；请改用文生图路线或安装中文字体")
+    title_y = Y(122)
+    line_h = int(getattr(title_font, "size", S(40)) * 1.28)
+    for ln in title_lines:
+        draw.text((X(64), title_y), ln, font=title_font, fill=pal["ink"])
+        title_y += line_h
+    draw.rounded_rectangle((X(64), title_y + Y(8), X(64) + S(92), title_y + Y(8) + S(7)),
+                           radius=S(3), fill=pal["line"])
+
+    # 题干/陈述（与标题不同才显示）
+    sub_y = title_y + Y(28)
+    question = view["question"]
+    if question and question.rstrip("？?") != view["title"].rstrip("？?…"):
+        sub_font, _ = _load_font(S(21), bold=False)
+        sub_lines = _wrap(draw, question, sub_font, X(1040), max_lines=2)
+        for ln in sub_lines:
+            draw.text((X(64), sub_y), ln, font=sub_font, fill=pal["muted"])
+            sub_y += int(S(30))
+    sub_y += Y(6)
+
+    # 中部主题图：中心灯泡 + 2–4 个分支卡片
+    cx, cy = X(600), Y(520)
+    r_center = S(58)
+    nodes = (branches or [{"tag": "主题", "value": view["title"]}])[:4]
+    n = len(nodes)
+    bw, bh = S(300), S(108)
+    if n >= 4:
+        positions = [(X(80), Y(336)), (X(820), Y(336)),
+                     (X(80), Y(632)), (X(820), Y(632))]
+    elif n == 3:
+        positions = [(X(80), Y(346)), (X(820), Y(346)), (X(450), Y(652))]
+    elif n == 2:
+        positions = [(X(120), Y(430)), (X(780), Y(430))]
+    else:
+        positions = [(X(450), Y(650))]
+
+    # 连线先画，压在卡片/中心圆下面
+    for ix, (nx, ny) in enumerate(positions):
+        # 目标锚点：卡片朝向中心的一侧
+        bx_mid, by_mid = nx + bw / 2.0, ny + bh / 2.0
+        if abs(bx_mid - cx) < bw / 2:  # 正下方卡片
+            target = (bx_mid, ny if by_mid > cy else ny + bh)
+        else:
+            target = (nx + bw if bx_mid < cx else nx, by_mid)
+        ang = math.atan2(target[1] - cy, target[0] - cx)
+        start = (cx + r_center * math.cos(ang), cy + r_center * math.sin(ang))
+        _arrow(draw, start, target, pal["line"], max(2, S(4)))
+
+    # 中心圆与灯泡图标
+    draw.ellipse((cx - r_center, cy - r_center, cx + r_center, cy + r_center),
+                 fill=pal["center"], outline=pal["center_line"], width=max(2, S(3)))
+    bulb_y = cy - S(10)
+    bulb_r = S(22)
+    draw.ellipse((cx - bulb_r, bulb_y - bulb_r, cx + bulb_r, bulb_y + bulb_r),
+                 fill=pal["bulb"], outline=pal["muted"], width=max(1, S(2)))
+    draw.rounded_rectangle((cx - S(10), bulb_y + bulb_r - S(2), cx + S(10), bulb_y + bulb_r + S(14)),
+                           radius=S(4), fill=pal["root"], outline=pal["muted"], width=max(1, S(2)))
+    for deg in (-150, -120, -90, -60, -30):
+        rad = math.radians(deg)
+        p0 = (cx + (bulb_r + S(6)) * math.cos(rad), bulb_y + (bulb_r + S(6)) * math.sin(rad))
+        p1 = (cx + (bulb_r + S(15)) * math.cos(rad), bulb_y + (bulb_r + S(15)) * math.sin(rad))
+        draw.line([p0, p1], fill=pal["line"], width=max(2, S(3)))
+
+    # 分支卡片
+    tag_font, _ = _load_font(S(18), bold=False)
+    val_font, _ = _load_font(S(24), bold=False)
+    marks = ["1", "2", "3", "4"]
+    for ix, ((nx, ny), node) in enumerate(zip(positions, nodes)):
+        draw.rounded_rectangle((nx, ny, nx + bw, ny + bh), radius=S(18),
+                               fill=pal["node"], outline=pal["line"], width=max(2, S(2)))
+        # 序号圆点
+        mr = S(14)
+        mx, my = nx + S(24), ny + S(24)
+        draw.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=pal["accent"])
+        mark_f = _load_font(S(17), bold=True)[0]
+        mtxt = marks[ix % 4]
+        mw = _text_w(draw, mtxt, mark_f)
+        draw.text((mx - mw / 2.0, my - S(11)), mtxt, font=mark_f, fill=pal["muted"])
+        draw.text((mx + mr + S(8), ny + S(11)), node.get("tag", ""), font=tag_font, fill=pal["muted"])
+        val_lines = _wrap(draw, node.get("value", ""), val_font, bw - S(36), max_lines=2)
+        vy = ny + S(46)
+        for ln in val_lines:
+            draw.text((nx + S(18), vy), ln, font=val_font, fill=pal["ink"])
+            vy += int(S(30))
+
+    # 底部细线装饰
+    draw.line([(X(64), H - Y(44)), (W - X(64), H - Y(44))],
+              fill=pal["border"], width=max(1, S(2)))
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
+    im.save(out_path, "PNG", optimize=True)
+    return {"png": out_path, "width": W, "height": H, "warnings": warnings}
+
+
+# ---------------------------------------------------------------- 写回与 manifest
+
+def backup_file(path):
+    path = Path(path)
+    if path.is_file():
+        shutil.copy2(str(path), str(path) + ".before-illustration.json")
+
+
+def write_json_atomic(path, data):
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def records_of_container(container):
+    if isinstance(container, dict):
+        return container.get("atoms") if "atoms" in container else container.get("cards")
+    return container
+
+
+def update_manifest(out_dir, entries):
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "manifest.json"
+    data = {"version": 1, "images": []}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data.get("images"), list):
+                data = {"version": 1, "images": []}
+        except ValueError:
+            data = {"version": 1, "images": []}
+    by_id = {x.get("id"): x for x in data["images"] if isinstance(x, dict)}
+    for e in entries:
+        by_id[e["id"]] = e
+    data["version"] = 1
+    data["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    data["images"] = list(by_id.values())
+    write_json_atomic(path, data)
+    return str(path)
+
+
+def overall_ratio(entries):
+    total = len(entries)
+    have = 0
+    for e in entries:
+        if e["record"].get("image"):
+            have += 1
+    return round(have / max(1, total), 3)
+
+
+# ---------------------------------------------------------------- 子命令
+
+def cmd_spec(args):
+    ctx = build_context(args)
+    out_dir = resolve_out_dir(args, ctx)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    items, need, keep = [], 0, 0
+    for entry in ctx["entries"]:
+        rec = entry["record"]
+        fp = fingerprint(rec)
+        view = card_view(rec)
+        branches = branch_items(rec, view)
+        existing = str(rec.get("image") or "").strip()
+        existing_ok = bool(existing) and resolve_image_ref(existing, ctx, entry) is not None
+        status = "need" if (args.force or not existing_ok) else "keep"
+        if status == "need":
+            need += 1
+        else:
+            keep += 1
+        base = safe_name(entry.get("point_id") or entry.get("kid") or
+                         ("card-%04d" % entry["index"]), 28)
+        slug = safe_name(view["title"], 10) or "topic"
+        filename = "%s-%s-%s.png" % (base, slug, fp)
+        abs_out = str((out_dir / filename).resolve())
+        item = {
+            "id": entry["id"], "index": entry["index"],
+            "kid": entry["kid"], "point_id": entry["point_id"] or "",
+            "type": view["type"], "category": view["category"],
+            "title": view["title"], "topic": view["question"],
+            "branches": branches,
+            "caption": build_caption(view["title"], "ai"),
+            "prompt": build_prompt(view, branches, args.width, args.height),
+            "out": abs_out,
+            "image_ref": make_image_ref(abs_out, ctx),
+            "fingerprint": fp, "status": status,
+            "existing_image": existing,
+            "origin": "ai",
+            "width": args.width, "height": args.height,
+        }
+        items.append(item)
+    spec = {
+        "version": 1,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "target": {"kind": ctx["kind"], "files": ctx["files"], "root": ctx["root"],
+                   "standard": ctx["standard"]},
+        "out_dir": str(out_dir),
+        "size": {"width": args.width, "height": args.height},
+        "total": len(items), "need": need, "keep": keep,
+        "instructions": "按 items[].prompt 用文生图工具生成图片并保存到 items[].out；"
+                        "全部需要项完成后运行 attach --spec 本文件（可加 --require-all）。",
+        "items": items,
+    }
+    spec_path = out_dir / "spec.json"
+    write_json_atomic(spec_path, spec)
+
+    md = ["# 逐卡主题配图任务清单", "",
+          "- 目标：%s（%d 条）" % (ctx["kind"], len(items)),
+          "- 需要生成：%d 条；已有配图保留：%d 条" % (need, keep),
+          "- 图片尺寸：%d×%d（4:3，PNG/JPG）" % (args.width, args.height),
+          "- 操作：逐条把下面 prompt 交给文生图工具，保存到对应 out 路径；全部完成后运行：",
+          "",
+          "```bash",
+          "python3 scripts/card_illustration.py attach --%s ... \\" % ctx["kind"],
+          "  --spec %s --require-all" % spec_path,
+          "```", ""]
+    for i, it in enumerate(items, 1):
+        md += ["## %d. %s%s ｜ %s" % (
+            i, it["kid"], (" / " + it["point_id"]) if it["point_id"] else "", it["status"]),
+            "", "- 主题：%s" % it["title"],
+            "- 分类：%s ｜ 题型：%s" % (it["category"] or "未分类", it["type"]),
+            "- 输出：`%s`" % it["out"],
+            "- 图注：%s" % it["caption"], ""]
+        if it["status"] == "keep":
+            md += ["（已有配图，保留：`%s`；需要重画请 spec 加 --force）" % it["existing_image"], ""]
+        else:
+            md += ["```text", it["prompt"], "```", ""]
+    (out_dir / "prompts.md").write_text("\n".join(md), encoding="utf-8")
+
+    print(json.dumps({
+        "total": len(items), "need": need, "keep": keep,
+        "spec": str(spec_path), "prompts": str(out_dir / "prompts.md"),
+        "out_dir": str(out_dir), "image_ratio": overall_ratio(ctx["entries"]),
+    }, ensure_ascii=False, indent=2))
+
+
+def cmd_render(args):
+    mod = _pil()
+    if not mod:
+        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请改用 spec → 文生图工具 → attach。")
+    ctx = build_context(args)
+    out_dir = resolve_out_dir(args, ctx)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    generated, kept, manifest_rows = 0, 0, []
+    warnings = []
+    changed_files = set()
+    for entry in ctx["entries"]:
+        rec = entry["record"]
+        existing = str(rec.get("image") or "").strip()
+        if existing and resolve_image_ref(existing, ctx, entry) and not args.force:
+            kept += 1
+            continue
+        fp = fingerprint(rec)
+        view = card_view(rec)
+        branches = branch_items(rec, view)
+        base = safe_name(entry.get("point_id") or entry.get("kid") or
+                         ("card-%04d" % entry["index"]), 28)
+        slug = safe_name(view["title"], 10) or "topic"
+        filename = "%s-%s-%s.png" % (base, slug, fp)
+        abs_out = str((out_dir / filename).resolve())
+        meta = render_topic_png(view, branches, abs_out,
+                                width=args.width, height=args.height, theme=args.theme)
+        warnings.extend(w for w in meta.get("warnings") or [] if w not in warnings)
+        rec["image"] = make_image_ref(abs_out, ctx)
+        rec["image_caption"] = build_caption(view["title"], "self")
+        rec["image_origin"] = "self"
+        changed_files.add(entry["file"])
+        generated += 1
+        manifest_rows.append({
+            "id": entry["id"], "kid": entry["kid"], "point_id": entry["point_id"],
+            "image": abs_out, "image_ref": rec["image"], "origin": "self",
+            "caption": rec["image_caption"], "topic": view["title"],
+            "fingerprint": fp, "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "prompt": build_prompt(view, branches, args.width, args.height),
+        })
+    for file in sorted(changed_files):
+        backup_file(file)
+        write_json_atomic(file, ctx["containers"][file])
+    manifest = None
+    if manifest_rows:
+        manifest = update_manifest(out_dir, manifest_rows)
+    result = {
+        "total": len(ctx["entries"]), "generated": generated, "kept": kept,
+        "out_dir": str(out_dir), "image_ratio": overall_ratio(ctx["entries"]),
+        "manifest": manifest, "warnings": warnings,
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if len(ctx["entries"]) and overall_ratio(ctx["entries"]) < 1.0 and not args.force:
+        # 已有配图但文件丢失的情况：render 已按缺失重画，这里只是提示复检
+        pass
+
+
+def cmd_attach(args):
+    ctx = build_context(args)
+    spec_path = args.spec or str(resolve_out_dir(args, ctx) / "spec.json")
+    if not Path(spec_path).is_file():
+        raise SystemExit("找不到 spec：%s（先跑 card_illustration.py spec）" % spec_path)
+    spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    items = spec.get("items") or []
+    by_id = {it.get("id"): it for it in items if it.get("id")}
+    by_pid = {it.get("point_id"): it for it in items if it.get("point_id")}
+    by_kid = {it.get("kid"): it for it in items if it.get("kid")}
+    spec_root = (spec.get("target") or {}).get("root") or ctx.get("root")
+
+    attached, kept, missing, invalid, unspecified, shrink_notes = 0, 0, [], [], [], []
+    manifest_rows = []
+    changed_files = set()
+    for entry in ctx["entries"]:
+        rec = entry["record"]
+        item = by_id.get(entry["id"])
+        if not item and entry.get("point_id"):
+            item = by_pid.get(entry["point_id"])
+        if not item:
+            item = by_kid.get(entry["kid"])
+        if not item:
+            if not rec.get("image"):
+                unspecified.append(entry["id"])
+            continue
+        if item.get("status") == "keep" and rec.get("image") and \
+                resolve_image_ref(rec.get("image"), ctx, entry):
+            kept += 1
+            continue
+        out = item.get("out") or ""
+        if out and not os.path.isabs(out) and spec_root:
+            cand = os.path.join(spec_root, out)
+            if os.path.isfile(cand):
+                out = cand
+        if not out or not os.path.isfile(out):
+            # 也允许 worker 把文件放到了 image_ref 指向的位置
+            ref_path = resolve_image_ref(item.get("image_ref"), ctx, entry)
+            if ref_path:
+                out = ref_path
+            else:
+                missing.append({"id": entry["id"], "kid": entry["kid"], "out": out})
+                continue
+        try:
+            info = image_info(out)
+        except ValueError as e:
+            invalid.append({"id": entry["id"], "out": out, "reason": str(e)})
+            continue
+        if args.max_width:
+            info2, action = shrink_to_width(out, info, args.max_width)
+            if action:
+                shrink_notes.append({"id": entry["id"], "action": action})
+                info = info2
+        caption = item.get("caption") or build_caption(item.get("title", ""), args.origin)
+        if args.origin == "self" and not caption.startswith("自绘"):
+            caption = "自绘：" + caption
+        rec["image"] = make_image_ref(out, ctx)
+        rec["image_caption"] = caption
+        rec["image_origin"] = args.origin
+        changed_files.add(entry["file"])
+        attached += 1
+        manifest_rows.append({
+            "id": entry["id"], "kid": entry["kid"], "point_id": entry["point_id"],
+            "image": out, "image_ref": rec["image"], "origin": args.origin,
+            "caption": caption, "topic": item.get("title", ""),
+            "fingerprint": item.get("fingerprint", ""),
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "prompt": item.get("prompt", ""),
+            "width": info.get("width"), "height": info.get("height"),
+        })
+    for file in sorted(changed_files):
+        backup_file(file)
+        write_json_atomic(file, ctx["containers"][file])
+    manifest = None
+    if manifest_rows:
+        out_dir = spec.get("out_dir") or str(resolve_out_dir(args, ctx))
+        manifest = update_manifest(out_dir, manifest_rows)
+    ratio = overall_ratio(ctx["entries"])
+    result = {
+        "total": len(ctx["entries"]), "attached": attached, "kept": kept,
+        "missing": missing, "invalid": invalid, "unspecified": unspecified,
+        "image_ratio": ratio, "manifest": manifest, "resized": shrink_notes,
+        "spec": str(spec_path),
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.require_all and (missing or invalid or unspecified or ratio < 1.0):
+        sys.exit(1)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add_target(p):
+        g = p.add_mutually_exclusive_group(required=True)
+        g.add_argument("--cards", help="cards.json 路径")
+        g.add_argument("--atoms", nargs="+", help="atoms JSON 文件或 glob（可多个）")
+        p.add_argument("--root", default=None,
+                       help="专题根目录（atoms 在 plan/atoms 下可自动推断；不推断时图片写绝对路径）")
+        p.add_argument("--out-dir", dest="out_dir", default=None,
+                       help="配图输出目录，默认 <root>/figs/illustrations")
+
+    sp = sub.add_parser("spec", help="生成逐卡主题图任务清单（prompt + 输出路径）")
+    add_target(sp)
+    sp.add_argument("--force", action="store_true", help="已有配图的卡也重新生成任务")
+    sp.add_argument("--width", type=int, default=1200)
+    sp.add_argument("--height", type=int, default=900)
+    sp.set_defaults(func=cmd_spec)
+
+    rp = sub.add_parser("render", help="离线用 Pillow 画主题图并直接写回（无绘图工具时用）")
+    add_target(rp)
+    rp.add_argument("--force", action="store_true", help="已有配图也重画")
+    rp.add_argument("--theme", choices=sorted(THEMES), default="paper")
+    rp.add_argument("--width", type=int, default=1200)
+    rp.add_argument("--height", type=int, default=900)
+    rp.set_defaults(func=cmd_render)
+
+    at = sub.add_parser("attach", help="把已生成的主题图写回 cards.json / atoms")
+    add_target(at)
+    at.add_argument("--spec", default=None,
+                    help="spec.json 路径，默认 <out-dir>/spec.json")
+    at.add_argument("--origin", choices=["ai", "self"], default="ai",
+                    help="写回的 image_origin，默认 ai（文生图）；--origin self 时图注补「自绘：」")
+    at.add_argument("--max-width", dest="max_width", type=int, default=1440,
+                    help="超过该宽度的图自动等比缩小（0=不缩）")
+    at.add_argument("--require-all", dest="require_all", action="store_true",
+                    help="有缺图/坏图/未覆盖卡时退出码 1")
+    at.set_defaults(func=cmd_attach)
+
+    args = ap.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

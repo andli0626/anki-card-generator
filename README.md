@@ -1,7 +1,7 @@
 # anki-card-generator
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
-问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；支持按需配图与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
+问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每张卡默认至少一张说明当前主题的配图**（原文图/自绘/文生图，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
 工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
 五条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、**E 技能工程解读（skills 仓库/技能平台 → 包清单/安装链/技能质量 → 分层与生命周期笔记）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
@@ -12,7 +12,7 @@
 ln -s "$PWD" ~/.agents/skills/anki-card-generator
 ```
 
-技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。doctor 只读检查运行副本差异。
+技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。卡检默认逐卡要求主题配图（缺图 `image_required`），补齐方式见 [逐卡主题配图](references/topic-illustrations.md)；只有兼容旧专题时才加 `--allow-missing-image`。doctor 只读检查运行副本差异。
 
 五套样式的 [独立补丁](references/anki-themes.patch) 需要人工维护。运行 `python3 scripts/style_matrix.py --patch` 可在临时副本验收，默认主题仍为 paper。
 
@@ -32,7 +32,12 @@ python3 scripts/plan_cards.py split --chunks $OUT/ingest/chunks.json --out $OUT/
 python3 scripts/plan_cards.py merge --chunks $OUT/ingest/chunks.json --atoms $OUT/plan/atoms/part-*.json \
   --out $OUT --deck "<父牌组名>" --deck-id <稳定id> [--subdeck chapter]
 # 不传 --style：默认取本机全局 config.json（当前 paper 纸张），也可 --style classic 临时覆盖
-python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json
+# 逐卡主题配图（每张卡至少一张；原文图优先，其余用 spec → 文生图 → attach，或离线 render 兜底）
+python3 scripts/card_illustration.py spec --cards $OUT/gen/cards.json       # 产出 spec.json / prompts.md
+python3 scripts/card_illustration.py attach --cards $OUT/gen/cards.json \
+  --spec $OUT/figs/illustrations/spec.json --require-all                    # 生成后写回 ai 主题图
+python3 scripts/card_illustration.py render --cards $OUT/gen/cards.json     # 无绘图工具时离线自绘兜底
+python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json   # 默认查 image_required
 # 技术类：盘点示例代码覆盖/注释/输出，长行、缺注释、旧结果框都会报警
 python3 scripts/inline_code.py --cards $OUT/gen/cards.json --stats
 python3 scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg
@@ -101,7 +106,7 @@ python3 scripts/weread_figures.py --spec $OUT/figures.json --apply      # 挂图
 python3 scripts/concept_diagram.py --spec $OUT/figs/rag-flow.json --out $OUT/figs/自绘-rag四段.png \
   --attach $OUT/gen/cards.json --cards 3,7 --caption "自绘：四段流程"
 
-# 出卡校验（书籍解读口径：配图 20–50%，引用逐字核对）
+# 出卡校验（默认逐卡必配主题图；书籍解读加 --profile book，旧专题兼容可加 --allow-missing-image）
 python3 scripts/check_cards.py --cards $OUT/gen/cards.json --profile book --quote-source $OUT/source
 ```
 
@@ -161,7 +166,7 @@ python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
 - `templates/`：书籍介绍（全书第 0 块：封面/评分/主要章节/阅读建议）、解读笔记（全书层）、章节精读（章层）三套书籍解读模板
-- `references/`：卡片笔记法、格式矩阵、**代码工程解读方法论（code-interpretation.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
+- `references/`：卡片笔记法、格式矩阵、**逐卡主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
 - `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）
 - `tests/code_diagram/specs/`：六类代码图合成 spec（architecture/class/sequence/flow/er/state），可直接改写复用
 - `docs/`：历次升级说明；**新手从 0 到 1 搭建与迭代的完整顺序见 `docs/新手从0到1开发指南.md`**（最小闭环、接线六处、三条兼容红线、回归三层）

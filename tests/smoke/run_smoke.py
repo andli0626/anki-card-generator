@@ -87,6 +87,12 @@ def main():
         with open(atoms_path, "w", encoding="utf-8") as f:
             json.dump(atoms, f, ensure_ascii=False)
 
+        # 逐卡主题配图：冒烟不依赖模型，直接走 Pillow 离线 render 写回 atoms。
+        run_step("card_illustration render", [
+            PY, os.path.join(SCRIPTS, "card_illustration.py"), "render",
+            "--atoms", atoms_path, "--root", out, "--theme", "paper",
+        ])
+
         run_step("plan_cards merge", [
             PY, os.path.join(SCRIPTS, "plan_cards.py"), "merge",
             "--chunks", chunks_path, "--atoms", atoms_path, "--out", out,
@@ -102,10 +108,15 @@ def main():
         run_step("build_apkg", [
             PY, os.path.join(SCRIPTS, "build_apkg.py"), "--cards", cards_path, "--out", apkg,
         ])
-        run_step("verify_apkg", [
+        verified = run_step("verify_apkg", [
             PY, os.path.join(SCRIPTS, "verify_apkg.py"), "--apkg", apkg,
-            "--expect-cards", "2", "--deck", "autodev-smoke",
+            "--expect-cards", "2", "--deck", "autodev-smoke", "--json",
         ])
+        report = json.loads(verified.stdout)
+        media_count = report.get("media", {}).get("count")
+        if media_count != 2:
+            print("[FAIL] 包内媒体数应为 2（每张卡一张主题图），实际 %s" % media_count)
+            return 1
         print("SMOKE OK")
         return 0
     finally:

@@ -110,15 +110,15 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 - 结论带明显时代前提时（版本号、榜单、「最新」「目前」），卡面写成「按 <年份> 的说法：…」，不要写成 timeless 事实。
 - 抓不到发布时间就写「未获取」，并在该卡的 `claim` 备注里写「时效未知」。
 
-## 九、配图：原文图 + 自绘图
+## 九、配图：原文图优先 + 逐卡主题图
 
-- **原文图**：`image_origin: "web"`，图只能来自 `source/media/`（或 `ingest/media/`），`check_cards --web-media-root` 会校验。
-  装饰图（头像、二维码、尾部 banner）不挂；图注写「看什么」，不写「示意图」。
-- **自绘图**：文中没有、但「看图才懂」的机制 / 层级 / 对比 / 论证链，用 `concept_diagram.py`
-  （`flow` / `tree` / `compare` / `chain` / `timeline`），图注以「自绘：」开头，`image_origin: "self"`。
+- 默认口径：**每张卡至少一张说明当前主题的配图**（`check_cards.py` 缺图报 `image_required`；旧专题兼容才加 `--allow-missing-image`）。完整规则见 `references/topic-illustrations.md`。
+- **原文图**：`image_origin: "web"`，图只能来自 `source/media/`（或 `ingest/media/`），`check_cards --web-media-root` 会校验。装饰图（头像、二维码、尾部 banner）不挂；图注写「看什么」，不写「示意图」。
+- **自绘图**：文中没有、但「看图才懂」的机制 / 层级 / 对比 / 论证链，用 `concept_diagram.py`（`flow` / `tree` / `compare` / `chain` / `timeline`），图注以「自绘：」开头，`image_origin: "self"`。
+- **主题图补齐**：其余卡用 `card_illustration.py spec` 产出逐卡 prompt → 文生图 → `attach`（`image_origin: "ai"`，图注以「主题图：」开头）；没有绘图工具时 `render` 离线画主题图（`self`）。画面只表现主题与概念关系，**正面不剧透答案**；AI 图不伪造原文截图或真实照片。
 - **一图流 / 长图文章**：先跑 `article_ocr.py` 把图里的文字补成 `source/<标题>-OCR补充.md`（标「待人工校对」），
   再走 ingest。OCR 文本进卡时，事实条目标 `status: "ocr"`，引用不得当作逐字原文。
-- 配图比例：文章解读 20–45%（`--profile article`）；一图最多挂 3 张卡且问法不同。
+- 一图最多挂 3 张卡且问法不同；配图比例不再按 20–45% 抽配，逐卡必配。
 
 ## 十、与轨道 C / D 的边界
 
@@ -126,7 +126,7 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 |---|---|---|---|
 | 素材 | 公众号 / 网页文章 | 微信读书书籍 | 真实代码工程 |
 | 溯源主键 | 原文链接 + 小节名 | 章名 + 小节（页码会漂） | `file:line` |
-| 图 | 原文图 `web` + 自绘 | 书中裁图 `book` + 自绘 | 工程结构图 `code` |
+| 图 | 原文图 `web` + 自绘/主题图 `self`/`ai` | 书中裁图 `book` + 自绘/主题图 `self`/`ai` | 工程结构图 `code` + 主题图 `ai`/`self` |
 | 特有工作 | 元数据、可信度分级、推广信号、时效、OCR | 章节地图、OCR 校对 | 侦察、生命周期六段、模块覆盖 |
 | 共用 | 六类解读知识点、`layer` 分层、引用 ≤80 字、出卡链路 A3–A7 | | |
 
@@ -152,6 +152,7 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 | 事实当已验证 | 解读稿写「经核实」「确实如此」 | 本流程不联网，只能写「原文声称·未核实」 |
 | 引用过长 | 整段抄原文，一张卡 200 字 | 引用 ≤80 字，其余转述 |
 | OCR 当原文 | 长图识别结果被逐字引用 | 标 `status=ocr`，解读稿注明出处为 OCR，引用前对照原图 |
-| 图册化 | 配图 60%、一张图挂 5 张卡 | 回到「不看图说不清」，一图 ≤3 卡 |
-| 自绘图冒充原图 | `image_origin` 缺失、图注写「原图」 | 自绘图图注以「自绘：」开头 |
+| 图册化 | 一张图挂 5 张卡，或配无关装饰图 | 一图 ≤3 卡；每张卡用自己的主题图 |
+| 自绘图/AI 图冒充原图 | `image_origin` 缺失或写错、图注写「原图」 | 自绘图图注以「自绘：」开头，AI 主题图写 `ai` 且图注以「主题图：」开头 |
+| 缺主题配图 | 卡检报 `image_required` | 先挂原文图，其余跑 `card_illustration.py` 补齐（旧专题兼容才加 `--allow-missing-image`） |
 | 时效丢失 | 2023 年的结论写成 timeless 事实 | 卡面写「按 <年份> 的说法」，或标 claim 备注 |

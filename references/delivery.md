@@ -25,11 +25,13 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK" --pe
 
 `point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
 
+默认口径要求**每张卡至少有一张说明当前主题的配图**。现有原文图/自绘/结构图可直接挂在 atoms 上；其余卡在 merge 后或写 atoms 后用 `scripts/card_illustration.py` 补齐（`spec` → 生成 → `attach --require-all`，或离线 `render`），详见 [逐卡主题配图](topic-illustrations.md)。不补图会在 `prepare`/`publish` 的卡检里报 `image_required`。
+
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。
+新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认逐卡强制有图；只有兼容尚未补图的旧专题时才加 `--allow-missing-image`。
 
 ## 逐条语义审核
 
@@ -53,7 +55,7 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 | 同题不同答案、缺图、数字无依据、未审核 | 查看 `review/待处理.md` 和 `pending.json`，其余可交付卡照常出包 |
 | 上一版已合格，本次改稿未通过 | 保留上一版卡和配图，新稿单列待处理 |
 | 仅修复一批卡 | 两次命令同时使用 `--atoms "$OUT/plan/atoms/part-02.json"`，沿用原 point_id，完整包包含此前交付的卡 |
-| 更换配图 | 使用新路径，已有相同引用默认沿用冻结副本 |
+| 更换配图 | 使用新路径，已有相同引用默认沿用冻结副本；重跑 `card_illustration.py` 时默认保留已有图，`--force` 才重画 |
 | 无新增通过项 | 原包保持不变，`published=false`。查看本次 review 文件，旧交付说明对应旧版本 |
 | 来源块 ID 冲突、牌组漂移、身份冲突或包体检失败 | 停止发布，核对原始资料和台账，保持旧成果。不要通过改 GUID 或删除旧卡解决 |
 

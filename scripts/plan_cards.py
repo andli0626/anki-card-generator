@@ -82,8 +82,8 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ```
 - 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
-- `image` 可选：**只有不看图就说不清**的卡才加（界面/布局、流程图、架构图、对比图、报错截图）。从下面的「本批可用配图」挑一张，写绝对路径；`image_caption` 给一句图注，如「列表页未刷新时的渲染路径」。
-- 纯文字能讲清的定义、命令、阈值不配图；配图卡不超过本批的 20%，别把牌组做成图册。
+- `image`：每张卡最终都必须至少有一张「说明当前主题」的配图。优先从下面的「本批可用配图」里挑真正解释主题的原文图（写路径 + `image_caption` + `image_origin`）；没有合适原文图可先留空，本批 atoms 写完后统一跑 `card_illustration.py`（`spec` → 文生图 → `attach`，或没有绘图工具时 `render` 离线主题图）逐卡生成并写回。画面只表现主题，不写答案要点，避免正面剧透。
+- 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。不要再凭感觉跳过配图——`check_cards.py` 默认每卡必查，缺少配图会报 `image_required`。
 
 ## 原文（带 chunk_id、章节、行号）
 
@@ -443,8 +443,9 @@ def cmd_split(args):
                     if c["id"] not in media_chunks[m]:
                         media_chunks[m].append(c["id"])
         if part_media:
-            md += ["## 本批可用配图（按需选用，非必配）", "",
-                   "共 %d 张，全部来自本批原文；不用就忽略。" % len(part_media),
+            md += ["## 本批可用配图（优先选用；每张卡仍须至少一张主题配图）", "",
+                   "共 %d 张，全部来自本批原文；挑真正解释主题的挂卡，其余卡用 card_illustration.py 补主题配图。"
+                   % len(part_media),
                    "格式：`路径` ｜ 像素 ｜ 体积 ｜ 出现在哪些块 ｜ 提示", ""]
             for m in part_media[:60]:
                 meta = image_meta(m)

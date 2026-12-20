@@ -161,6 +161,10 @@ from pathlib import Path
 from unittest.mock import patch
 import zipfile
 import sqlite3
+import base64
+
+PNG_1X1 = base64.b64decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
 
 import anki_import
 import build_apkg
@@ -189,9 +193,14 @@ class DeliveryTests(unittest.TestCase):
                                      loc={}, kind='text', images=[]) for k, t in
                                 [('a', '缓存周期是30秒。'), ('b', '先尝试回忆，再核对原文。')]]}
         delivery.write(self.chunks, self.data)
+        # 逐卡主题配图是默认口径：夹具卡都带上存在的配图与来源。
+        for name in ('card.png', 'card2.png'):
+            (self.root / name).write_bytes(PNG_1X1)
         self.qa = dict(point_id='recall', chunk_id='b', type='qa', front='检索练习的步骤是什么？',
-                       back='<ul><li>先尝试回忆</li><li>再核对原文</li></ul>')
-        self.cloze = dict(point_id='timeout', chunk_id='a', type='cloze', text='缓存周期是{{c1::30秒}}。', extra='按原文设置。')
+                       back='<ul><li>先尝试回忆</li><li>再核对原文</li></ul>',
+                       image='card.png', image_caption='主题图：检索练习', image_origin='ai')
+        self.cloze = dict(point_id='timeout', chunk_id='a', type='cloze', text='缓存周期是{{c1::30秒}}。', extra='按原文设置。',
+                          image='card2.png', image_caption='主题图：缓存周期', image_origin='ai')
         self.args = ['--out', str(self.root), '--deck', '练习', '--category', '练习']
 
     def command(self, action, *flags):
@@ -224,14 +233,14 @@ class DeliveryTests(unittest.TestCase):
         cards = delivery.read(self.cfg)['cards']
         self.assertEqual(cards[0], first)
         self.assertEqual(cards[1]['guid'], genanki.guid_for('练习','cloze',self.cloze['text']))
-        self.assertEqual(verify_apkg.verify(str(self.pkg))['media']['count'], 1)
+        self.assertEqual(verify_apkg.verify(str(self.pkg))['media']['count'], 2)
         before = self.pkg.read_bytes()
         self.assertFalse(self.command('publish')['published'])
         self.assertEqual(before, self.pkg.read_bytes())
         delivery.write(self.atoms, [dict(self.qa, front='如何练习检索？')])
         self.assertEqual(self.accept('--style','cornell')['changes']['updated'], ['recall'])
         self.assertEqual(delivery.read(self.cfg)['cards'][0]['guid'], first['guid'])
-        self.assertEqual(verify_apkg.verify(str(self.pkg))['media']['count'], 1)
+        self.assertEqual(verify_apkg.verify(str(self.pkg))['media']['count'], 2)
         self.assertTrue(all(len(l.split('\t'))==3 for l in (self.root/'delivery/cards.tsv').read_text().splitlines()))
 
     def test_approval_is_bound_to_source_and_card(self):

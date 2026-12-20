@@ -13,6 +13,7 @@ description: 从文档、网页、微信读书、代码或技能工程制作 Ank
 |---|---|---|
 | 文档、网页、公众号 | [文档轨道](references/track-documents.md)、[文章解读](references/article-interpretation.md) | 获取正文和图片，区分原话、转述和个人判断 |
 | 微信读书或书籍 | [书籍轨道](references/track-weread.md)、[书籍解读](references/weread-interpretation.md) | 先用导出文件，按需要做页码校准、章节地图、介绍和插图 |
+| 任何题型补齐主题配图 | [逐卡主题配图](references/topic-illustrations.md) | 原文图优先，再自绘或 `card_illustration.py` 文生图/离线主题图 |
 | 代码或技能工程 | [项目轨道](references/track-projects.md)、[代码](references/code-interpretation.md)、[技能](references/skill-interpretation.md) | 先扫描源码并记录模块、路径、行号。排除输出目录和第三方库 |
 | 续写与维护 | [交付和迁移](references/delivery.md)、[仓库规范](references/repo-mode.md) | 先核对旧包、牌组全名、ID 和身份台账 |
 | 历史五字段代码精讲 | [旧格式](references/track-legacy.md)、[维护](references/track-maintenance.md) | 只在原有五字段工程使用 build_codewalk 和 validate_codewalk，独立维护 |
@@ -37,6 +38,7 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 - 问答卡只问一个问题，背面列 2–4 条能核对的判据。数字、单位、命令、版本和限制条件均回查来源。多个依据用 `chunks` 列出，保留主 `chunk_id`。
 - 填空从原句挖一个 `{{c1::答案}}`，可带提示。题面不露答案，Extra 解释原因。判断题给结论和理由，错误命题写出正确表述。单选题 A–D 各一项并分行，背面写唯一答案和干扰项错因。
 - 代码卡附真实片段、`code_ref` 和逐行注释，只有已核对结果时才填 `code_result`。看图题使用本地图片和图注。`summary` 只填有原文依据的结论。保留分类、来源和解读分层。
+- **逐卡主题配图**：每张卡默认至少一张说明当前主题的配图（`check_cards.py` 默认报 `image_required`）。优先挂原文图（`book`/`web`/`code`），其余用 [逐卡主题配图](references/topic-illustrations.md) 补齐：`card_illustration.py spec` → 文生图 → `attach`（`ai`，图注以「主题图：」开头），没有绘图工具时 `render` 离线画（`self`，图注「自绘：」开头）。正面图不得剧透背面答案。
 - 新专题优先抽看三张不同题型。默认 paper，另有 classic、cornell、code、dark。选择主题不会改变 GUID。题型配比服从材料，禁止为凑数造题。
 
 ## 3. 审核与累计交付
@@ -51,7 +53,7 @@ python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK
 python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-两次命令用相同的参数。文章加 `--profile article --claims ... --quote-source ...`，书籍加 `--profile book`，源码加 `--code-root ... --code-map ...`。按章节拆套时加 `--subdeck chapter`。只有 `published=true` 才表示新包已写入。旧包迁移先读 [迁移说明](references/delivery.md)。不要对台账目录直接执行 merge、append 或手改 gen。
+两次命令用相同的参数。文章加 `--profile article --claims ... --quote-source ...`，书籍加 `--profile book`，源码加 `--code-root ... --code-map ...`。按章节拆套时加 `--subdeck chapter`。默认逐卡检查配图；只有兼容尚未补图的旧专题时才临时加 `--allow-missing-image`。只有 `published=true` 才表示新包已写入。旧包迁移先读 [迁移说明](references/delivery.md)。不要对台账目录直接执行 merge、append 或手改 gen。
 
 ## 4. 验收与交付
 

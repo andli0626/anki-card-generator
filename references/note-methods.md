@@ -101,43 +101,50 @@
 - **日志**：`log.snippet.md` 记一行「YYYY-MM-DD 导入 <文档>，新增 N 张卡、M 条笔记」。
 - 断链为零：`[[目标]]` 必须能对上本次生成的笔记名或已存在的笔记名，否则 `plan_cards.py merge` 报 `broken_links`。
 
-## 十、按需配图（不是每张都配）
+## 十、逐卡主题配图（每张卡至少一张）
 
-**三问决定配不配**：
+**默认口径：每张 Anki 笔记至少有一张说明当前主题的配图。** `check_cards.py` 默认逐卡检查，缺图报硬问题 `image_required`；只有兼容尚未补图的旧专题时才临时加 `--allow-missing-image`。完整流程见 `references/topic-illustrations.md`。
 
-1. 不看图，这张卡还能答得清吗？能 → 不配。
-2. 这张图能不能替代一大段难描述的空间关系（层级、布局、流程、状态）？不能 → 不配。
-3. 图有信息量吗？**解释性结构图可以自绘**（机制流程、概念层级、方案对比、论证链、时间线），
-   装饰插画、AI 生成照片、没有新信息的「示意图」一律不配。
+**选图顺序**：
 
-**配**：界面截图、架构/分层图、流程图、状态迁移图、前后对比图、报错截图、趋势图；以及书籍解读里的主张/论证链/前提假设关系图。
-**不配**：定义、命令、阈值、观点、纯列表；这些用文字更快。
+1. **原文图优先**：`part-XX.md` 的「本批可用配图」、书中裁图（`book`）、网页原文媒体（`web`）、工程结构图（`code`）。界面截图、架构/分层图、流程图、状态迁移图、前后对比图、报错截图、趋势图，以及书籍解读里的主张/论证链/前提假设关系图，能解释主题就挂。
+2. **自绘结构图**：原文没有、但机制/层级/对比/论证链看图更清楚时，用 `concept_diagram.py`（`self`，图注「自绘：」开头）；五种图型 `flow / tree / compare / chain / timeline`。
+3. **逐卡主题图补齐**：其余卡用 `card_illustration.py` 按主题生成——推荐 `spec` 产出逐卡 prompt → 用绘图工具生成到 `items[].out` → `attach` 写回（`image_origin: "ai"`，图注「主题图：」开头）；没有绘图工具时 `render` 用 Pillow 离线画主题概念图（`image_origin: "self"`，图注「自绘：」开头）。
 
-**自绘图**（书里没有图、但「看图才懂」时）：
+**硬规则**：
+
+- **正面不剧透**：问答/判断/选择/代码卡的图渲染在正面，画面与图注只表现主题和概念关系，不能写背面答案、结论或判据要点；填空卡的图显示在答案面，可适度强化答案。
+- **图注写「看什么」**：如「主题图：检索练习——先看中心概念与分支关系」，不要只写「图片」「示意图」。
+- **一图一信息点**：同一张图最多挂 3 张卡且问法不同；超过报 `image_overused`。
+- **不冒充来源**：自绘图写 `self`、AI 主题图写 `ai`；`book` / `code` / `web` 必须真有来源（`--figure-map` / `--web-media-root` 会校验）。AI 图只做主题概念示意，不做装饰插画、不伪造原书插图/真实截图/真人肖像/品牌 logo，也不拿网图冒充原文图。
+- **手机可读**：竖版或 4:3 主题图，宽 ≤1440px（`attach` 会自动缩超宽图）；生成后打开 PNG 复核中文无方框、文字没被裁、关系一眼懂。
 
 ```bash
-# 五种图型：flow / tree / compare / chain / timeline
-python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段.png
+# 逐卡主题图：文生图路线（推荐）
+python3 card_illustration.py spec --cards gen/cards.json
+# 按 figs/illustrations/spec.json 的 items[].prompt 生成图片到 items[].out
+python3 card_illustration.py attach --cards gen/cards.json \
+  --spec figs/illustrations/spec.json --require-all
+# 离线兜底（无绘图工具）
+python3 card_illustration.py render --cards gen/cards.json
+
+# 自绘结构图（五种图型 flow / tree / compare / chain / timeline）
 python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段.png \
   --attach gen/cards.json --cards 3,7 --caption "自绘：四段流程，先看箭头再看第二步输入"
 ```
-
-- 手机优先：竖排、宽 ≤1080px、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；生成后必须打开图复核（中文无方框、字没被裁）。
-- 自绘图图注以「自绘：」开头，卡片写 `image_origin: "self"`，不得冒充原书插图；书中裁图写 `book`，工程结构图写 `code`，网页/公众号原文里的截图写 `web`（媒体来源是文章而不是书，别混用 `book`）。
-- 口径与失败模式见 `references/weread-interpretation.md` 第五节。
 
 写法：
 
 ```json
 {"type": "qa", "front": "这套框架从下到上分几层？",
  "back": "<ul><li>核心层</li><li>基础 UI 层</li></ul>",
- "image": "<原文图绝对路径>", "image_caption": "框架分层示意图：先看四层的上下顺序，再看每层包含什么",
- "image_origin": "book"}
+ "image": "figs/illustrations/layers-框架分层-a1b2c3d4.png",
+ "image_caption": "主题图：框架分层——先看中心概念与分支关系",
+ "image_origin": "ai"}
 ```
 
-- 图注写「看这张图要先看什么」，不要写「图片」「示意图」了事。
-- 同一张图最多挂 3 张卡且问法不同；配图比例目标：技术/教材 20–35%，书籍解读 25–40%（`check_cards.py --profile book` 下限 20%、上限 50%）。
-- 图片只从 `ingest/media/`（原文抽出的图）、`figs/`（书中裁图 / 自绘图）或用户给的图里选，不生成照片、不搜网图。
+- 已有配图且文件存在时 `spec` / `render` 默认保留；需要重画加 `--force`。
+- 口径与失败模式见 `references/topic-illustrations.md` 与 `references/weread-interpretation.md` 第五节。
 
 ## 十一、手机阅读写作规则（AnkiDroid / Anki Mobile 为主场景）
 
@@ -162,7 +169,7 @@ python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段
 | `layer` | `source` / `read` / `mine` | 原文 / 我的转述 / 我的判断 | 缺失是**硬错误**；`read`+`mine` 占比 <15% 报 `layer_ratio_low` |
 | `kpoint` | `claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码 | 知识点类型 | 缺失/非法告警；全篇缺 `claim` 或缺 `premise`/`bound` 报 `kpoint_structure`（摘抄式解读） |
 | `claim` | `plan/claims.json` 的 id | 卡背数字 / 统计 / 引用对应的事实条目 | id 不存在是**硬错误**；卡背有数字却没标报 `claim_unmarked` |
-| `image_origin` | `web` / `self`（`book` / `code` 沿用） | 图片来源 | `web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；`self` 图注以「自绘：」开头 |
+| `image_origin` | `web` / `self` / `ai`（`book` / `code` 沿用） | 图片来源 | 默认逐卡必配有图（`image_required`）；`web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；`self` 图注以「自绘：」开头，`ai` 图注以「主题图：」开头 |
 
 - 文章场景 `image_origin` 写 `web`：媒体来源是文章而不是书，**别混用 `book`**；`--web-media-root $OUT/source/media` 会校验图确实来自原文。
 - 事实清单状态只有 `unverified` / `self_contradict` / `suspect` / `ocr` 四种——**本流程不联网核实，没有「已核实」**；

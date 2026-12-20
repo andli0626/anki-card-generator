@@ -21,7 +21,8 @@ from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 LAYERS = {"source", "read", "mine"}
-IMAGE_ORIGINS = {"book", "self", "code", "web"}
+IMAGE_ORIGINS = {"book", "self", "code", "web", "ai"}
+IMG_TAG_RE = re.compile(r"(?is)<img\b|!\[[^\]]*\]\(")
 QUOTE_MAX = 80
 EVAL_WORDS = ["我认为", "我觉得", "我看", "其实", "应该", "更好", "显然", "我判断"]
 EMPTY_WORDS = ["整体良好", "注意规范", "很重要", "详见原文", "如上所述", "众所周知", "总而言之"]
@@ -253,13 +254,16 @@ def check(argv=None, media_base=None):
     ap.add_argument("--chunks", default=None, help="给了就做 grounding 与覆盖检查")
     ap.add_argument("--max-front", type=int, default=70)
     ap.add_argument("--dup-threshold", type=float, default=0.86)
-    ap.add_argument("--min-image-ratio", type=float, default=0.15,
-                    help="配图卡比例下限，低于则告警（技术/教材类章节建议 0.15–0.40）")
-    ap.add_argument("--max-image-ratio", type=float, default=0.45,
-                    help="配图卡比例上限，高于则告警（超过就成图册）")
+    ap.add_argument("--min-image-ratio", type=float, default=None,
+                    help="配图卡比例下限（默认要求每卡至少一张配图；显式给值可覆盖）")
+    ap.add_argument("--max-image-ratio", type=float, default=None,
+                    help="配图卡比例上限（默认在逐卡必配模式下为 100%%，不限上限）")
+    ap.add_argument("--allow-missing-image", dest="allow_missing_image", action="store_true",
+                    help="兼容旧专题：允许部分卡没有配图（默认每张 Anki 笔记都要求至少一张主题配图）")
     ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
-                    help="tech=技术/教材（15–45%%）；book=书籍解读（20–50%%）；"
-                         "article=文章解读（20–45%%，layer 必填、查知识点类型与事实标注）")
+                    help="tech=技术/教材；book=书籍解读；article=文章解读（layer 必填、"
+                         "查知识点类型与事实标注）。默认逐卡必配图；配合 --allow-missing-image "
+                         "时按旧比例区间告警：tech 15–45%% / book 20–50%% / article 20–45%%")
     ap.add_argument("--quote-source", dest="quote_source", default=None,
                     help="原文路径（md/txt 目录或 chunks.json）：校验卡内引用是否逐字可查")
     ap.add_argument("--claims", default=None,
@@ -277,17 +281,24 @@ def check(argv=None, media_base=None):
                     help="跳过代码示例卡的片段比对（默认开启：code 字段必须能在 code_ref 行区间逐字命中）")
     args = ap.parse_args(argv)
 
-    if args.profile == "book":
-        # 书籍解读：原文图 + 自绘结构图都会配，比例天然更高
-        if args.min_image_ratio == 0.15:
+    require_image = not args.allow_missing_image
+    if args.min_image_ratio is None:
+        if require_image:
+            args.min_image_ratio = 1.0
+        elif args.profile == "book":
+            # 书籍解读：原文图 + 自绘结构图都会配，比例天然更高
             args.min_image_ratio = 0.20
-        if args.max_image_ratio == 0.45:
+        elif args.profile == "article":
+            # 文章解读：原文配图（web）+ 自绘结构图，比例区间 20–45%
+            args.min_image_ratio = 0.20
+        else:
+            args.min_image_ratio = 0.15
+    if args.max_image_ratio is None:
+        if require_image:
+            args.max_image_ratio = 1.0
+        elif args.profile == "book":
             args.max_image_ratio = 0.50
-    elif args.profile == "article":
-        # 文章解读：原文配图（web）+ 自绘结构图，比例区间 20–45%
-        if args.min_image_ratio == 0.15:
-            args.min_image_ratio = 0.20
-        if args.max_image_ratio == 0.45:
+        else:
             args.max_image_ratio = 0.45
     is_article = args.profile == "article"
     web_media_root = os.path.abspath(os.path.expanduser(args.web_media_root)) if args.web_media_root else None
@@ -402,6 +413,7 @@ def check(argv=None, media_base=None):
     quote_cards = 0
     image_origins = {}
     image_use = {}
+    image_missing = []
     kpoints = {}
     layer_counts = {}
     claim_refs = set()
@@ -544,7 +556,10 @@ def check(argv=None, media_base=None):
                                     break
 
         img = c.get("image")
-        if typ == "img" and not img and "<img" not in c.get("front", ""):
+        inline_img = bool(IMG_TAG_RE.search("\n".join(
+            str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
+        has_image = bool(img) or inline_img
+        if typ == "img" and not has_image:
             bad("image_missing", kid, "看图题缺图")
         if img:
             image_use.setdefault(os.path.normpath(img), []).append(kid)
@@ -558,6 +573,7 @@ def check(argv=None, media_base=None):
             if not any(os.path.isfile(x) for x in cands):
                 bad("image_missing", kid, "配图找不到：%s（已查 %s）"
                     % (img, "、".join(os.path.dirname(x) or "." for x in cands[:2])))
+        if has_image:
             if not c.get("image_caption"):
                 warn("image_no_caption", kid, "配图卡建议写 image_caption（图注）")
             origin = c.get("image_origin")
@@ -571,11 +587,11 @@ def check(argv=None, media_base=None):
                     warn("image_origin_mismatch", kid,
                          "自绘图图注要以「自绘：」开头，别让读者以为它来自原书")
             elif origin == "book" and figure_names:
-                if os.path.basename(img) not in figure_names:
+                if os.path.basename(img or "") not in figure_names:
                     warn("image_not_in_figure_map", kid,
                          "image_origin=book 但 figure-map.json 里没有这张图：%s" % img)
             elif origin == "web" and web_media_root:
-                base_name = os.path.basename(img)
+                base_name = os.path.basename(img or "")
                 # ingest 会把媒体改名为「文档key-原名」，所以除了全名相等，
                 # 还接受「原文名是 basename 的后缀」（如 …-03.jpg ← 03.jpg）
                 try:
@@ -587,9 +603,18 @@ def check(argv=None, media_base=None):
                     warn("image_origin_web_missing", kid,
                          "image_origin=web 但原文媒体目录里没有这张图：%s（已查 %s）"
                          % (img, web_media_root))
+            elif not origin:
+                warn("image_origin_missing", kid,
+                     "配图建议标 image_origin（ai/self/book/code/web），避免来源混淆")
         else:
             if c.get("image_origin"):
                 warn("image_origin_without_image", kid, "写了 image_origin 却没有 image")
+            if require_image:
+                image_missing.append(kid)
+                bad("image_required", kid,
+                    "每张 Anki 笔记至少需要一张主题配图：跑 "
+                    "`card_illustration.py render`（离线）或 `spec` → 文生图 → `attach`；"
+                    "旧专题排查可临时加 --allow-missing-image")
 
         if typ == "cloze":
             text = c.get("text") or ""
@@ -811,16 +836,18 @@ def check(argv=None, media_base=None):
     result["kpoints"] = kpoints
     result["layers"] = layer_counts
     result["claims"] = claims_result
-    # 配图比例：太低说明把原文里的流程图/表格/代码块漏挂了；太高就是图册
-    img_cards = sum(1 for c in cards if c.get("image"))
+    # 配图比例：默认逐卡必配（min=max=1.0）；兼容旧专题或显式给比例时才按区间告警
+    img_cards = sum(1 for c in cards if c.get("image") or IMG_TAG_RE.search(
+        "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
     img_ratio = round(img_cards / max(1, len(cards)), 3)
     result["image"] = {"cards": img_cards, "total": len(cards), "ratio": img_ratio,
-                       "min": args.min_image_ratio, "max": args.max_image_ratio}
+                       "min": args.min_image_ratio, "max": args.max_image_ratio,
+                       "required": require_image, "missing": image_missing}
     if cards and img_ratio > args.max_image_ratio:
         warn("image_too_many", "%d/%d" % (img_cards, len(cards)),
              "配图卡 %.1f%% 超过上限 %.0f%%，除非原文以图为主，否则按需再砍" % (
                  img_ratio * 100, args.max_image_ratio * 100))
-    if len(cards) >= 10 and img_ratio < args.min_image_ratio:
+    if not require_image and len(cards) >= 10 and img_ratio < args.min_image_ratio:
         warn("image_too_few", "%d/%d" % (img_cards, len(cards)),
              "配图卡仅 %.1f%%，低于建议下限 %.0f%%：技术/教材章节的流程图、架构图、"
              "表格、代码块应挂到对应卡（见 weread_figures.py）" % (

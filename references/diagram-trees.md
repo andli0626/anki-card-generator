@@ -16,7 +16,7 @@
 | 请求链路、采集链路的阶段划分 | 原文已有清晰截图/官方图（直接用原图） |
 | 系统子系统/功能地图 | 需要精确数值、却用图形示意代替表格 |
 
-判断口径：**「不看图说不清、看了图一眼记住」才画**；画出来只是把文字搬到框里的，不画。
+画图选择口径：**「不看图说不清、看了图一眼记住」才画**；画出来只是把文字搬到框里的，不画，改用 `card_illustration.py` 的主题图完成每卡配图要求。
 
 ---
 
@@ -76,7 +76,7 @@ python3 scripts/tree_diagram.py --spec tree.json --out img/02-war-tree.png
 | `--mermaid` | 额外输出 `.mmd`，可直接贴进 Markdown/文档 |
 | `--attach cards.json --image img/x.png --cards 3,7 --caption "…"` | 把图挂到指定卡（1-based 卡号） |
 
-`--attach` 只改指定卡的 `image`/`image_caption`（可选 `--group`），不动其它字段，并回打印 `image_ratio`，方便确认配图比例没有超标。
+`--attach` 只改指定卡的 `image`/`image_caption`（可选 `--group`），不动其它字段，并回打印 `image_ratio`（兼容旧专题时参考，默认逐卡必配不限上限）。
 
 ---
 
@@ -120,4 +120,4 @@ python3 scripts/build_apkg.py --cards "$OUT/cards.json" --out "$OUT/<牌组>.apk
 python3 scripts/verify_apkg.py --apkg "$OUT/<牌组>.apkg" --expect-cards <张数> --deck "<牌组名>"
 ```
 
-要点：结构图属于「按需配图」的一种，同样受 **单图最多 3 张卡**、**整体配图比例 15–45%（目标 20–35%）** 约束；工程类笔记建议 2–3 张结构图（总览 / 内部 / 包结构），正好覆盖 20% 左右。
+要点：结构图是「逐卡主题配图」的一种：**单图最多 3 张卡**；工程类笔记建议 2–3 张结构图（总览 / 内部 / 包结构），其余卡用 `card_illustration.py` 补主题图（缺图报 `image_required`，见 `references/topic-illustrations.md`）。
