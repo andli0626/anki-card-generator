@@ -194,9 +194,14 @@ def merge(args, root, stage, old, chunks):
             argv.extend(["--" + opt.replace('_', '-'), getattr(args, opt)])
     if getattr(args, "require_all_images", False):
         argv.append("--require-all-images")
-    if getattr(args, "allow_no_self_image", False):
-        argv.append("--allow-no-self-image")
-    original = unique(old.get("cards", []), "point_id")
+    old_cards = old.get("cards", [])
+    # 累计交付/重导：历史账本里已有 AI 专题总结图时，本批只新增其它卡不重报缺专题图
+    inherited_topic = any(c.get("image") and c.get("image_origin") == "ai"
+                          and c.get("image_scope") == "topic" for c in old_cards)
+    if (getattr(args, "allow_no_topic_image", False) or getattr(args, "allow_no_self_image", False)
+            or inherited_topic):
+        argv.append("--allow-no-topic-image")
+    original = unique(old_cards, "point_id")
     # 对明确沿用的图片检查已冻结的副本，原始资料可能已经移动。
     check_cfg = dict(cfg, cards=[])
     for card in cfg["cards"]:
@@ -249,7 +254,7 @@ def review(args, root, stage, old, history, cfg, report, sources):
                 why.append("历史题型、牌组或 GUID 冲突，请核对身份")
             c["guid"] = prev["guid"]
             if prev.get("image") and not c.get("image"):
-                for k in ("image", "image_caption", "image_origin"):
+                for k in ("image", "image_caption", "image_origin", "image_scope"):
                     if k in prev:
                         c[k] = prev[k]
         try:
@@ -474,8 +479,10 @@ def main(argv=None):
                              "默认按需配图，不强制每张卡有图")
     parser.add_argument("--allow-missing-image", dest="allow_missing_image", action="store_true",
                         help="旧命令兼容参数：默认已按需配图，此参数保留但无额外作用")
-    parser.add_argument("--allow-no-self-image", dest="allow_no_self_image", action="store_true",
-                        help="旧专题兼容：允许没有自绘配图（默认每个专题至少需要一条带自绘配图的笔记）")
+    parser.add_argument("--allow-no-topic-image", "--allow-no-self-image",
+                        dest="allow_no_topic_image", action="store_true",
+                        help="旧专题兼容：允许没有 AI 专题总结图（默认每个专题至少需要一条带 AI "
+                             "专题总结图的笔记）；--allow-no-self-image 为同义别名")
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)

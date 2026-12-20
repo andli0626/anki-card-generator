@@ -29,7 +29,7 @@
 | 结构图/代码图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
 | 结构图太宽/太高，手机看不清 | 节点过多或层深 + 横向布局 | 降 `--depth`、拆成 2–3 张（总览/内部/包结构）、或 `--rankdir TB`；节点 >25 一律拆 |
 | 一张结构图挂了 5 张卡 | 图册化，不是记忆卡 | 一图最多 3 卡且问法不同（分几组/这层放什么/改动落哪）；超了就把图拆细 |
-| 卡检报 `self_illustration_required` | 默认按需配图，但每个专题至少 1 条自绘配图 | 选 1 张适合图解的卡跑 `card_illustration.py render --point-id <id>`（或加 `concept_diagram.py` 自绘结构图）；旧专题兼容可加 `--allow-no-self-image` |
+| 卡检报 `topic_illustration_required` | 每次专题至少 1 条笔记要带 AI 专题总结图（`image_origin=ai` + `image_scope=topic` + 图注「专题图：」开头） | 跑 `card_illustration.py topic --cards OUT/gen/cards.json` → 用 AI 绘图工具按 `topic-prompt.md` 出图 → `attach --spec .../topic-spec.json`；旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名） |
 | 卡检报配图比例过高／过低 | 默认按需配图时仍按 `--profile` 给建议区间告警 | 按 `image.ratio` 与建议区间（tech 15–45% / book 20–50% / article 20–45%）检查；只补真正需要图解的卡，不要为凑比例加图 |
 | 卡检报 `image_required` | 只有显式开启 `--require-all-images` 才报 | 专题确实要求每张卡都有图时再补齐，否则去掉 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容 |
 | 同内容出现两张 | 更换了 `front` 文案 | 稳定 guid 依赖 `front`，改写文案即视为新卡 |
@@ -80,7 +80,7 @@
 | 技术站抓下来的 md 里出现 `## public void start()`、`## 序号 方法描述` 这类脏标题 | `--promote-candidates` 只按「短句 + 后接长段」判形状，代码行与表头形状相同 | 已修（1.2.4）：候选过滤新增字符集拦截（括号、尖括号、等号、分号、箭头、竖线）、代码关键字开头、表头词 + 空格；仍有残留就剥掉 `##` 只留 H1，页级溯源足够 |
 | 重出包导入后卡片翻倍 | guid 基准被从「原始 front」改成「包装后的 HTML front」 | guid 固定用原始 `front`（cloze 用原始 `text`）；迁移历史包时把旧 apkg 的 guid 写进 `cards.json` 的 `guid` 字段 |
 | 问题/答案仍然居中、①②③ 挤成一段 | 旧模板 CSS 写死 `text-align:center`；答案用分号连写不换行 | 已修：`styles/_align.css` 强制左对齐（`!important`）+ `card_format.normalize_answer()` 编号逐行；重出包即生效 |
-| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5：`weread_figures.py --detect` 找书中图 + `concept_diagram.py` 自绘结构图；其余需要图解的卡按需用 `card_illustration.py --point-id` 补，专题至少保留 1 条自绘配图 |
+| 章节笔记一张配图都没有 | 只把整屏截图嵌进 Markdown，没裁图挂卡 | 走 C3.5：`weread_figures.py --detect` 找书中图 + `concept_diagram.py` 自绘结构图；其余需要图解的卡按需用 `card_illustration.py spec --point-id` 补；专题必做的 AI 专题总结图另用 `card_illustration.py topic` 生成 |
 | 页码复核「看着都对」，其实进了错章 | 旧版把底部条里任何数字都算命中，页脚年份/图注数字会假通过 | 已修：左页码只认左半页、右页码只认右半页，或整屏出现成对 `N/N+1`；出现别的页码对记 `mismatch_pairs`；要阻断加 `--strict` |
 | 重跑一次裁图，自绘图/结构图全没了 | 旧版 `--apply` 会清空所有已有 `image` | 已修：默认保留 + 写 `cards.pre-figures.json` 备份；整批替换要显式 `--replace` |
 | 自绘图在手机上看不清、字被挤成一团 | 横版、节点过多、字号太小 | `concept_diagram.py` 默认竖排、宽 ≤1080px、节点 ≤12、标题 ≤14 字；超限会告警，按提示拆图 |

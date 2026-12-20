@@ -77,3 +77,10 @@
 - 根因：配图被当成可选装饰而不是每卡必需；prompt 若直接吃整张卡（含 back/extra）会泄题；生成链路没有确定性落盘与校验。
 - 规则：默认每卡至少一张主题图，`check_cards.py` 报 `image_required`，旧专题用 `--allow-missing-image`；非填空卡的 prompt/离线图只取主题信息，不引用 `back/extra/summary`；提供 Pillow 离线 `render` 兜底，文生图走 `spec → 生成 → attach --require-all`，写回前校验/缩宽/备份。
 - 已固化为检查：`tests/code/test_card_illustration.py` 覆盖不剧透、离线渲染、attach 缺失/坏图/缩宽、保留已有图与 `image_required`；`tests/smoke/run_smoke.py` 断言包内每卡一张图。
+
+## 2026-12-20 · 专题必做图只认 AI 绘制的专题总结图
+
+- 现象：v1.12.1 把必做项定为「至少 1 条自绘配图」，用户实际要的是「至少 1 条由 AI 绘制、能让学习者一眼看懂整个专题是什么的专题总结图」；旧口径下只认 `image_origin=self`，AI 专题总览图反而过不了卡检。
+- 根因：把「兜底自绘」当成必做项，缺少专题级图片作用域（`image_scope=topic`）和汇总全套笔记的 prompt 取材流程，逐卡主题图 prompt 只看单张卡。
+- 规则：每次生成 Anki 笔记至少 1 条笔记带 AI 专题总结图（`image_origin=ai` + `image_scope=topic` + 图注「专题图：」开头），卡检缺图报 `topic_illustration_required`；载体复用已有笔记不新建总览卡；prompt 只取专题级主题信息（专题名/板块/概念/标题短句，填空保留挖空），不读 `back`/`extra`/`summary` 不剧透答案；旧口径 `--allow-no-self-image` 保留为兼容别名，离线自绘降为单卡按需兜底。
+- 已固化为检查：`tests/code/test_card_illustration.py` 覆盖专题 prompt 不剧透、载体选择/替换、`topic` → 出图 → `attach` 写回 4 字段与卡检放行/告警；`tests/code/test_page_evidence.py` 核对 `image_scope` 累计交付保留；`tests/smoke/run_smoke.py` 断言冒烟包内 1 张 AI 专题总结图。

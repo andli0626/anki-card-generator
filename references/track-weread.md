@@ -140,7 +140,7 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页·公众号原文配图）/ `ai`（文生图主题图）；自绘图图注以「自绘：」开头，AI 图注以「主题图：」开头，都不得冒充原书插图。
 - 口径与失败模式见 `references/weread-interpretation.md`。
 
-**③ 按需补主题图——不要求每卡都有图，但至少 1 条自绘**
+**③ AI 专题总结图（每次必做）+ 按需补单卡主题图**
 
 书中裁图与自绘结构图只覆盖一部分卡，其余真正需要图解的卡用 `card_illustration.py --point-id` 补主题图（`references/topic-illustrations.md`）：
 
@@ -164,7 +164,7 @@ python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.j
 - 全书一页：一句话主张、作者在反对什么、三条主线、论证骨架（前提/结论/最脆一环）、我的反驳；
 - 每章一篇：主线句、3–8 条关键命题、≤3 段原文摘录、图解、我的批注、本章判据表；
 - 六类解读知识点（主张 / 论证链 / 概念 / 案例 / 前提假设 / 边界反例）与问法见 `references/weread-interpretation.md`；
-- 每章至少 1 张图（书中裁图或自绘）；按需主题配图口径不要求每张卡都有图，但每个专题至少 1 条自绘配图（旧专题兼容才加 `--allow-no-self-image`）。
+- 每次专题必须有 1 张 AI 专题总结图（`card_illustration.py topic` → 文生图 → `attach`，`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头，旧专题兼容才加 `--allow-no-topic-image`）；其余按需，每章可至少 1 张图（书中裁图或自绘），但不要求每张卡都有图。
 
 出卡时：
 
@@ -174,5 +174,5 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards "$OUT/gen/cards.json" \
   --quote-source "$OUT/source"
 ```
 
-- `--profile book`：默认按需配图，按比例下限 20%、上限 50% 给建议告警，并要求至少 1 条自绘配图（缺自绘 `self_illustration_required`）；旧专题兼容可加 `--allow-no-self-image`。`--quote-source` 校验卡内引用逐字可查（`quote_not_verbatim` / `quote_too_long`）；`image_origin` 与 `figure-map.json` 交叉校验。
+- `--profile book`：默认要求至少 1 条 AI 专题总结图（缺专题图 `topic_illustration_required`）；其余按需配图，按比例下限 20%、上限 50% 给建议告警；旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）。`--quote-source` 校验卡内引用逐字可查（`quote_not_verbatim` / `quote_too_long`）；`image_origin` 与 `figure-map.json` 交叉校验。
 - A1–A7、guid 规则、子牌组策略完全不变。

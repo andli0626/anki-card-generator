@@ -82,7 +82,7 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ```
 - 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
-- `image`：按需配图，不是每张卡都必须有图。只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从下面的「本批可用配图」里挑真正解释主题的原文图（写路径 + `image_caption` + `image_origin`）；需要补图的卡在本批 atoms 写完后跑 `card_illustration.py`（`spec` → 文生图 → `attach`，或没有绘图工具时 `render`）写回。每个专题至少要有 1 张自绘配图（`image_origin=self`，图注以「自绘：」开头），可用 `card_illustration.py render --point-id <id>` 为选中的一张卡生成，或增加 `concept_diagram.py` 自绘结构图。画面只表现主题，不写答案要点，避免正面剧透。
+- `image`：专题总结图每次必做（AI 绘制）+ 其余配图按需。每次生成 Anki 笔记至少要有 1 条笔记带 AI 专题总结图：在本批 atoms 写完后跑 `card_illustration.py topic --atoms ...`（或 `--cards OUT/gen/cards.json`）生成 `figs/illustrations/topic-prompt.md`，用 AI 绘图工具按 prompt 生成图片保存到 `topic-spec.json` 的 out 路径，再 `card_illustration.py attach --spec figs/illustrations/topic-spec.json` 写回（自动写 `image_origin=ai`、`image_scope=topic`、图注「专题图：」开头），由 `check_cards.py` 的 `topic_illustration_required` 把关。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从下面的「本批可用配图」里挑真正解释主题的原文图（写路径 + `image_caption` + `image_origin`）；需要补单卡主题图的卡跑 `card_illustration.py`（`spec` → 文生图 → `attach`，或没有绘图工具时 `render` 作离线兜底）。画面只表现主题，不写答案要点，避免正面剧透。
 - 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。`check_cards.py` 默认按需校验：给出配图就查文件、来源和图注，并按 `--profile` 给比例建议告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`。
 
 ## 原文（带 chunk_id、章节、行号）
@@ -443,8 +443,8 @@ def cmd_split(args):
                     if c["id"] not in media_chunks[m]:
                         media_chunks[m].append(c["id"])
         if part_media:
-            md += ["## 本批可用配图（按需选用；不要求每卡有图，但专题至少 1 条自绘）", "",
-                   "共 %d 张，全部来自本批原文；只挑真正解释主题的挂卡，确需补图的卡用 card_illustration.py --point-id 生成（AI 或离线自绘），至少留 1 条自绘配图。"
+            md += ["## 本批可用配图（按需选用；不要求每卡有图，但专题必须 1 条 AI 专题总结图）", "",
+                   "共 %d 张，全部来自本批原文；只挑真正解释主题的挂卡。专题总结图每次必做：用 card_illustration.py topic 生成任务 → AI 绘图工具出图 → attach 写回；确需补图的卡再用 card_illustration.py spec --point-id 按需生成（离线 render 仅作单卡兜底）。"
                    % len(part_media),
                    "格式：`路径` ｜ 像素 ｜ 体积 ｜ 出现在哪些块 ｜ 提示", ""]
             for m in part_media[:60]:
@@ -588,7 +588,7 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
     # 解读层字段：原文/转述/我的判断分层、知识点类型、事实条目 id、图片来源。
     # 代码示例卡：code=真实片段、code_ref=file:start-end、code_notes=逐行注释、code_lang=语言。
     # 有才写——不带这些字段的旧 atoms 产出的 cards.json 与改动前逐字段一致。
-    for key in ("layer", "kpoint", "claim", "image_origin",
+    for key in ("layer", "kpoint", "claim", "image_origin", "image_scope",
                 "code", "code_lang", "code_ref", "code_notes", "guid", "point_id", "code_result"):
         val = a.get(key)
         if val or (key == "code_result" and val is not None):

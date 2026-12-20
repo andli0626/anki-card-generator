@@ -22,6 +22,7 @@ from difflib import SequenceMatcher
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 LAYERS = {"source", "read", "mine"}
 IMAGE_ORIGINS = {"book", "self", "code", "web", "ai"}
+IMAGE_SCOPES = {"card", "topic"}
 IMG_TAG_RE = re.compile(r"(?is)<img\b|!\[[^\]]*\]\(")
 QUOTE_MAX = 80
 EVAL_WORDS = ["我认为", "我觉得", "我看", "其实", "应该", "更好", "显然", "我判断"]
@@ -263,8 +264,11 @@ def check(argv=None, media_base=None):
                          "默认按需配图，不强制每张卡都有图")
     ap.add_argument("--allow-missing-image", dest="allow_missing_image", action="store_true",
                     help="旧命令兼容参数：默认已按需配图、允许部分卡没有配图，此参数保留但无额外作用")
-    ap.add_argument("--allow-no-self-image", dest="allow_no_self_image", action="store_true",
-                    help="旧专题兼容：允许没有自绘配图（默认每个专题至少需要一条带自绘配图的笔记）")
+    ap.add_argument("--allow-no-topic-image", "--allow-no-self-image",
+                    dest="allow_no_topic_image", action="store_true",
+                    help="旧专题兼容：允许没有 AI 专题总结图（默认每个专题至少需要一条带 AI "
+                         "专题总结图的笔记：image_origin=ai + image_scope=topic + 图注「专题图：」开头）；"
+                         "--allow-no-self-image 为同义别名")
     ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
                     help="tech=技术/教材；book=书籍解读；article=文章解读（layer 必填、"
                          "查知识点类型与事实标注）。默认按需配图，按建议比例区间告警："
@@ -612,6 +616,21 @@ def check(argv=None, media_base=None):
             elif not origin:
                 warn("image_origin_missing", kid,
                      "配图建议标 image_origin（ai/self/book/code/web），避免来源混淆")
+            scope = c.get("image_scope")
+            if scope and scope not in IMAGE_SCOPES:
+                warn("image_scope_invalid", kid,
+                     "image_scope=%s 不在 card/topic（普通配图可留空或写 card，专题总结图写 topic）" % scope)
+            caption = str(c.get("image_caption") or "")
+            if scope == "topic":
+                if origin != "ai":
+                    warn("topic_image_origin_mismatch", kid,
+                         "image_scope=topic 的专题总结图必须由 AI 绘制（image_origin=ai），当前为 %s" % (origin or "空"))
+                if not caption.startswith("专题图"):
+                    warn("topic_image_caption_mismatch", kid,
+                         "专题总结图图注要以「专题图：」开头，便于一眼识别整套笔记的总览图")
+            elif origin == "ai" and not caption.startswith("主题图"):
+                warn("image_origin_mismatch", kid,
+                     "AI 主题图图注要以「主题图：」开头（专题总结图请用 image_scope=topic 且图注以「专题图：」开头）")
         else:
             if c.get("image_origin"):
                 warn("image_origin_without_image", kid, "写了 image_origin 却没有 image")
@@ -828,17 +847,24 @@ def check(argv=None, media_base=None):
             warn("layer_ratio_low", "-",
                  "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
 
-    # 配图统计：默认按需配图，但每个专题至少保留一条自绘配图（image_origin=self）
+    # 配图统计：其余按需，但每次生成 Anki 笔记至少有一条带 AI 专题总结图
+    # （image_origin=ai + image_scope=topic + 图注「专题图：」开头）
     def _has_image(c):
         return bool(c.get("image")) or bool(IMG_TAG_RE.search(
             "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
     img_cards = sum(1 for c in cards if _has_image(c))
     self_cards = sum(1 for c in cards if _has_image(c) and c.get("image_origin") == "self")
-    if cards and not args.allow_no_self_image and self_cards < 1:
-        bad("self_illustration_required", "-",
-            "每个专题至少需要一条带自绘配图的笔记（image_origin=self，图注以「自绘：」开头）："
-            "可用 `card_illustration.py render --cards ... --point-id <id>` 为一张适合图解的卡生成自绘图，"
-            "或用 `concept_diagram.py` 自绘结构图；旧专题兼容可加 --allow-no-self-image")
+    topic_cards = sum(1 for c in cards if _has_image(c)
+                      and c.get("image_origin") == "ai" and c.get("image_scope") == "topic")
+    topic_required = not args.allow_no_topic_image
+    if cards and topic_required and topic_cards < 1:
+        bad("topic_illustration_required", "-",
+            "每次生成 Anki 笔记至少要有一条笔记带 AI 绘制的专题总结图"
+            "（image_origin=ai、image_scope=topic、图注以「专题图：」开头）："
+            "先跑 `card_illustration.py topic --cards OUT/gen/cards.json`（或 --atoms ...），"
+            "按 figs/illustrations/topic-prompt.md 用 AI 绘图工具生成图片保存到 topic-spec.json 的 out 路径，"
+            "再 `card_illustration.py attach --cards ... --spec figs/illustrations/topic-spec.json` 写回；"
+            "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
@@ -859,7 +885,8 @@ def check(argv=None, media_base=None):
     result["image"] = {"cards": img_cards, "total": len(cards), "ratio": img_ratio,
                        "min": args.min_image_ratio, "max": args.max_image_ratio,
                        "required": require_image, "missing": image_missing,
-                       "self": self_cards, "self_required": not args.allow_no_self_image}
+                       "self": self_cards, "topic": topic_cards,
+                       "topic_required": topic_required}
     if cards and img_ratio > args.max_image_ratio:
         warn("image_too_many", "%d/%d" % (img_cards, len(cards)),
              "配图卡 %.1f%% 超过建议上限 %.0f%%，除非原文以图为主，否则只保留真正帮助理解的图" % (

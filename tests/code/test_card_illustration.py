@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""按需主题配图（card_illustration.py）与卡检口径的回归测试。
+"""AI 专题总结图 + 按需主题配图（card_illustration.py）与卡检口径的回归测试。
 
 覆盖：
+  - 专题总结图 prompt 汇总全专题（专题名/板块/概念/标题短句），绝不引用 back/extra/答案
+  - topic 命令：默认选第一条无配图的载体卡、--point-id 指定、已有专题图保留 --force 重生成
+  - topic-spec → 文生图 → attach 写回 image_scope=topic、image_origin=ai、图注「专题图：」
   - spec/prompt 只用主题信息，qa 配图不引用 back 答案（不剧透）
-  - 离线 render 写回 image/image_caption/image_origin、备份、PNG 可读
+  - 离线 render 写回 image/image_caption/image_origin、备份、PNG 可读（单卡按需兜底）
   - 按 point_id 只给选中的卡配图（不强迫每张卡都有图）
   - spec → 文生图 → attach：缺失 --require-all 退出 1、坏图拒绝、超宽缩放
   - 已有配图默认保留，--force 才重生成任务
   - atoms 标准布局的图片相对路径
-  - check_cards 默认按需配图 + 每个专题至少一条自绘配图（image_origin=self）
-  - --require-all-images 显式逐卡必配；--allow-no-self-image 兼容旧专题
+  - check_cards 默认要求至少一条 AI 专题总结图（image_origin=ai + image_scope=topic）；
+    --allow-no-topic-image 兼容旧专题，--allow-no-self-image 为同义别名
+  - --require-all-images 显式逐卡必配；image_scope / 图注前缀的告警
 
 运行：
   python3 -m unittest discover -s tests -p "test_*.py"
@@ -93,6 +97,28 @@ class IllustrationPromptTests(unittest.TestCase):
     def test_caption_prefix_by_origin(self):
         self.assertTrue(ci.build_caption("检索练习", "ai").startswith("主题图："))
         self.assertTrue(ci.build_caption("检索练习", "self").startswith("自绘："))
+        self.assertTrue(ci.build_topic_caption("高效学习专题").startswith("专题图："))
+
+    def test_topic_prompt_summarizes_whole_topic_without_answers(self):
+        cards = [
+            make_card(concept="检索练习", category="学习方法",
+                      back="<ul><li>SECRET_ALPHA 先尝试回忆</li><li>SECRET_BETA 再核对原文</li></ul>"),
+            make_cloze(text="缓存周期是{{c1::30秒}}。", extra="SECRET_EXTRA 按原文设置。",
+                       category="缓存"),
+            make_card(kid="K-0003", point_id="judge-1", type="judge", category="独立判断",
+                      front="复述等于抄写。", back="答案：错误<br>SECRET_REASON 复述不等于理解"),
+        ]
+        profile = ci.topic_profile("高效学习专题", [{"record": c} for c in cards])
+        self.assertEqual(profile["total"], 3)
+        prompt = ci.build_topic_prompt(profile, 1200, 900)
+        self.assertIn("专题总结图", prompt)
+        self.assertIn("高效学习专题", prompt)
+        for word in ("学习方法", "缓存", "独立判断", "检索练习"):
+            self.assertIn(word, prompt)
+        # 背面/额外答案、填空答案、判据都不能进 prompt
+        for secret in ("SECRET", "30秒", "先尝试回忆", "核对原文", "复述不等于理解"):
+            self.assertNotIn(secret, prompt)
+        self.assertIn("【…】", prompt)
 
 
 class IllustrationCommandTests(unittest.TestCase):
@@ -150,12 +176,17 @@ class IllustrationCommandTests(unittest.TestCase):
         self.assertTrue(backup.is_file())
 
         checked = self.run_check()
-        self.assertTrue(checked["ok"], checked["problems"])
+        self.assertFalse(checked["ok"])
+        self.assertIn("topic_illustration_required", {p["code"] for p in checked["problems"]})
         self.assertFalse(checked["image"]["required"])
         self.assertEqual(checked["image"]["self"], 2)
-        self.assertTrue(checked["image"]["self_required"])
+        self.assertEqual(checked["image"]["topic"], 0)
+        self.assertTrue(checked["image"]["topic_required"])
         self.assertEqual(checked["image"]["ratio"], 1.0)
         self.assertIn("image_too_many", {w["code"] for w in checked["warnings"]})
+        legacy = self.run_check("--allow-no-topic-image")
+        self.assertTrue(legacy["ok"], legacy["problems"])
+        self.assertFalse(legacy["image"]["topic_required"])
 
         again = self.run_ci(["render", "--cards", str(self.cards_path),
                              "--out-dir", str(self.out_dir)])
@@ -173,10 +204,12 @@ class IllustrationCommandTests(unittest.TestCase):
         self.assertTrue(cards[0]["image_caption"].startswith("自绘："))
         self.assertFalse(cards[1].get("image"))
         checked = self.run_check()
-        self.assertTrue(checked["ok"], checked["problems"])
-        self.assertFalse(checked["image"]["required"])
+        self.assertFalse(checked["ok"])
+        self.assertIn("topic_illustration_required", {p["code"] for p in checked["problems"]})
         self.assertEqual(checked["image"]["self"], 1)
+        self.assertEqual(checked["image"]["topic"], 0)
         self.assertEqual(checked["image"]["ratio"], 0.5)
+        self.assertTrue(self.run_check("--allow-no-topic-image")["ok"])
 
     @unittest.skipUnless(ci._pil(), "需要 Pillow 才能生成测试图片并验证缩放")
     def test_spec_attach_require_all_invalid_and_shrink(self):
@@ -227,15 +260,18 @@ class IllustrationCommandTests(unittest.TestCase):
             self.assertTrue(card["image"].startswith("figs/illustrations/"))
             self.assertTrue((self.tmp / card["image"]).is_file())
             self.assertEqual(card["image_origin"], "ai")
+            self.assertEqual(card["image_scope"], "card")
             self.assertTrue(card["image_caption"].startswith("主题图："))
         manifest = json.loads(Path(attached["manifest"]).read_text(encoding="utf-8"))
         self.assertEqual(len(manifest["images"]), 2)
         backup = Path(str(self.cards_path) + ".before-illustration.json")
         self.assertTrue(backup.is_file())
-        # 全是 AI 图时，默认卡检要求至少有一条自绘配图
+        # 普通 AI 主题图（image_scope=card）不能代替 AI 专题总结图
         checked = self.run_check()
         self.assertFalse(checked["ok"])
-        self.assertIn("self_illustration_required", {p["code"] for p in checked["problems"]})
+        self.assertIn("topic_illustration_required", {p["code"] for p in checked["problems"]})
+        self.assertEqual(checked["image"]["topic"], 0)
+        self.assertTrue(self.run_check("--allow-no-topic-image")["ok"])
         self.assertTrue(self.run_check("--allow-no-self-image")["ok"])
 
         # 已有配图且文件存在：spec 默认保留，--force 才重生成
@@ -245,6 +281,101 @@ class IllustrationCommandTests(unittest.TestCase):
         forced = self.run_ci(["spec", "--cards", str(self.cards_path),
                               "--out-dir", str(self.out_dir), "--force"])
         self.assertEqual((forced["need"], forced["keep"]), (2, 0))
+
+    def test_topic_command_anchor_attach_and_check(self):
+        (self.tmp / "figs" / "illustrations").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "figs" / "illustrations" / "web.png").write_bytes(PNG_1X1)
+        self.write_cards([
+            make_card(image="figs/illustrations/web.png", image_caption="原文图",
+                      image_origin="web"),
+            make_cloze(concept="缓存周期"),
+        ])
+        res = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题"])
+        self.assertEqual(res["topic"], "高效学习专题")
+        self.assertEqual(res["anchor"]["kid"], "K-0002")  # 默认选第一条尚无配图的笔记
+        self.assertEqual(res["status"], "need")
+        spec_path = Path(res["spec"])
+        self.assertTrue(spec_path.is_file())
+        self.assertTrue(Path(res["prompt_md"]).is_file())
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        self.assertEqual(spec["scope"], "topic")
+        item = spec["items"][0]
+        self.assertEqual(item["scope"], "topic")
+        self.assertEqual(item["origin"], "ai")
+        self.assertEqual(item["kid"], "K-0002")
+        self.assertTrue(item["caption"].startswith("专题图："))
+        self.assertTrue(item["out"].endswith(".png"))
+        prompt_md = Path(res["prompt_md"]).read_text(encoding="utf-8")
+        self.assertIn("高效学习专题", prompt_md)
+        self.assertNotIn("按原文设置", prompt_md)  # 不剧透 extra 答案
+
+        # --point-id 可指定载体卡（即使该卡已有配图，会提示替换）
+        picked = self.run_ci(["topic", "--cards", str(self.cards_path),
+                              "--topic", "高效学习专题", "--point-id", "recall",
+                              "--out-dir", str(self.tmp / "picked-illu")])
+        self.assertEqual(picked["anchor"]["kid"], "K-0001")
+        self.assertEqual(picked["anchor"]["selection"], "specified")
+        self.assertEqual(picked["anchor"]["replaces_image"], "figs/illustrations/web.png")
+
+        # 还没生成图片：默认卡检报 topic_illustration_required
+        before = self.run_check()
+        self.assertFalse(before["ok"])
+        self.assertIn("topic_illustration_required", {p["code"] for p in before["problems"]})
+
+        # 模拟 AI 绘图产物保存到 out，再 attach 写回 4 个字段
+        Path(item["out"]).write_bytes(PNG_1X1)
+        attached = self.run_ci(["attach", "--cards", str(self.cards_path),
+                                "--spec", res["spec"]])
+        self.assertEqual(attached["attached"], 1)
+        cards = self.read_cards()
+        topic_card = cards[1]
+        self.assertEqual(topic_card["image_origin"], "ai")
+        self.assertEqual(topic_card["image_scope"], "topic")
+        self.assertTrue(topic_card["image_caption"].startswith("专题图："))
+        self.assertTrue(topic_card["image"].startswith("figs/illustrations/topic-"))
+        self.assertTrue((self.tmp / topic_card["image"]).is_file())
+        manifest = json.loads(Path(attached["manifest"]).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["images"][-1]["scope"], "topic")
+
+        checked = self.run_check()
+        self.assertTrue(checked["ok"], checked["problems"])
+        self.assertEqual(checked["image"]["topic"], 1)
+        self.assertTrue(checked["image"]["topic_required"])
+
+        # 全部卡都有图时：默认第一条（提示会替换其配图）；指定已带专题图的载体卡则 keep
+        all_have = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题"])
+        self.assertEqual(all_have["anchor"]["selection"], "replace_first")
+        self.assertEqual(all_have["anchor"]["kid"], "K-0001")
+        self.assertEqual(all_have["anchor"]["replaces_image"], "figs/illustrations/web.png")
+        again = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题",
+                             "--point-id", "timeout"])
+        self.assertEqual(again["status"], "keep")
+        forced = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题",
+                              "--point-id", "timeout", "--force"])
+        self.assertEqual(forced["status"], "need")
+
+    def test_topic_atoms_standard_layout_and_attach(self):
+        atoms_dir = self.tmp / "out" / "plan" / "atoms"
+        atoms_dir.mkdir(parents=True)
+        (self.tmp / "out" / "plan" / "part-01.json").write_text(
+            json.dumps({"part": "01", "topic": "缓存与学习"}, ensure_ascii=False), encoding="utf-8")
+        atoms_path = atoms_dir / "part-01.json"
+        atoms_path.write_text(json.dumps({"atoms": [
+            make_card(category="学习方法"), make_cloze(category="缓存")]},
+            ensure_ascii=False, indent=2), encoding="utf-8")
+        res = self.run_ci(["topic", "--atoms", str(atoms_path)])
+        self.assertEqual(res["topic"], "缓存与学习")
+        self.assertEqual(res["image_ref"], "figs/illustrations/" + Path(res["image_ref"]).name)
+        self.assertEqual(res["anchor"]["kid"], "K-0001")
+        Path(res["out"]).write_bytes(PNG_1X1)
+        attached = self.run_ci(["attach", "--atoms", str(atoms_path), "--spec", res["spec"]])
+        self.assertEqual(attached["attached"], 1)
+        rows = json.loads(atoms_path.read_text(encoding="utf-8"))["atoms"]
+        self.assertEqual(rows[0]["image_origin"], "ai")
+        self.assertEqual(rows[0]["image_scope"], "topic")
+        self.assertTrue(rows[0]["image_caption"].startswith("专题图："))
+        self.assertTrue((self.tmp / "out" / rows[0]["image"]).is_file())
+        self.assertFalse(rows[1].get("image"))
 
     @unittest.skipUnless(ci._pil(), "atoms 离线渲染需要 Pillow")
     def test_render_atoms_standard_layout_writes_relative_ref(self):
@@ -274,41 +405,52 @@ class IllustrationCheckGateTests(unittest.TestCase):
             json.dumps({"deck": "测试", "cards": cards}, ensure_ascii=False, indent=2),
             encoding="utf-8")
 
-    def test_check_on_demand_but_requires_one_self_image(self):
+    def test_check_on_demand_but_requires_ai_topic_image(self):
         self.write_cards([make_card(), make_cloze()])
         default = check_cards.check(["--cards", str(self.cards_path)])
         self.assertFalse(default["ok"])
         codes = {p["code"] for p in default["problems"]}
-        self.assertIn("self_illustration_required", codes)
+        self.assertIn("topic_illustration_required", codes)
         self.assertNotIn("image_required", codes)
         self.assertFalse(default["image"]["required"])
         self.assertEqual(default["image"]["self"], 0)
+        self.assertEqual(default["image"]["topic"], 0)
         self.assertEqual(default["image"]["ratio"], 0.0)
+        self.assertTrue(default["image"]["topic_required"])
 
-        legacy = check_cards.check(["--cards", str(self.cards_path), "--allow-no-self-image"])
+        legacy = check_cards.check(["--cards", str(self.cards_path), "--allow-no-topic-image"])
         self.assertTrue(legacy["ok"], legacy["problems"])
         self.assertFalse(legacy["image"]["required"])
-        self.assertFalse(legacy["image"]["self_required"])
+        self.assertFalse(legacy["image"]["topic_required"])
+        alias = check_cards.check(["--cards", str(self.cards_path), "--allow-no-self-image"])
+        self.assertTrue(alias["ok"], alias["problems"])
+        self.assertFalse(alias["image"]["topic_required"])
 
     @unittest.skipUnless(ci._pil(), "需要 Pillow 才能离线渲染主题图")
-    def test_on_demand_allows_other_cards_without_image_but_requires_self(self):
+    def test_on_demand_allows_other_cards_without_image_but_requires_topic(self):
         self.write_cards([make_card(), make_cloze()])
         ci.main(["render", "--cards", str(self.cards_path),
                  "--out-dir", str(self.tmp / "figs" / "illustrations"),
                  "--point-id", "recall"])
+        # 自绘图只是普通按需配图，不能顶替 AI 专题总结图
         default = check_cards.check(["--cards", str(self.cards_path)])
-        self.assertTrue(default["ok"], default["problems"])
-        self.assertFalse(default["image"]["required"])
+        self.assertFalse(default["ok"])
+        self.assertIn("topic_illustration_required", {p["code"] for p in default["problems"]})
         self.assertEqual(default["image"]["self"], 1)
+        self.assertEqual(default["image"]["topic"], 0)
         self.assertEqual(default["image"]["ratio"], 0.5)
+        allowed = check_cards.check(["--cards", str(self.cards_path), "--allow-no-topic-image"])
+        self.assertTrue(allowed["ok"], allowed["problems"])
 
-        strict = check_cards.check(["--cards", str(self.cards_path), "--require-all-images"])
+        strict = check_cards.check(["--cards", str(self.cards_path),
+                                    "--allow-no-topic-image", "--require-all-images"])
         self.assertFalse(strict["ok"])
         self.assertIn("image_required", {p["code"] for p in strict["problems"]})
         self.assertTrue(strict["image"]["required"])
         self.assertEqual(strict["image"]["missing"], ["K-0002"])
 
-        compat = check_cards.check(["--cards", str(self.cards_path), "--allow-missing-image"])
+        compat = check_cards.check(["--cards", str(self.cards_path),
+                                    "--allow-no-topic-image", "--allow-missing-image"])
         self.assertTrue(compat["ok"], compat["problems"])
         self.assertFalse(compat["image"]["required"])
 
@@ -319,13 +461,44 @@ class IllustrationCheckGateTests(unittest.TestCase):
                       image_caption="自绘：检索练习", image_origin="self"),
             make_card(kid="K-0002", point_id="b", front="内嵌图片时这是什么？",
                       back='<ul><li>要点一</li><li>要点二</li></ul><img src="pic.png">',
-                      image_caption="主题图：内嵌图", image_origin="ai"),
+                      image_caption="专题图：内嵌图", image_origin="ai", image_scope="topic"),
         ])
         result = check_cards.check(["--cards", str(self.cards_path)])
         self.assertTrue(result["ok"], result["problems"])
         self.assertEqual(result["image"]["cards"], 2)
         self.assertEqual(result["image"]["self"], 1)
+        self.assertEqual(result["image"]["topic"], 1)
         self.assertEqual(result["image"]["ratio"], 1.0)
+
+    def test_topic_scope_requires_ai_origin_and_caption_prefix(self):
+        (self.tmp / "pic.png").write_bytes(PNG_1X1)
+        self.write_cards([
+            make_card(kid="K-0001", point_id="a", image="pic.png",
+                      image_caption="自绘：检索练习", image_origin="self", image_scope="topic"),
+            make_cloze(kid="K-0002", point_id="b", image="pic.png",
+                       image_caption="主题图：缓存", image_origin="ai", image_scope="weird"),
+        ])
+        result = check_cards.check(["--cards", str(self.cards_path)])
+        warns = {w["code"] for w in result["warnings"]}
+        self.assertIn("topic_image_origin_mismatch", warns)
+        self.assertIn("topic_image_caption_mismatch", warns)
+        self.assertIn("image_scope_invalid", warns)
+        # scope=topic 但不是 AI 绘制：不算数，默认仍然报缺专题图
+        self.assertFalse(result["ok"])
+        self.assertIn("topic_illustration_required", {p["code"] for p in result["problems"]})
+        self.assertEqual(result["image"]["topic"], 0)
+
+        self.write_cards([
+            make_card(kid="K-0001", point_id="a", image="pic.png",
+                      image_caption="专题图：检索练习", image_origin="ai", image_scope="topic"),
+            make_cloze(kid="K-0002", point_id="b", image="pic.png",
+                       image_caption="随手写的图注", image_origin="ai"),
+        ])
+        result = check_cards.check(["--cards", str(self.cards_path)])
+        warns = {w["code"] for w in result["warnings"]}
+        self.assertIn("image_origin_mismatch", warns)
+        self.assertTrue(result["ok"], result["problems"])
+        self.assertEqual(result["image"]["topic"], 1)
 
 
 if __name__ == "__main__":

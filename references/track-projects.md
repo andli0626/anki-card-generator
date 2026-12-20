@@ -58,7 +58,7 @@ python3 $SKILL_DIR/scripts/check_cards.py --cards <主题目录>/gen/cards.json 
 - 目录职责标签是**目录名启发式**（如含 `vue/web` 归前端、含 `component/service/api` 归后端），跨命名约定的工程要人工纠正后再写「每个目录负责什么」。
 - 生命周期四段（环境/调试/部署/测试）优先写**判断方法与可复现命令**；具体端口、版本要标出处，换环境会漂。
 - 每个关键结论/卡背面标代码出处；`source` 可写 `相对路径:行号`，`refs` 可给 `{path,line_start,line_end,symbol}`，merge 会透传进 `cards.json`。
-- **有界面就配截图，别只给文字**：页面 12–18 张（核心链路 + 有状态差异的页），关键页面/流程卡用「截图 + 成对 `file:line` 实现说明」；配图按需，不是每张卡都必须有图，但整个专题至少 1 条自绘配图（`references/topic-illustrations.md`）；截图统一用 `page_shots.py`（spec 记录 baseline 路由与各页前置状态，可复现）。用户说「效果截图 + 核心代码解读 + 实现方式」时，这三样必须在同一张卡的背面闭合，只贴图不给代码等价于没解读。
+- **有界面就配截图，别只给文字**：页面 12–18 张（核心链路 + 有状态差异的页），关键页面/流程卡用「截图 + 成对 `file:line` 实现说明」；每次专题至少 1 条笔记带 AI 专题总结图（`card_illustration.py topic` → 文生图 → `attach`，`image_origin=ai`、`image_scope=topic`）；其余配图按需，不是每张卡都必须有图（`references/topic-illustrations.md`）；截图统一用 `page_shots.py`（spec 记录 baseline 路由与各页前置状态，可复现）。用户说「效果截图 + 核心代码解读 + 实现方式」时，这三样必须在同一张卡的背面闭合，只贴图不给代码等价于没解读。
 - **必写一类「UI 声明 vs 代码执行」卡**：原型里常见的「P2 不可签署」「四项校验全过才可执行」往往只是文案或静态 ✓，代码里并无拦截；每条缺口一张卡，写清 UI 声称 / 实际判据（`file:line`）/ 后果。这类卡比再补两个页面更能说明你读懂了。
 - 大仓一期只做 3–6 个核心模块、45–80 张卡；每模块 12–20 张，过小模块并入总览。
 - **代码图按维度选、不硬凑**：架构总览用 `architecture`、类族用 `class`、调用链用 `sequence`、分支校验用 `flow`、表关系用 `er`、状态迁移用 `state`；一份模块精讲配 2–3 张即可（架构 + 结构 + 行为），一图最多挂 3 卡。spec 字段与坑表见 `references/code-diagrams.md`，样例在 `tests/code_diagram/specs/`。`code_scan` 的 `symbols/relations` 只是类图候选，字段类型与业务含义必须读码确认。

@@ -13,7 +13,7 @@ description: 从文档、网页、微信读书、代码或技能工程制作 Ank
 |---|---|---|
 | 文档、网页、公众号 | [文档轨道](references/track-documents.md)、[文章解读](references/article-interpretation.md) | 获取正文和图片，区分原话、转述和个人判断 |
 | 微信读书或书籍 | [书籍轨道](references/track-weread.md)、[书籍解读](references/weread-interpretation.md) | 先用导出文件，按需要做页码校准、章节地图、介绍和插图 |
-| 任何题型按需补主题配图 | [按需主题配图](references/topic-illustrations.md) | 原文图优先，只给需要图解的卡配图；每个专题至少 1 条自绘配图 |
+| AI 专题总结图（必做）+ 按需补主题配图 | [专题总结图与按需配图](references/topic-illustrations.md) | 每次生成 Anki 笔记至少 1 条笔记带 AI 专题总结图；其余配图按需，原文图优先 |
 | 代码或技能工程 | [项目轨道](references/track-projects.md)、[代码](references/code-interpretation.md)、[技能](references/skill-interpretation.md) | 先扫描源码并记录模块、路径、行号。排除输出目录和第三方库 |
 | 续写与维护 | [交付和迁移](references/delivery.md)、[仓库规范](references/repo-mode.md) | 先核对旧包、牌组全名、ID 和身份台账 |
 | 历史五字段代码精讲 | [旧格式](references/track-legacy.md)、[维护](references/track-maintenance.md) | 只在原有五字段工程使用 build_codewalk 和 validate_codewalk，独立维护 |
@@ -38,7 +38,11 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 - 问答卡只问一个问题，背面列 2–4 条能核对的判据。数字、单位、命令、版本和限制条件均回查来源。多个依据用 `chunks` 列出，保留主 `chunk_id`。
 - 填空从原句挖一个 `{{c1::答案}}`，可带提示。题面不露答案，Extra 解释原因。判断题给结论和理由，错误命题写出正确表述。单选题 A–D 各一项并分行，背面写唯一答案和干扰项错因。
 - 代码卡附真实片段、`code_ref` 和逐行注释，只有已核对结果时才填 `code_result`。看图题使用本地图片和图注。`summary` 只填有原文依据的结论。保留分类、来源和解读分层。
-- **按需主题配图**：不是每张卡都必须配图，只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令/数值卡可不配。但每个专题至少要生成 **1 条带自绘配图的笔记**（`image_origin=self`，图注以「自绘：」开头；缺自绘报 `self_illustration_required`）。需要配图时优先挂原文图（`book`/`web`/`code`）；其余需要补图的卡用 [按需主题配图](references/topic-illustrations.md)：`card_illustration.py spec --point-id` → 文生图 → `attach`（`ai`，图注「主题图：」开头），自绘/离线兜底用 `render --point-id`（`self`，图注「自绘：」开头）或 `concept_diagram.py`。正面图不得剧透背面答案。
+- **AI 专题总结图（每次必做）**：每次生成 Anki 笔记至少要有 **1 条笔记带一张由 AI 绘制的专题总结图**，让学习者一眼看懂整个专题是什么。它汇总全部卡片（专题名、板块/分类、概念、标题短句，不读 `back`/`extra` 答案），挂在一条已有笔记上，不新建总览卡；写回 `image_origin=ai`、`image_scope=topic`、图注以「专题图：」开头（缺专题图报 `topic_illustration_required`）。三条命令：
+  1. `python3 scripts/card_illustration.py topic --cards "$OUT/gen/cards.json"`（或 `--atoms "$OUT"/plan/atoms/part-*.json`）生成 `figs/illustrations/topic-prompt.md` + `topic-spec.json`；默认选第一条尚无配图的笔记作载体，可用 `--point-id`/`--kid` 指定。
+  2. 用 AI 绘图工具按 `topic-prompt.md` 生成专题总结图，保存到 `topic-spec.json` 里该任务的 `out` 路径。
+  3. `python3 scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" --spec "$OUT/figs/illustrations/topic-spec.json"` 写回 4 个字段。
+- **按需主题配图（其余按需，不强制每卡有图）**：只给结构、流程、对比、空间关系、原文有解释力的图等真正需要图解的卡配图；简单定义、单条命令/数值卡可不配。优先挂原文图（`book`/`web`/`code`）；需要补单卡主题图的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach`（`ai`，图注「主题图：」开头），自绘/离线兜底用 `render --point-id`（`self`，图注「自绘：」开头，不计入专题必做项）或 `concept_diagram.py`，详见 [专题总结图与按需配图](references/topic-illustrations.md)。正面图不得剧透背面答案。
 - 新专题优先抽看三张不同题型。默认 paper，另有 classic、cornell、code、dark。选择主题不会改变 GUID。题型配比服从材料，禁止为凑数造题。
 
 ## 3. 审核与累计交付
@@ -53,7 +57,7 @@ python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK
 python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-两次命令用相同的参数。文章加 `--profile article --claims ... --quote-source ...`，书籍加 `--profile book`，源码加 `--code-root ... --code-map ...`。按章节拆套时加 `--subdeck chapter`。默认按需检查配图（要求至少 1 条自绘配图，按 `--profile` 给比例告警）；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-self-image`。只有 `published=true` 才表示新包已写入。旧包迁移先读 [迁移说明](references/delivery.md)。不要对台账目录直接执行 merge、append 或手改 gen。
+两次命令用相同的参数。文章加 `--profile article --claims ... --quote-source ...`，书籍加 `--profile book`，源码加 `--code-root ... --code-map ...`。按章节拆套时加 `--subdeck chapter`。默认要求至少 1 条笔记带 AI 专题总结图（缺专题图报 `topic_illustration_required`），其余配图按需并按 `--profile` 给比例告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 为同义别名）。只有 `published=true` 才表示新包已写入。旧包迁移先读 [迁移说明](references/delivery.md)。不要对台账目录直接执行 merge、append 或手改 gen。
 
 ## 4. 验收与交付
 

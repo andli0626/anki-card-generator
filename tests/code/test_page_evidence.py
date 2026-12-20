@@ -193,14 +193,16 @@ class DeliveryTests(unittest.TestCase):
                                      loc={}, kind='text', images=[]) for k, t in
                                 [('a', '缓存周期是30秒。'), ('b', '先尝试回忆，再核对原文。')]]}
         delivery.write(self.chunks, self.data)
-        # 按需主题配图口径：夹具卡可带配图与来源，专题至少保留 1 条自绘。
+        # 配图口径：夹具里 qa 带一条 AI 专题总结图（image_scope=topic），cloze 带普通自绘图。
         for name in ('card.png', 'card2.png'):
             (self.root / name).write_bytes(PNG_1X1)
         self.qa = dict(point_id='recall', chunk_id='b', type='qa', front='检索练习的步骤是什么？',
                        back='<ul><li>先尝试回忆</li><li>再核对原文</li></ul>',
-                       image='card.png', image_caption='自绘：检索练习', image_origin='self')
+                       image='card.png', image_caption='专题图：练习——一图看懂本专题的板块与核心概念',
+                       image_origin='ai', image_scope='topic')
         self.cloze = dict(point_id='timeout', chunk_id='a', type='cloze', text='缓存周期是{{c1::30秒}}。', extra='按原文设置。',
-                          image='card2.png', image_caption='自绘：缓存周期', image_origin='self')
+                          image='card2.png', image_caption='自绘：缓存周期', image_origin='self',
+                          image_scope='card')
         self.args = ['--out', str(self.root), '--deck', '练习', '--category', '练习']
 
     def command(self, action, *flags):
@@ -225,6 +227,10 @@ class DeliveryTests(unittest.TestCase):
         first = delivery.read(self.cfg)['cards'][0]
         import genanki
         self.assertEqual(first['guid'], genanki.guid_for('练习', self.qa['front']))
+        # 专题总结图字段经由 atoms → merge → 冻结 → 发布保留下来
+        self.assertEqual(first.get('image_scope'), 'topic')
+        self.assertEqual(first.get('image_origin'), 'ai')
+        self.assertTrue(first.get('image_caption', '').startswith('专题图：'))
         (self.root/'pic.png').unlink()
         delivery.write(self.atoms, {'atoms': [self.cloze]})
         second = self.accept()
@@ -232,7 +238,9 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(second['pending'], 0)
         cards = delivery.read(self.cfg)['cards']
         self.assertEqual(cards[0], first)
+        self.assertEqual(cards[0].get('image_scope'), 'topic')
         self.assertEqual(cards[1]['guid'], genanki.guid_for('练习','cloze',self.cloze['text']))
+        self.assertEqual(cards[1].get('image_scope'), 'card')
         self.assertEqual(verify_apkg.verify(str(self.pkg))['media']['count'], 2)
         before = self.pkg.read_bytes()
         self.assertFalse(self.command('publish')['published'])

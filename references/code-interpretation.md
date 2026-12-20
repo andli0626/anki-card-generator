@@ -247,7 +247,7 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 
 **必出的一类卡：UI 声明 vs 代码执行**。原型里的「P2 不可签署」「四项校验全过才可执行」常常只是文案/静态勾选，代码里没有对应拦截。每条缺口一张卡，正面问「界面说 X，代码真的拦吗？」，背面写：UI 怎么声称 / 代码实际判据（`file:line`）/ 后果。这类卡是解读质量的试金石，比再补两个页面有用。
 
-规模与配图：页面 12–18 张（核心链路 + 有状态差异的页），单卡不超 2 图；配图按需，不是每张卡都有图；关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py --point-id`，且整个专题至少有 1 条自绘配图。
+规模与配图：页面 12–18 张（核心链路 + 有状态差异的页），单卡不超 2 图；配图口径：每次专题至少 1 条笔记带 AI 专题总结图（`card_illustration.py topic` → 文生图 → `attach`）；其余按需，不是每张卡都有图。关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py spec --point-id`。
 
 **跑不起来的工程，不要硬拍截图**。以下四种情况先判定「能不能起服务」，别把时间花在 `npm install` 上：
 
@@ -304,7 +304,7 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 - `front/back` 两字段问答，背面 2–4 条要点、≤420 字，标出处；生成时间由出包统一补。
 - `deck` 是完整牌组名（最高优先）；不填则用 `chapter` 匹配或全部归父牌组。
 - `source` 可直接写 `file:line`；`refs` 是结构化代码出处，供 `check_cards --code-root` 校验。
-- **配图字段是 `image` + `image_caption`**，`image` 写相对 `OUT/gen` / `OUT` 的路径或绝对路径。配图按需，不强制每张卡都有图，但整个专题至少要有 1 条自绘配图（`image_origin=self`）；给出配图就校验路径/来源/图注。需要补图的卡用 `card_illustration.py --point-id` 生成（AI 图或离线自绘），一图最多挂 3 张不同问法的卡，别让同一张图在相邻两卡重复出现。
+- **配图字段是 `image` + `image_caption`**，`image` 写相对 `OUT/gen` / `OUT` 的路径或绝对路径。每次专题至少要有 1 条带 AI 专题总结图的笔记（`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头，缺图报 `topic_illustration_required`）；其余配图按需，不强制每张卡都有图。给出配图就校验路径/来源/图注。需要补单卡图的用 `card_illustration.py spec --point-id` 生成（离线 `render --point-id` 仅单卡兜底），一图最多挂 3 张不同问法的卡，别让同一张图在相邻两卡重复出现。
 - **chunk 从哪来**：先把写好的解读笔记（`解读笔记/` 整个目录）喂给 `ingest_source.py` 生成 `chunks.json`，
   原子的 `chunk_id` 指向笔记块；`source/refs` 再指向真实代码。这样既满足 grounding，又保留代码溯源。
 - 业务模式优先「业务规则/流程/数据/接口/坑」类卡；技术模式增加代码对比、改错、配置类卡（`type: code`）。

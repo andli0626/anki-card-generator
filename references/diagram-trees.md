@@ -120,4 +120,4 @@ python3 scripts/build_apkg.py --cards "$OUT/cards.json" --out "$OUT/<牌组>.apk
 python3 scripts/verify_apkg.py --apkg "$OUT/<牌组>.apkg" --expect-cards <张数> --deck "<牌组名>"
 ```
 
-要点：结构图是主题配图的一种：**单图最多 3 张卡**；工程类笔记建议 2–3 张结构图（总览 / 内部 / 包结构），其余真正需要图解的卡按需用 `card_illustration.py --point-id` 补主题图；不要求每卡都有图，但每个专题至少 1 条自绘配图（见 `references/topic-illustrations.md`）。
+要点：结构图是主题配图的一种：**单图最多 3 张卡**；工程类笔记建议 2–3 张结构图（总览 / 内部 / 包结构），其余真正需要图解的卡按需用 `card_illustration.py spec --point-id` 补单卡主题图；每次专题必须另生成 1 条 AI 专题总结图（`card_illustration.py topic` → 文生图 → `attach`，`image_origin=ai`、`image_scope=topic`），不要求每卡都有图（见 `references/topic-illustrations.md`）。

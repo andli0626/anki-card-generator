@@ -128,9 +128,9 @@ python3 $SKILL_DIR/scripts/article_init.py \
 
 七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
 
-**按需主题配图（不是每张卡都要图，但至少 1 条自绘，详见 `references/topic-illustrations.md`）**：
+**AI 专题总结图（每次必做）+ 按需主题配图（其余不是每张卡都要图，详见 `references/topic-illustrations.md`）**：
 
-- 默认口径：按需配图，不强制每张卡都有图；`check_cards.py` 默认要求至少 1 条自绘配图（缺自绘报 `self_illustration_required`），并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。
+- 默认口径：每次专题必须生成 1 张 AI 专题总结图（`card_illustration.py topic` → AI 绘图工具出图 → `attach`，写 `image_origin=ai`、`image_scope=topic`、图注「专题图：」开头），`check_cards.py` 缺图报 `topic_illustration_required`；其余配图按需，不强制每张卡都有图，并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）。
 - 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余真正需要图解的卡用 `card_illustration.py --point-id` 补图：`spec` → 文生图 → `attach`（`ai`，图注「主题图：」），或 `render --point-id` 离线自绘（`self`，图注「自绘：」）；简单事实卡可不配图。
 - 配图只说明主题，**正面不剧透**：问答/判断/选择/代码卡的图显示在正面，画面与图注不写背面答案、结论或判据；填空卡图在答案面，可强化答案。
 - atoms 写 `"image": "<路径>"` + `"image_caption": "看这张图先看什么"` + `"image_origin"`；图注别写「图片」「示意图」这类空话。字段内嵌 `<img>` 也算有图，但优先用结构化 `image` 字段。

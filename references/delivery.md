@@ -25,13 +25,13 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK" --pe
 
 `point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
 
-默认口径是**按需配图**：不是每张卡都要图，只在图片能帮助解释主题时配；但每个专题至少要有 **1 条自绘配图**（`image_origin=self`，图注以「自绘：」开头），缺自绘会在卡检里报 `self_illustration_required`。原文图/自绘/结构图可直接挂在 atoms 上；需要补图的卡用 `scripts/card_illustration.py --point-id` 选中（`spec` → 生成 → `attach`，或 `render --point-id` 离线自绘），详见 [按需主题配图](topic-illustrations.md)。默认不要求每卡有图。
+默认口径：**每次生成一个专题至少 1 条笔记要带 AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注以「专题图：」开头），缺专题图会在卡检里报 `topic_illustration_required`；其余配图**按需**，不要求每张卡都有图。专题总结图用 `scripts/card_illustration.py topic` 出任务 → AI 绘图工具出图 → `attach --spec figs/illustrations/topic-spec.json` 写回；原文图/自绘结构图可直接挂在 atoms 上，需要补单卡主题图的卡用 `card_illustration.py spec --point-id` → 生成 → `attach`（离线 `render --point-id` 仅单卡兜底），详见 [AI 专题总结图与按需配图](topic-illustrations.md)。累计交付/重导时历史账本里已有 AI 专题总结图会自动沿用（`image_scope` 随合并/冻结/恢复保留）。
 
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认按需检查配图并强制至少 1 条自绘配图；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-self-image` 与 `--allow-missing-image`。
+新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认检查配图并强制至少 1 条 AI 专题总结图（缺专题图报 `topic_illustration_required`），其余按需并按 `--profile` 给比例告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image`。
 
 ## 逐条语义审核
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""端到端冒烟：切块 → 合并（确定性 atoms）→ 卡检 → 出包 → 包体检。
+"""端到端冒烟：切块 → 合并（确定性 atoms）→ AI 专题总结图 → 卡检 → 出包 → 包体检。
 
 用法：python3 tests/smoke/run_smoke.py [--keep]
 退出码：0 全链路通过；非 0 指出失败步骤。
-不依赖任何模型 / Anki 客户端 / 网络。
+不依赖任何模型 / Anki 客户端 / 网络（专题总结图用固定 PNG 模拟 AI 产物）。
 """
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -29,6 +30,9 @@ SAMPLE_MD = """# 冒烟测试样例
 
 出包之后还是要跑 verify_apkg，因为要确认牌组、卡片数、模型字段都完整，避免出现导入成功但界面看不到的问题。
 """
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 
 ATOMS = {"atoms": [
     {
@@ -87,12 +91,6 @@ def main():
         with open(atoms_path, "w", encoding="utf-8") as f:
             json.dump(atoms, f, ensure_ascii=False)
 
-        # 按需主题配图：冒烟不依赖模型，直接走 Pillow 离线 render 写回 atoms（至少 1 条自绘）。
-        run_step("card_illustration render", [
-            PY, os.path.join(SCRIPTS, "card_illustration.py"), "render",
-            "--atoms", atoms_path, "--root", out, "--theme", "paper",
-        ])
-
         run_step("plan_cards merge", [
             PY, os.path.join(SCRIPTS, "plan_cards.py"), "merge",
             "--chunks", chunks_path, "--atoms", atoms_path, "--out", out,
@@ -100,6 +98,29 @@ def main():
             "--category", "冒烟测试", "--notes", "none",
         ])
         cards_path = os.path.join(out, "gen", "cards.json")
+
+        # 每次生成 Anki 笔记必做：AI 专题总结图。冒烟不依赖模型，用固定 PNG 模拟文生图产物。
+        topic = run_step("card_illustration topic", [
+            PY, os.path.join(SCRIPTS, "card_illustration.py"), "topic",
+            "--cards", cards_path, "--topic", "冒烟测试专题",
+        ])
+        topic_spec_path = os.path.join(out, "figs", "illustrations", "topic-spec.json")
+        with open(topic_spec_path, encoding="utf-8") as f:
+            topic_spec = json.load(f)
+        with open(topic_spec["items"][0]["out"], "wb") as f:
+            f.write(PNG_1X1)
+        run_step("card_illustration attach", [
+            PY, os.path.join(SCRIPTS, "card_illustration.py"), "attach",
+            "--cards", cards_path, "--spec", topic_spec_path,
+        ])
+        with open(cards_path, encoding="utf-8") as f:
+            topic_cards = json.load(f)["cards"]
+        topic_marked = [c for c in topic_cards
+                        if c.get("image_origin") == "ai" and c.get("image_scope") == "topic"
+                        and str(c.get("image_caption") or "").startswith("专题图：")]
+        if len(topic_marked) != 1:
+            print("[FAIL] 应恰好 1 条笔记带 AI 专题总结图，实际 %d" % len(topic_marked))
+            return 1
         run_step("check_cards", [
             PY, os.path.join(SCRIPTS, "check_cards.py"),
             "--cards", cards_path, "--chunks", chunks_path,
@@ -114,8 +135,8 @@ def main():
         ])
         report = json.loads(verified.stdout)
         media_count = report.get("media", {}).get("count")
-        if media_count != 2:
-            print("[FAIL] 包内媒体数应为 2（每张卡一张主题图），实际 %s" % media_count)
+        if media_count != 1:
+            print("[FAIL] 包内媒体数应为 1（本次只生成了 1 张 AI 专题总结图），实际 %s" % media_count)
             return 1
         print("SMOKE OK")
         return 0

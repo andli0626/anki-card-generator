@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card_illustration.py —— 按需主题配图：spec / render / attach
+"""card_illustration.py —— AI 专题总结图（必做）+ 按需主题配图：topic / spec / render / attach
 
-目标：按需为真正需要图片辅助理解的 Anki 笔记生成说明「当前主题」的配图；不要求每张卡都配图。
-每个专题仍建议至少有一条自绘配图（可用 render --point-id 为选中的一张卡生成）。
-两种生成路线，写回的是同一组字段（image / image_caption / image_origin）：
+目标：每次生成 Anki 笔记，至少有一条笔记带一张由 AI 绘制的「专题总结图」，让学习者一眼看懂
+当前专题是什么；其余配图仍按需，不要求每张卡都有图。
 
-1. 文生图路线（默认推荐，由 Agent 的绘图工具完成）：
+1. 专题总结图（每次必做，文生图）：
+   python3 scripts/card_illustration.py topic --cards OUT/gen/cards.json
+   # 或 --atoms OUT/plan/atoms/part-*.json；产出 figs/illustrations/topic-spec.json
+   # 与 topic-prompt.md（汇总全部卡片的专题名/分类/概念/标题短句，不读 back/extra 答案）
+   # 用 AI 绘图工具按 prompt 生成图片，保存到 topic-spec.json 里该任务的 out 路径
+   python3 scripts/card_illustration.py attach --cards OUT/gen/cards.json \
+       --spec OUT/figs/illustrations/topic-spec.json
+   # 写回 image_origin=ai、image_scope=topic、图注以「专题图：」开头
+
+2. 按需单卡主题图（可选，文生图路线）：
    python3 scripts/card_illustration.py spec --cards OUT/gen/cards.json \
        --point-id <id1> <id2> --out-dir OUT/figs/illustrations
    # 按 figs/illustrations/prompts.md / spec.json 的 prompt 逐张生成图片，存到 spec 的 out 路径
@@ -17,11 +25,13 @@
    python3 scripts/card_illustration.py attach --atoms OUT/plan/atoms/part-*.json \
        --root OUT --spec OUT/figs/illustrations/spec.json
 
-2. 离线自绘路线（没有绘图工具 / 需要确定性自绘兜底）：用 Pillow 画 paper 风格主题图并直接写回：
+3. 离线自绘路线（可选，仅作单卡按需图的离线兜底，不计入专题必做项）：用 Pillow 画 paper 风格主题图并直接写回：
    python3 scripts/card_illustration.py render --cards OUT/gen/cards.json --point-id <id>
    python3 scripts/card_illustration.py render --atoms OUT/plan/atoms/part-*.json --point-id <id>
 
 口径：
+- 专题总结图（必做）：每次生成一个专题至少 1 条笔记带 AI 绘制的专题总结图（image_scope=topic、
+  image_origin=ai、图注「专题图：」开头），挂在一条已有笔记上，不新建总览卡；
 - 按需配图：只给结构、流程、对比、空间关系等真正需要图解的卡配图；简单定义/命令/数值卡可不配；
 - 每张卡一张主题图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
 - 填空卡配图显示在答案面，可适度强化答案；
@@ -40,6 +50,7 @@ import os
 import re
 import shutil
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -361,7 +372,8 @@ def build_context(args):
                 "id": "card:%s" % kid,
             })
         return {"kind": "cards", "files": [str(path)], "root": str(root),
-                "standard": True, "entries": select_entries(entries, args),
+                "standard": True, "all_entries": entries,
+                "entries": select_entries(entries, args),
                 "containers": {str(path): cfg}}
     files = resolve_glob_args(args.atoms)
     root, standard = infer_atoms_root(files, getattr(args, "root", None))
@@ -387,7 +399,8 @@ def build_context(args):
                 "point_id": pid, "id": aid, "rel_file": rel,
             })
     return {"kind": "atoms", "files": files, "root": str(root),
-            "standard": standard, "entries": select_entries(entries, args),
+            "standard": standard, "all_entries": entries,
+            "entries": select_entries(entries, args),
             "containers": containers}
 
 
@@ -775,6 +788,265 @@ def overall_ratio(entries):
     return round(have / max(1, total), 3)
 
 
+# ---------------------------------------------------------------- 专题总结图（必做）
+
+def build_topic_caption(title):
+    return "专题图：%s——一图看懂本专题的板块与核心概念" % title
+
+
+def topic_card_label(rec):
+    """专题总结图用的单卡短标签：只取正面/概念，填空题保留挖空，绝不读 back/extra。"""
+    typ = rec.get("type") or "qa"
+    concept = re.sub(r"\s+", " ", str(rec.get("concept") or "")).strip()
+    if concept:
+        return trim(concept, 18)
+    if typ == "cloze":
+        raw = rec.get("text") or ""
+        base = first_line(plain(CLOZE_RE.sub("【…】", raw)))
+    else:
+        base = plain(rec.get("front") or "")
+        if typ == "mcq":
+            base = split_mcq(base)[0] or base
+        base = first_line(base)
+    base = re.sub(r"\s+", " ", base).strip().rstrip("？?。；;，,")
+    return trim(base, 22) or "知识要点"
+
+
+def topic_profile(title, entries):
+    """汇总整个专题的卡片级主题信息（不含 back/extra/summary 等答案面字段）。"""
+    recs = [e["record"] for e in entries if isinstance(e.get("record"), dict)]
+    total = len(recs)
+    types = Counter((r.get("type") or "qa") for r in recs)
+    type_mix = "、".join("%s %d" % (TYPE_LABEL.get(k, k), v) for k, v in types.most_common())
+    categories, concepts, labels = [], [], []
+    for r in recs:
+        cat = re.sub(r"\s+", " ", str(r.get("category") or "")).strip()
+        if cat and cat not in categories:
+            categories.append(cat)
+        con = re.sub(r"\s+", " ", str(r.get("concept") or "")).strip()
+        if con and con not in concepts and con not in categories:
+            concepts.append(con)
+        lb = topic_card_label(r)
+        if lb and lb not in labels:
+            labels.append(lb)
+    branches = []
+    for src in (categories, concepts, labels):
+        for x in src:
+            if x not in branches:
+                branches.append(x)
+            if len(branches) >= 6:
+                break
+        if len(branches) >= 6:
+            break
+    if not branches:
+        branches = [title]
+    sections = categories[:5] if len(categories) >= 2 else []
+    if len(sections) < 3:
+        for x in concepts + labels:
+            if x not in sections:
+                sections.append(x)
+            if len(sections) >= 5:
+                break
+    if not sections:
+        sections = branches[:5]
+    return {
+        "topic": title,
+        "total": total,
+        "type_mix": type_mix or "知识卡",
+        "type_counts": dict(types),
+        "categories": categories[:8],
+        "concepts": concepts[:8],
+        "sections": sections[:6],
+        "branches": branches[:6],
+        "card_labels": labels[:12],
+    }
+
+
+def topic_fingerprint(profile):
+    payload = {
+        "topic": profile["topic"],
+        "type_counts": profile["type_counts"],
+        "sections": profile["sections"],
+        "branches": profile["branches"],
+        "card_labels": profile["card_labels"],
+    }
+    return hashlib.sha1(json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                        .encode("utf-8")).hexdigest()[:8]
+
+
+def build_topic_prompt(profile, width, height):
+    title = profile["topic"]
+    ratio_gcd = math.gcd(int(width), int(height)) or 1
+    ratio = "%d:%d" % (int(width) // ratio_gcd, int(height) // ratio_gcd)
+    sections = profile.get("sections") or profile.get("branches") or [title]
+    branches = profile.get("branches") or sections
+    labels = profile.get("card_labels") or []
+    lines = [
+        "请为整套 Anki 学习笔记生成一张「专题总结图」：它是整个专题的全局知识地图，"
+        "让学习者第一眼就看懂这个专题讲什么、由哪些板块构成。不是单张卡配图，不是装饰插画，也不是书页/截图翻拍。",
+        "",
+        "【专题名（主标题）】%s" % title,
+        "【规模】共 %d 张笔记（%s）" % (profile.get("total", 0), profile.get("type_mix", "知识卡")),
+        "【核心板块（主分支，%d 个）】%s" % (
+            len(sections), "、".join("「%s」" % trim(x, 12) for x in sections)),
+        "【可用于节点的关键词】%s" % "、".join("「%s」" % trim(x, 12) for x in branches),
+    ]
+    if labels:
+        lines.append("【各卡主题短句（只作关键词参考，不要照抄整句）】%s"
+                     % "；".join(trim(x, 14) for x in labels[:10]))
+    lines += [
+        "【画面结构】画面中央放大突出专题名「%s」；四周放射出 %d 个板块节点（与上面核心板块一一对应），"
+        "每个节点用 1 个简短中文标签 + 2–4 个关键词；用箭头或连线表达板块之间的递进/对比/支撑关系；"
+        "整体像一张清晰的知识地图或教材章节总览。" % (title, len(sections)),
+        "【视觉风格】扁平化知识信息图，浅米色纸张背景（#FBF8F1），深蓝灰主线条（#1B2A41），"
+        "低饱和棕金点缀（#B9A88C），圆角卡片、清晰留白、现代教材插图感，手机缩小后仍清楚。",
+        "【构图】%s（建议 %d×%d），横向 %d:%d；中心是专题名，分支均匀分布、不要拥挤，四周留出安全边距。" % (
+            ratio, width, height, width, height),
+        "【文字】主标题必须准确写「%s」；其余只允许极少量中文短标签（每处 ≤8 字），用词与上面给出的板块/关键词一致；"
+        "不要英文长句、不要乱码错字、不要水印、签名或边框文字。" % title,
+        "【禁止】不要写任何一道题的具体答案、结论或判据；不要出现真实人物肖像、品牌 logo、真实照片、伪造的文献/书页截图；"
+        "不要添加与专题无关的装饰。",
+        "【用途】这张图会挂在专题里一条笔记上，作为整套笔记的总览图；它会被反复看到，要一眼就能理解这个专题是什么。",
+    ]
+    return "\n".join(lines)
+
+
+def resolve_topic_title(args, ctx):
+    if getattr(args, "topic", None):
+        return str(args.topic).strip()
+    root = Path(ctx["root"])
+    if ctx["kind"] == "cards":
+        for cfg in ctx["containers"].values():
+            if isinstance(cfg, dict):
+                deck = str(cfg.get("deck") or cfg.get("title") or "").strip()
+                if deck:
+                    return deck.split("::")[-1].strip() or deck
+    else:
+        plan_dir = root / "plan"
+        if plan_dir.is_dir():
+            for part in sorted(plan_dir.glob("part-*.json")):
+                try:
+                    data = json.loads(part.read_text(encoding="utf-8"))
+                except ValueError:
+                    continue
+                topic = str((data or {}).get("topic") or "").strip()
+                if topic:
+                    return topic
+        for cand in (root / "gen" / "deck.json", root / "gen" / "cards.json"):
+            if cand.is_file():
+                try:
+                    data = json.loads(cand.read_text(encoding="utf-8"))
+                except ValueError:
+                    continue
+                deck = str((data or {}).get("deck") or (data or {}).get("title") or "").strip()
+                if deck:
+                    return deck.split("::")[-1].strip() or deck
+    return "知识专题"
+
+
+def pick_topic_anchor(entries, args):
+    """专题总结图的载体卡：默认第一条尚无配图的笔记；都有图时第一条（会替换其配图）。"""
+    pids = set(getattr(args, "point_ids", None) or [])
+    kids = set(getattr(args, "kids", None) or [])
+    if pids or kids:
+        for e in entries:
+            if e.get("point_id") in pids or e.get("kid") in kids:
+                return e, "specified"
+        raise SystemExit("没有匹配的载体卡：point_id=%s kid=%s" % (
+            ",".join(sorted(pids)) or "-", ",".join(sorted(kids)) or "-"))
+    for e in entries:
+        if not str(e["record"].get("image") or "").strip():
+            return e, "first_without_image"
+    return entries[0], "replace_first" if entries else ("", "none")
+
+
+def cmd_topic(args):
+    ctx = build_context(args)
+    all_entries = ctx.get("all_entries") or ctx["entries"]
+    if not all_entries:
+        raise SystemExit("没有可汇总的卡片")
+    title = resolve_topic_title(args, ctx)
+    profile = topic_profile(title, all_entries)
+    fp = topic_fingerprint(profile)
+    out_dir = resolve_out_dir(args, ctx)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    anchor, how = pick_topic_anchor(all_entries, args)
+    rec = anchor["record"]
+    existing = str(rec.get("image") or "").strip()
+    existing_ok = bool(existing) and resolve_image_ref(existing, ctx, anchor) is not None
+    existing_is_topic = (existing_ok and rec.get("image_scope") == "topic"
+                         and rec.get("image_origin") == "ai")
+    status = "need"
+    if existing_is_topic and not args.force:
+        status = "keep"
+    slug = safe_name(title, 24)
+    filename = "topic-%s-%s.png" % (slug, fp)
+    abs_out = str((out_dir / filename).resolve())
+    caption = build_topic_caption(title)
+    item = {
+        "id": anchor["id"], "index": anchor["index"],
+        "kid": anchor["kid"], "point_id": anchor.get("point_id") or "",
+        "type": rec.get("type") or "qa", "category": rec.get("category") or "",
+        "title": title, "topic": title, "scope": "topic", "origin": "ai",
+        "caption": caption,
+        "prompt": build_topic_prompt(profile, args.width, args.height),
+        "out": abs_out,
+        "image_ref": make_image_ref(abs_out, ctx),
+        "fingerprint": fp, "status": status,
+        "existing_image": existing,
+        "replaces_image": existing if (existing and not existing_is_topic) else "",
+        "width": args.width, "height": args.height,
+    }
+    spec = {
+        "version": 1,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "scope": "topic",
+        "topic": title,
+        "profile": profile,
+        "target": {"kind": ctx["kind"], "files": ctx["files"], "root": ctx["root"],
+                   "standard": ctx["standard"]},
+        "out_dir": str(out_dir),
+        "size": {"width": args.width, "height": args.height},
+        "total": 1, "need": 1 if status == "need" else 0,
+        "keep": 1 if status == "keep" else 0,
+        "instructions": "每次生成 Anki 笔记必须生成 1 张 AI 专题总结图：按 items[0].prompt 用文生图工具生成图片，"
+                        "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/image_origin=ai/"
+                        "image_scope=topic。",
+        "items": [item],
+    }
+    spec_path = out_dir / "topic-spec.json"
+    write_json_atomic(spec_path, spec)
+    md = ["# AI 专题总结图任务（每次必做）", "",
+          "- 专题：%s（共 %d 张笔记：%s）" % (title, profile["total"], profile["type_mix"]),
+          "- 载体笔记：%s%s（%s）" % (item["kid"],
+                              (" / " + item["point_id"]) if item["point_id"] else "",
+                              "复用该笔记" + ("，将替换原配图" if item["replaces_image"] else "")
+                              if how != "first_without_image" else "默认选第一条尚无配图的笔记"),
+          "- 输出：`%s`" % abs_out,
+          "- 图注：%s" % caption,
+          "- 尺寸：%d×%d（4:3，PNG/JPG）" % (args.width, args.height),
+          "- 状态：%s" % status, ""]
+    if status == "keep":
+        md += ["（该笔记已有 AI 专题总结图，保留：`%s`；需要重画请 topic 加 --force）" % existing, ""]
+    else:
+        md += ["## 文生图 prompt", "", "```text", item["prompt"], "```", "",
+               "## 生成后写回", "",
+               "```bash",
+               "python3 scripts/card_illustration.py attach --%s ... \\" % ctx["kind"],
+               "  --spec %s" % spec_path,
+               "```", ""]
+    prompt_path = out_dir / "topic-prompt.md"
+    prompt_path.write_text("\n".join(md), encoding="utf-8")
+    print(json.dumps({
+        "topic": title, "total_cards": profile["total"], "type_mix": profile["type_mix"],
+        "anchor": {"id": item["id"], "kid": item["kid"], "point_id": item["point_id"],
+                   "selection": how, "replaces_image": item["replaces_image"]},
+        "status": status, "spec": str(spec_path), "prompt_md": str(prompt_path),
+        "out": abs_out, "image_ref": item["image_ref"], "caption": caption,
+        "fingerprint": fp, "profile": profile,
+    }, ensure_ascii=False, indent=2))
+
+
 # ---------------------------------------------------------------- 子命令
 
 def cmd_spec(args):
@@ -971,17 +1243,29 @@ def cmd_attach(args):
             if action:
                 shrink_notes.append({"id": entry["id"], "action": action})
                 info = info2
-        caption = item.get("caption") or build_caption(item.get("title", ""), args.origin)
-        if args.origin == "self" and not caption.startswith("自绘"):
-            caption = "自绘：" + caption
+        scope = str(item.get("scope") or "card").strip() or "card"
+        if scope == "topic":
+            origin = "ai"
+            title = item.get("title") or item.get("topic") or ""
+            caption = item.get("caption") or build_topic_caption(title)
+            if caption.startswith("主题图："):
+                caption = "专题图：" + caption[len("主题图："):]
+            if not caption.startswith("专题图："):
+                caption = "专题图：" + caption
+        else:
+            origin = args.origin
+            caption = item.get("caption") or build_caption(item.get("title", ""), origin)
+            if origin == "self" and not caption.startswith("自绘"):
+                caption = "自绘：" + caption
         rec["image"] = make_image_ref(out, ctx)
         rec["image_caption"] = caption
-        rec["image_origin"] = args.origin
+        rec["image_origin"] = origin
+        rec["image_scope"] = scope
         changed_files.add(entry["file"])
         attached += 1
         manifest_rows.append({
             "id": entry["id"], "kid": entry["kid"], "point_id": entry["point_id"],
-            "image": out, "image_ref": rec["image"], "origin": args.origin,
+            "image": out, "image_ref": rec["image"], "origin": origin, "scope": scope,
             "caption": caption, "topic": item.get("title", ""),
             "fingerprint": item.get("fingerprint", ""),
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -1025,6 +1309,14 @@ def main(argv=None):
         p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
                        help="只处理指定 kid 的卡片（可多个）")
 
+    tp = sub.add_parser("topic", help="生成 AI 专题总结图任务（整套笔记的总览图，每次必做）")
+    add_target(tp)
+    tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
+    tp.add_argument("--force", action="store_true", help="载体卡已有专题总结图时也重新生成任务")
+    tp.add_argument("--width", type=int, default=1200)
+    tp.add_argument("--height", type=int, default=900)
+    tp.set_defaults(func=cmd_topic)
+
     sp = sub.add_parser("spec", help="生成逐卡主题图任务清单（prompt + 输出路径）")
     add_target(sp)
     sp.add_argument("--force", action="store_true", help="已有配图的卡也重新生成任务")
@@ -1040,12 +1332,13 @@ def main(argv=None):
     rp.add_argument("--height", type=int, default=900)
     rp.set_defaults(func=cmd_render)
 
-    at = sub.add_parser("attach", help="把已生成的主题图写回 cards.json / atoms")
+    at = sub.add_parser("attach", help="把已生成的专题总结图 / 主题图写回 cards.json / atoms")
     add_target(at)
     at.add_argument("--spec", default=None,
                     help="spec.json 路径，默认 <out-dir>/spec.json")
     at.add_argument("--origin", choices=["ai", "self"], default="ai",
-                    help="写回的 image_origin，默认 ai（文生图）；--origin self 时图注补「自绘：」")
+                    help="写回的 image_origin，默认 ai（文生图）；--origin self 时图注补「自绘：」；"
+                         "专题总结图（spec item 的 scope=topic）强制 ai 并写 image_scope=topic")
     at.add_argument("--max-width", dest="max_width", type=int, default=1440,
                     help="超过该宽度的图自动等比缩小（0=不缩）")
     at.add_argument("--require-all", dest="require_all", action="store_true",
