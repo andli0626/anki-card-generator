@@ -9,7 +9,7 @@
 
 ## 1. 从全栈视角选图（先判断画哪种）
 
-一张图只表达一个维度，别把架构、类关系、时序塞一张。画图选择口径：**「不看图说不清、看了图一眼记住」才画**，否则不画；但每张卡仍须有主题配图（没有合适结构图时用 `card_illustration.py` 补主题图，见 `references/topic-illustrations.md`）。
+一张图只表达一个维度，别把架构、类关系、时序塞一张。画图选择口径：**「不看图说不清、看了图一眼记住」才画**，否则不画；配图按需，不强制每张卡都有图，但每个专题至少 1 条自绘配图（需要补图的卡用 `card_illustration.py --point-id`，见 `references/topic-illustrations.md`）。
 
 | 你想讲清什么 | 用哪种 `type` | 典型场景 |
 |---|---|---|
@@ -150,5 +150,5 @@ python3 "$SKILL_DIR/scripts/code_diagram.py" --attach gen/cards.json \
 | 终态没文字 | `end` 状态 `label` 留空 | 填 `label` 自动改粗边带字画法；要纯终止符才留空 |
 | 挂卡后图不显示 | image 用了绝对路径或文件不在 cards.json 同级 | 用相对路径；`build_apkg.py` 会改名进包 |
 | ER 主外键没标红 | `key` 写成小写或全名 | 只认 `PK`/`FK`/`UK`（大小写不敏感） |
-| 缺主题配图 | 卡检报 `image_required` | 先挂结构图，其余卡用 `card_illustration.py spec` → 文生图 → `attach`（或 `render`）补齐 |
+| 缺自绘配图 | 卡检报 `self_illustration_required` | 先挂结构图或选 1 张适合图解的卡用 `card_illustration.py render --point-id`；其余需要图的卡按需 `spec --point-id` → 文生图 → `attach` |
 | 一图挂太多卡 | 图册化 | 一图 ≤3 卡，超了拆图或改文字判据；旧专题兼容模式才看 `image_ratio` |

@@ -110,15 +110,15 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 - 结论带明显时代前提时（版本号、榜单、「最新」「目前」），卡面写成「按 <年份> 的说法：…」，不要写成 timeless 事实。
 - 抓不到发布时间就写「未获取」，并在该卡的 `claim` 备注里写「时效未知」。
 
-## 九、配图：原文图优先 + 逐卡主题图
+## 九、配图：原文图优先 + 按需主题图
 
-- 默认口径：**每张卡至少一张说明当前主题的配图**（`check_cards.py` 缺图报 `image_required`；旧专题兼容才加 `--allow-missing-image`）。完整规则见 `references/topic-illustrations.md`。
+- 默认口径：**按需配图，不是每张卡都要图；但每个专题至少 1 条自绘配图**（`image_origin=self`，缺自绘 `self_illustration_required`）。完整规则见 `references/topic-illustrations.md`。
 - **原文图**：`image_origin: "web"`，图只能来自 `source/media/`（或 `ingest/media/`），`check_cards --web-media-root` 会校验。装饰图（头像、二维码、尾部 banner）不挂；图注写「看什么」，不写「示意图」。
 - **自绘图**：文中没有、但「看图才懂」的机制 / 层级 / 对比 / 论证链，用 `concept_diagram.py`（`flow` / `tree` / `compare` / `chain` / `timeline`），图注以「自绘：」开头，`image_origin: "self"`。
-- **主题图补齐**：其余卡用 `card_illustration.py spec` 产出逐卡 prompt → 文生图 → `attach`（`image_origin: "ai"`，图注以「主题图：」开头）；没有绘图工具时 `render` 离线画主题图（`self`）。画面只表现主题与概念关系，**正面不剧透答案**；AI 图不伪造原文截图或真实照片。
+- **按需补主题图**：只给真正需要图解的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach`（`image_origin: "ai"`，图注以「主题图：」开头）；至少选 1 张适合图解的卡用 `render --point-id` 离线自绘（`self`，图注「自绘：」开头）或 `concept_diagram.py`。画面只表现主题与概念关系，**正面不剧透答案**；AI 图不伪造原文截图或真实照片。
 - **一图流 / 长图文章**：先跑 `article_ocr.py` 把图里的文字补成 `source/<标题>-OCR补充.md`（标「待人工校对」），
   再走 ingest。OCR 文本进卡时，事实条目标 `status: "ocr"`，引用不得当作逐字原文。
-- 一图最多挂 3 张卡且问法不同；配图比例不再按 20–45% 抽配，逐卡必配。
+- 一图最多挂 3 张卡且问法不同；配图比例按 `--profile` 给建议告警（tech 15–45% / book 20–50% / article 20–45%），只为需要的卡配图。
 
 ## 十、与轨道 C / D 的边界
 
@@ -152,7 +152,7 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 | 事实当已验证 | 解读稿写「经核实」「确实如此」 | 本流程不联网，只能写「原文声称·未核实」 |
 | 引用过长 | 整段抄原文，一张卡 200 字 | 引用 ≤80 字，其余转述 |
 | OCR 当原文 | 长图识别结果被逐字引用 | 标 `status=ocr`，解读稿注明出处为 OCR，引用前对照原图 |
-| 图册化 | 一张图挂 5 张卡，或配无关装饰图 | 一图 ≤3 卡；每张卡用自己的主题图 |
+| 图册化 | 一张图挂 5 张卡，或给所有卡凑无关装饰图 | 一图 ≤3 卡；只给需要图解的卡配主题图 |
 | 自绘图/AI 图冒充原图 | `image_origin` 缺失或写错、图注写「原图」 | 自绘图图注以「自绘：」开头，AI 主题图写 `ai` 且图注以「主题图：」开头 |
-| 缺主题配图 | 卡检报 `image_required` | 先挂原文图，其余跑 `card_illustration.py` 补齐（旧专题兼容才加 `--allow-missing-image`） |
+| 缺自绘配图 | 卡检报 `self_illustration_required` | 选 1 张适合图解的卡跑 `card_illustration.py render --point-id`，或加 `concept_diagram.py` 自绘结构图 |
 | 时效丢失 | 2023 年的结论写成 timeless 事实 | 卡面写「按 <年份> 的说法」，或标 claim 备注 |

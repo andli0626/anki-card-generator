@@ -193,14 +193,14 @@ class DeliveryTests(unittest.TestCase):
                                      loc={}, kind='text', images=[]) for k, t in
                                 [('a', '缓存周期是30秒。'), ('b', '先尝试回忆，再核对原文。')]]}
         delivery.write(self.chunks, self.data)
-        # 逐卡主题配图是默认口径：夹具卡都带上存在的配图与来源。
+        # 按需主题配图口径：夹具卡可带配图与来源，专题至少保留 1 条自绘。
         for name in ('card.png', 'card2.png'):
             (self.root / name).write_bytes(PNG_1X1)
         self.qa = dict(point_id='recall', chunk_id='b', type='qa', front='检索练习的步骤是什么？',
                        back='<ul><li>先尝试回忆</li><li>再核对原文</li></ul>',
-                       image='card.png', image_caption='主题图：检索练习', image_origin='ai')
+                       image='card.png', image_caption='自绘：检索练习', image_origin='self')
         self.cloze = dict(point_id='timeout', chunk_id='a', type='cloze', text='缓存周期是{{c1::30秒}}。', extra='按原文设置。',
-                          image='card2.png', image_caption='主题图：缓存周期', image_origin='ai')
+                          image='card2.png', image_caption='自绘：缓存周期', image_origin='self')
         self.args = ['--out', str(self.root), '--deck', '练习', '--category', '练习']
 
     def command(self, action, *flags):

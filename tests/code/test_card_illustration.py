@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""逐卡主题配图（card_illustration.py）与默认必配卡检的回归测试。
+"""按需主题配图（card_illustration.py）与卡检口径的回归测试。
 
 覆盖：
   - spec/prompt 只用主题信息，qa 配图不引用 back 答案（不剧透）
   - 离线 render 写回 image/image_caption/image_origin、备份、PNG 可读
+  - 按 point_id 只给选中的卡配图（不强迫每张卡都有图）
   - spec → 文生图 → attach：缺失 --require-all 退出 1、坏图拒绝、超宽缩放
   - 已有配图默认保留，--force 才重生成任务
   - atoms 标准布局的图片相对路径
-  - check_cards 默认逐卡必配与 --allow-missing-image 兼容开关
+  - check_cards 默认按需配图 + 每个专题至少一条自绘配图（image_origin=self）
+  - --require-all-images 显式逐卡必配；--allow-no-self-image 兼容旧专题
 
 运行：
   python3 -m unittest discover -s tests -p "test_*.py"
@@ -149,13 +151,32 @@ class IllustrationCommandTests(unittest.TestCase):
 
         checked = self.run_check()
         self.assertTrue(checked["ok"], checked["problems"])
-        self.assertTrue(checked["image"]["required"])
+        self.assertFalse(checked["image"]["required"])
+        self.assertEqual(checked["image"]["self"], 2)
+        self.assertTrue(checked["image"]["self_required"])
         self.assertEqual(checked["image"]["ratio"], 1.0)
-        self.assertNotIn("image_too_many", {w["code"] for w in checked["warnings"]})
+        self.assertIn("image_too_many", {w["code"] for w in checked["warnings"]})
 
         again = self.run_ci(["render", "--cards", str(self.cards_path),
                              "--out-dir", str(self.out_dir)])
         self.assertEqual((again["generated"], again["kept"]), (0, 2))
+
+    @unittest.skipUnless(ci._pil(), "需要 Pillow 才能离线渲染主题图")
+    def test_render_can_select_single_card_for_self_image(self):
+        self.write_cards([make_card(), make_cloze()])
+        result = self.run_ci(["render", "--cards", str(self.cards_path),
+                              "--out-dir", str(self.out_dir),
+                              "--point-id", "recall"])
+        self.assertEqual((result["total"], result["generated"], result["kept"]), (1, 1, 0))
+        cards = self.read_cards()
+        self.assertEqual(cards[0]["image_origin"], "self")
+        self.assertTrue(cards[0]["image_caption"].startswith("自绘："))
+        self.assertFalse(cards[1].get("image"))
+        checked = self.run_check()
+        self.assertTrue(checked["ok"], checked["problems"])
+        self.assertFalse(checked["image"]["required"])
+        self.assertEqual(checked["image"]["self"], 1)
+        self.assertEqual(checked["image"]["ratio"], 0.5)
 
     @unittest.skipUnless(ci._pil(), "需要 Pillow 才能生成测试图片并验证缩放")
     def test_spec_attach_require_all_invalid_and_shrink(self):
@@ -211,7 +232,11 @@ class IllustrationCommandTests(unittest.TestCase):
         self.assertEqual(len(manifest["images"]), 2)
         backup = Path(str(self.cards_path) + ".before-illustration.json")
         self.assertTrue(backup.is_file())
-        self.assertTrue(self.run_check()["ok"])
+        # 全是 AI 图时，默认卡检要求至少有一条自绘配图
+        checked = self.run_check()
+        self.assertFalse(checked["ok"])
+        self.assertIn("self_illustration_required", {p["code"] for p in checked["problems"]})
+        self.assertTrue(self.run_check("--allow-no-self-image")["ok"])
 
         # 已有配图且文件存在：spec 默认保留，--force 才重生成
         kept = self.run_ci(["spec", "--cards", str(self.cards_path),
@@ -249,32 +274,57 @@ class IllustrationCheckGateTests(unittest.TestCase):
             json.dumps({"deck": "测试", "cards": cards}, ensure_ascii=False, indent=2),
             encoding="utf-8")
 
-    def test_check_requires_image_by_default_with_compat_flag(self):
-        self.write_cards([make_card()])
-        strict = check_cards.check(["--cards", str(self.cards_path)])
+    def test_check_on_demand_but_requires_one_self_image(self):
+        self.write_cards([make_card(), make_cloze()])
+        default = check_cards.check(["--cards", str(self.cards_path)])
+        self.assertFalse(default["ok"])
+        codes = {p["code"] for p in default["problems"]}
+        self.assertIn("self_illustration_required", codes)
+        self.assertNotIn("image_required", codes)
+        self.assertFalse(default["image"]["required"])
+        self.assertEqual(default["image"]["self"], 0)
+        self.assertEqual(default["image"]["ratio"], 0.0)
+
+        legacy = check_cards.check(["--cards", str(self.cards_path), "--allow-no-self-image"])
+        self.assertTrue(legacy["ok"], legacy["problems"])
+        self.assertFalse(legacy["image"]["required"])
+        self.assertFalse(legacy["image"]["self_required"])
+
+    @unittest.skipUnless(ci._pil(), "需要 Pillow 才能离线渲染主题图")
+    def test_on_demand_allows_other_cards_without_image_but_requires_self(self):
+        self.write_cards([make_card(), make_cloze()])
+        ci.main(["render", "--cards", str(self.cards_path),
+                 "--out-dir", str(self.tmp / "figs" / "illustrations"),
+                 "--point-id", "recall"])
+        default = check_cards.check(["--cards", str(self.cards_path)])
+        self.assertTrue(default["ok"], default["problems"])
+        self.assertFalse(default["image"]["required"])
+        self.assertEqual(default["image"]["self"], 1)
+        self.assertEqual(default["image"]["ratio"], 0.5)
+
+        strict = check_cards.check(["--cards", str(self.cards_path), "--require-all-images"])
         self.assertFalse(strict["ok"])
-        codes = {p["code"] for p in strict["problems"]}
-        self.assertIn("image_required", codes)
+        self.assertIn("image_required", {p["code"] for p in strict["problems"]})
         self.assertTrue(strict["image"]["required"])
-        self.assertEqual(strict["image"]["missing"], ["K-0001"])
+        self.assertEqual(strict["image"]["missing"], ["K-0002"])
 
         compat = check_cards.check(["--cards", str(self.cards_path), "--allow-missing-image"])
         self.assertTrue(compat["ok"], compat["problems"])
         self.assertFalse(compat["image"]["required"])
-        self.assertEqual(compat["image"]["ratio"], 0.0)
 
     def test_image_field_or_inline_img_counts_as_illustrated(self):
         (self.tmp / "pic.png").write_bytes(PNG_1X1)
         self.write_cards([
             make_card(kid="K-0001", point_id="a", image="pic.png",
-                      image_caption="主题图：检索练习", image_origin="ai"),
+                      image_caption="自绘：检索练习", image_origin="self"),
             make_card(kid="K-0002", point_id="b", front="内嵌图片时这是什么？",
                       back='<ul><li>要点一</li><li>要点二</li></ul><img src="pic.png">',
-                      image_caption="内嵌图", image_origin="ai"),
+                      image_caption="主题图：内嵌图", image_origin="ai"),
         ])
         result = check_cards.check(["--cards", str(self.cards_path)])
         self.assertTrue(result["ok"], result["problems"])
         self.assertEqual(result["image"]["cards"], 2)
+        self.assertEqual(result["image"]["self"], 1)
         self.assertEqual(result["image"]["ratio"], 1.0)
 
 

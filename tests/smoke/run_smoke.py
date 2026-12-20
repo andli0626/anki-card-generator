@@ -87,7 +87,7 @@ def main():
         with open(atoms_path, "w", encoding="utf-8") as f:
             json.dump(atoms, f, ensure_ascii=False)
 
-        # 逐卡主题配图：冒烟不依赖模型，直接走 Pillow 离线 render 写回 atoms。
+        # 按需主题配图：冒烟不依赖模型，直接走 Pillow 离线 render 写回 atoms（至少 1 条自绘）。
         run_step("card_illustration render", [
             PY, os.path.join(SCRIPTS, "card_illustration.py"), "render",
             "--atoms", atoms_path, "--root", out, "--theme", "paper",

@@ -25,13 +25,13 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK" --pe
 
 `point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
 
-默认口径要求**每张卡至少有一张说明当前主题的配图**。现有原文图/自绘/结构图可直接挂在 atoms 上；其余卡在 merge 后或写 atoms 后用 `scripts/card_illustration.py` 补齐（`spec` → 生成 → `attach --require-all`，或离线 `render`），详见 [逐卡主题配图](topic-illustrations.md)。不补图会在 `prepare`/`publish` 的卡检里报 `image_required`。
+默认口径是**按需配图**：不是每张卡都要图，只在图片能帮助解释主题时配；但每个专题至少要有 **1 条自绘配图**（`image_origin=self`，图注以「自绘：」开头），缺自绘会在卡检里报 `self_illustration_required`。原文图/自绘/结构图可直接挂在 atoms 上；需要补图的卡用 `scripts/card_illustration.py --point-id` 选中（`spec` → 生成 → `attach`，或 `render --point-id` 离线自绘），详见 [按需主题配图](topic-illustrations.md)。默认不要求每卡有图。
 
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认逐卡强制有图；只有兼容尚未补图的旧专题时才加 `--allow-missing-image`。
+新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认按需检查配图并强制至少 1 条自绘配图；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-self-image` 与 `--allow-missing-image`。
 
 ## 逐条语义审核
 

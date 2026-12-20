@@ -6,7 +6,7 @@
 
 ### A0. 网页 / 公众号链接（脚本，可选但优先）
 
-用户给的是 URL（公众号、知乎、博客、在线文档网页）时，**不要直接把 web_fetch 的文字存成 md**：公众号图片是 `data-src` 懒加载 + Referer 防盗链，纯文本抓取会丢掉全部配图，后面「逐卡主题配图」的原文图就无图可挂。
+用户给的是 URL（公众号、知乎、博客、在线文档网页）时，**不要直接把 web_fetch 的文字存成 md**：公众号图片是 `data-src` 懒加载 + Referer 防盗链，纯文本抓取会丢掉全部配图，后面「按需主题配图」的原文图就无图可挂。
 
 ```bash
 python3 $SKILL_DIR/scripts/fetch_web.py --url "<链接>" --out $OUT/source --name "<短名>"
@@ -128,15 +128,15 @@ python3 $SKILL_DIR/scripts/article_init.py \
 
 七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
 
-**逐卡主题配图（每张卡至少一张，详见 `references/topic-illustrations.md`）**：
+**按需主题配图（不是每张卡都要图，但至少 1 条自绘，详见 `references/topic-illustrations.md`）**：
 
-- 默认口径：每张卡都要有说明当前主题的配图；`check_cards.py` 缺图报硬问题 `image_required`（旧专题兼容才加 `--allow-missing-image`）。不再按「配图比例 20–35%」抽配，也不再报 `image_too_many`。
-- 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余卡用 `card_illustration.py` 补齐：`spec` → 文生图 → `attach`（`ai`，图注「主题图：」），没有绘图工具时 `render` 离线画主题图（`self`，图注「自绘：」）。
+- 默认口径：按需配图，不强制每张卡都有图；`check_cards.py` 默认要求至少 1 条自绘配图（缺自绘报 `self_illustration_required`），并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。
+- 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余真正需要图解的卡用 `card_illustration.py --point-id` 补图：`spec` → 文生图 → `attach`（`ai`，图注「主题图：」），或 `render --point-id` 离线自绘（`self`，图注「自绘：」）；简单事实卡可不配图。
 - 配图只说明主题，**正面不剧透**：问答/判断/选择/代码卡的图显示在正面，画面与图注不写背面答案、结论或判据；填空卡图在答案面，可强化答案。
 - atoms 写 `"image": "<路径>"` + `"image_caption": "看这张图先看什么"` + `"image_origin"`；图注别写「图片」「示意图」这类空话。字段内嵌 `<img>` 也算有图，但优先用结构化 `image` 字段。
 - 配图清单每行都带 **像素 / 体积 / 出现在哪些块 / 挂卡提示**（`800KB` 以上是大图、`1080×61` 这种超宽条幅多半是表头分割、`388×174` 多半是按钮截图），先按提示筛，再按「出现在哪个 chunk」对上原文上下文；清单上限 60 张，超过才折叠。
 - 一图最多挂 **3 张卡** 且问法必须不同；超过报 `image_overused`。
-- **章节配图用 `scripts/weread_figures.py`**（C3.5）：`--detect` 先找候选图区 → 人工复核 → `--apply` 按卡号写回 `image`/`image_caption`/`image_origin` → 输出 `figure-map.json`；知识点自绘图用 `concept_diagram.py`，其余逐卡主题图用 `card_illustration.py`。
+- **章节配图用 `scripts/weread_figures.py`**（C3.5）：`--detect` 先找候选图区 → 人工复核 → `--apply` 按卡号写回 `image`/`image_caption`/`image_origin` → 输出 `figure-map.json`；知识点自绘图用 `concept_diagram.py`，其余按需主题图用 `card_illustration.py --point-id`。
 - **敏感图先筛**：儿童/学生正脸、身份证件、聊天记录里的手机号、家庭住址、成绩单，一律不挂卡；要用就裁到只剩界面/流程部分，或改用不含个人信息的架构图、示意图。
 - 预览与出包同一套渲染：`build_preview.py` 会把 `image` 一起收进 HTML（`media` 字段会显示实际图片数），预览里看不到图就说明 `cards.json` 的 `image` 路径不对。
 

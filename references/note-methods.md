@@ -101,15 +101,15 @@
 - **日志**：`log.snippet.md` 记一行「YYYY-MM-DD 导入 <文档>，新增 N 张卡、M 条笔记」。
 - 断链为零：`[[目标]]` 必须能对上本次生成的笔记名或已存在的笔记名，否则 `plan_cards.py merge` 报 `broken_links`。
 
-## 十、逐卡主题配图（每张卡至少一张）
+## 十、按需主题配图（不是每卡必配，但至少 1 条自绘）
 
-**默认口径：每张 Anki 笔记至少有一张说明当前主题的配图。** `check_cards.py` 默认逐卡检查，缺图报硬问题 `image_required`；只有兼容尚未补图的旧专题时才临时加 `--allow-missing-image`。完整流程见 `references/topic-illustrations.md`。
+**默认口径：按需配图，不是每张 Anki 笔记都必须有图；但每次生成一个专题至少要有 1 条带自绘配图的笔记**（`image_origin: "self"`，图注以「自绘：」开头）。`check_cards.py` 默认按需校验：缺自绘报硬问题 `self_illustration_required`，不强制每张卡有图，并按 `--profile` 给比例建议告警。只有专题明确要求每卡有图时才加 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容。完整流程见 `references/topic-illustrations.md`。
 
 **选图顺序**：
 
 1. **原文图优先**：`part-XX.md` 的「本批可用配图」、书中裁图（`book`）、网页原文媒体（`web`）、工程结构图（`code`）。界面截图、架构/分层图、流程图、状态迁移图、前后对比图、报错截图、趋势图，以及书籍解读里的主张/论证链/前提假设关系图，能解释主题就挂。
 2. **自绘结构图**：原文没有、但机制/层级/对比/论证链看图更清楚时，用 `concept_diagram.py`（`self`，图注「自绘：」开头）；五种图型 `flow / tree / compare / chain / timeline`。
-3. **逐卡主题图补齐**：其余卡用 `card_illustration.py` 按主题生成——推荐 `spec` 产出逐卡 prompt → 用绘图工具生成到 `items[].out` → `attach` 写回（`image_origin: "ai"`，图注「主题图：」开头）；没有绘图工具时 `render` 用 Pillow 离线画主题概念图（`image_origin: "self"`，图注「自绘：」开头）。
+3. **按需主题图**：只给其余真正需要图解的卡用 `card_illustration.py --point-id` 按主题生成——推荐 `spec` 产出所选卡 prompt → 用绘图工具生成到 `items[].out` → `attach` 写回（`image_origin: "ai"`，图注「主题图：」开头）；至少选 1 张适合图解的卡用 `render --point-id` 离线画主题概念图（`image_origin: "self"`，图注「自绘：」开头）。简单定义、单条命令/数值卡可不配图。
 
 **硬规则**：
 
@@ -120,18 +120,20 @@
 - **手机可读**：竖版或 4:3 主题图，宽 ≤1440px（`attach` 会自动缩超宽图）；生成后打开 PNG 复核中文无方框、文字没被裁、关系一眼懂。
 
 ```bash
-# 逐卡主题图：文生图路线（推荐）
-python3 card_illustration.py spec --cards gen/cards.json
+# 按需主题图：文生图路线（推荐，--point-id 可多次，只处理选中卡）
+python3 card_illustration.py spec --cards gen/cards.json --point-id 5
 # 按 figs/illustrations/spec.json 的 items[].prompt 生成图片到 items[].out
 python3 card_illustration.py attach --cards gen/cards.json \
-  --spec figs/illustrations/spec.json --require-all
-# 离线兜底（无绘图工具）
-python3 card_illustration.py render --cards gen/cards.json
+  --spec figs/illustrations/spec.json
+# 离线自绘兜底（至少选 1 张适合图解的卡）
+python3 card_illustration.py render --cards gen/cards.json --point-id 2
 
 # 自绘结构图（五种图型 flow / tree / compare / chain / timeline）
 python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段.png \
   --attach gen/cards.json --cards 3,7 --caption "自绘：四段流程，先看箭头再看第二步输入"
 ```
+
+需要每张卡都有图时才加 `--require-all-images`（`attach --require-all` / `check_cards.py --require-all-images`）；旧专题不想补自绘可临时加 `--allow-no-self-image`。
 
 写法：
 
@@ -169,7 +171,7 @@ python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段
 | `layer` | `source` / `read` / `mine` | 原文 / 我的转述 / 我的判断 | 缺失是**硬错误**；`read`+`mine` 占比 <15% 报 `layer_ratio_low` |
 | `kpoint` | `claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码 | 知识点类型 | 缺失/非法告警；全篇缺 `claim` 或缺 `premise`/`bound` 报 `kpoint_structure`（摘抄式解读） |
 | `claim` | `plan/claims.json` 的 id | 卡背数字 / 统计 / 引用对应的事实条目 | id 不存在是**硬错误**；卡背有数字却没标报 `claim_unmarked` |
-| `image_origin` | `web` / `self` / `ai`（`book` / `code` 沿用） | 图片来源 | 默认逐卡必配有图（`image_required`）；`web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；`self` 图注以「自绘：」开头，`ai` 图注以「主题图：」开头 |
+| `image_origin` | `web` / `self` / `ai`（`book` / `code` 沿用） | 图片来源 | 按需配图，不强制每卡有图，但专题至少 1 条自绘（缺自绘 `self_illustration_required`）；`web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；`self` 图注以「自绘：」开头，`ai` 图注以「主题图：」开头 |
 
 - 文章场景 `image_origin` 写 `web`：媒体来源是文章而不是书，**别混用 `book`**；`--web-media-root $OUT/source/media` 会校验图确实来自原文。
 - 事实清单状态只有 `unverified` / `self_contradict` / `suspect` / `ocr` 四种——**本流程不联网核实，没有「已核实」**；

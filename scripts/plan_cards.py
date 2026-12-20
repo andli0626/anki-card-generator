@@ -82,8 +82,8 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ```
 - 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
-- `image`：每张卡最终都必须至少有一张「说明当前主题」的配图。优先从下面的「本批可用配图」里挑真正解释主题的原文图（写路径 + `image_caption` + `image_origin`）；没有合适原文图可先留空，本批 atoms 写完后统一跑 `card_illustration.py`（`spec` → 文生图 → `attach`，或没有绘图工具时 `render` 离线主题图）逐卡生成并写回。画面只表现主题，不写答案要点，避免正面剧透。
-- 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。不要再凭感觉跳过配图——`check_cards.py` 默认每卡必查，缺少配图会报 `image_required`。
+- `image`：按需配图，不是每张卡都必须有图。只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从下面的「本批可用配图」里挑真正解释主题的原文图（写路径 + `image_caption` + `image_origin`）；需要补图的卡在本批 atoms 写完后跑 `card_illustration.py`（`spec` → 文生图 → `attach`，或没有绘图工具时 `render`）写回。每个专题至少要有 1 张自绘配图（`image_origin=self`，图注以「自绘：」开头），可用 `card_illustration.py render --point-id <id>` 为选中的一张卡生成，或增加 `concept_diagram.py` 自绘结构图。画面只表现主题，不写答案要点，避免正面剧透。
+- 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。`check_cards.py` 默认按需校验：给出配图就查文件、来源和图注，并按 `--profile` 给比例建议告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`。
 
 ## 原文（带 chunk_id、章节、行号）
 

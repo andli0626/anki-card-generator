@@ -255,15 +255,21 @@ def check(argv=None, media_base=None):
     ap.add_argument("--max-front", type=int, default=70)
     ap.add_argument("--dup-threshold", type=float, default=0.86)
     ap.add_argument("--min-image-ratio", type=float, default=None,
-                    help="配图卡比例下限（默认要求每卡至少一张配图；显式给值可覆盖）")
+                    help="配图卡比例下限（默认按 --profile 的建议区间；显式给值可覆盖）")
     ap.add_argument("--max-image-ratio", type=float, default=None,
-                    help="配图卡比例上限（默认在逐卡必配模式下为 100%%，不限上限）")
+                    help="配图卡比例上限（默认按 --profile 的建议区间；显式给值可覆盖）")
+    ap.add_argument("--require-all-images", dest="require_all_images", action="store_true",
+                    help="仅当专题明确要求每张卡都有主题配图时开启：缺图报硬问题 image_required；"
+                         "默认按需配图，不强制每张卡都有图")
     ap.add_argument("--allow-missing-image", dest="allow_missing_image", action="store_true",
-                    help="兼容旧专题：允许部分卡没有配图（默认每张 Anki 笔记都要求至少一张主题配图）")
+                    help="旧命令兼容参数：默认已按需配图、允许部分卡没有配图，此参数保留但无额外作用")
+    ap.add_argument("--allow-no-self-image", dest="allow_no_self_image", action="store_true",
+                    help="旧专题兼容：允许没有自绘配图（默认每个专题至少需要一条带自绘配图的笔记）")
     ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
                     help="tech=技术/教材；book=书籍解读；article=文章解读（layer 必填、"
-                         "查知识点类型与事实标注）。默认逐卡必配图；配合 --allow-missing-image "
-                         "时按旧比例区间告警：tech 15–45%% / book 20–50%% / article 20–45%%")
+                         "查知识点类型与事实标注）。默认按需配图，按建议比例区间告警："
+                         "tech 15–45%% / book 20–50%% / article 20–45%%；"
+                         "加 --require-all-images 才逐卡必配")
     ap.add_argument("--quote-source", dest="quote_source", default=None,
                     help="原文路径（md/txt 目录或 chunks.json）：校验卡内引用是否逐字可查")
     ap.add_argument("--claims", default=None,
@@ -281,7 +287,7 @@ def check(argv=None, media_base=None):
                     help="跳过代码示例卡的片段比对（默认开启：code 字段必须能在 code_ref 行区间逐字命中）")
     args = ap.parse_args(argv)
 
-    require_image = not args.allow_missing_image
+    require_image = args.require_all_images
     if args.min_image_ratio is None:
         if require_image:
             args.min_image_ratio = 1.0
@@ -612,9 +618,9 @@ def check(argv=None, media_base=None):
             if require_image:
                 image_missing.append(kid)
                 bad("image_required", kid,
-                    "每张 Anki 笔记至少需要一张主题配图：跑 "
-                    "`card_illustration.py render`（离线）或 `spec` → 文生图 → `attach`；"
-                    "旧专题排查可临时加 --allow-missing-image")
+                    "本专题启用了 --require-all-images：每张 Anki 笔记至少需要一张主题配图："
+                    "跑 `card_illustration.py render`（离线）或 `spec` → 文生图 → `attach`；"
+                    "默认按需配图时不需要强制每张卡有图")
 
         if typ == "cloze":
             text = c.get("text") or ""
@@ -822,6 +828,18 @@ def check(argv=None, media_base=None):
             warn("layer_ratio_low", "-",
                  "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
 
+    # 配图统计：默认按需配图，但每个专题至少保留一条自绘配图（image_origin=self）
+    def _has_image(c):
+        return bool(c.get("image")) or bool(IMG_TAG_RE.search(
+            "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
+    img_cards = sum(1 for c in cards if _has_image(c))
+    self_cards = sum(1 for c in cards if _has_image(c) and c.get("image_origin") == "self")
+    if cards and not args.allow_no_self_image and self_cards < 1:
+        bad("self_illustration_required", "-",
+            "每个专题至少需要一条带自绘配图的笔记（image_origin=self，图注以「自绘：」开头）："
+            "可用 `card_illustration.py render --cards ... --point-id <id>` 为一张适合图解的卡生成自绘图，"
+            "或用 `concept_diagram.py` 自绘结构图；旧专题兼容可加 --allow-no-self-image")
+
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
               "profile": args.profile,
@@ -836,21 +854,20 @@ def check(argv=None, media_base=None):
     result["kpoints"] = kpoints
     result["layers"] = layer_counts
     result["claims"] = claims_result
-    # 配图比例：默认逐卡必配（min=max=1.0）；兼容旧专题或显式给比例时才按区间告警
-    img_cards = sum(1 for c in cards if c.get("image") or IMG_TAG_RE.search(
-        "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
+    # 配图比例：默认按需配图，按 profile 建议区间告警；只有显式 --require-all-images 才逐卡必配
     img_ratio = round(img_cards / max(1, len(cards)), 3)
     result["image"] = {"cards": img_cards, "total": len(cards), "ratio": img_ratio,
                        "min": args.min_image_ratio, "max": args.max_image_ratio,
-                       "required": require_image, "missing": image_missing}
+                       "required": require_image, "missing": image_missing,
+                       "self": self_cards, "self_required": not args.allow_no_self_image}
     if cards and img_ratio > args.max_image_ratio:
         warn("image_too_many", "%d/%d" % (img_cards, len(cards)),
-             "配图卡 %.1f%% 超过上限 %.0f%%，除非原文以图为主，否则按需再砍" % (
+             "配图卡 %.1f%% 超过建议上限 %.0f%%，除非原文以图为主，否则只保留真正帮助理解的图" % (
                  img_ratio * 100, args.max_image_ratio * 100))
     if not require_image and len(cards) >= 10 and img_ratio < args.min_image_ratio:
         warn("image_too_few", "%d/%d" % (img_cards, len(cards)),
-             "配图卡仅 %.1f%%，低于建议下限 %.0f%%：技术/教材章节的流程图、架构图、"
-             "表格、代码块应挂到对应卡（见 weread_figures.py）" % (
+             "配图卡仅 %.1f%%，低于建议下限 %.0f%%：如确有结构、流程或对比需要图解，"
+             "可按需补原文图或主题图（见 topic-illustrations.md），不要为凑比例加装饰图" % (
                  img_ratio * 100, args.min_image_ratio * 100))
     # 一图最多 3 卡：超过就是把牌组做成图册了
     overused = {p: ks for p, ks in image_use.items() if len(ks) > 3}

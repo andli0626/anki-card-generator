@@ -29,8 +29,9 @@
 | 结构图/代码图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
 | 结构图太宽/太高，手机看不清 | 节点过多或层深 + 横向布局 | 降 `--depth`、拆成 2–3 张（总览/内部/包结构）、或 `--rankdir TB`；节点 >25 一律拆 |
 | 一张结构图挂了 5 张卡 | 图册化，不是记忆卡 | 一图最多 3 卡且问法不同（分几组/这层放什么/改动落哪）；超了就把图拆细 |
-| 卡检报 `image_required` | 默认口径是逐卡至少一张主题配图 | 先挂原文图；其余跑 `card_illustration.py`（`spec` → 文生图 → `attach --require-all`，或离线 `render`）；旧专题排查临时加 `--allow-missing-image` 或 `delivery.py prepare/publish --allow-missing-image` |
-| 旧专题卡检报配图比例过高／过低 | 配图比例只在兼容模式告警 | 加 `--allow-missing-image` 后 `check_cards.py` 输出 `image.ratio`，按 `--profile` 建议区间（tech 15–45% / book 20–50% / article 20–45%）补图或拆分；默认逐卡必配模式下不限上限 |
+| 卡检报 `self_illustration_required` | 默认按需配图，但每个专题至少 1 条自绘配图 | 选 1 张适合图解的卡跑 `card_illustration.py render --point-id <id>`（或加 `concept_diagram.py` 自绘结构图）；旧专题兼容可加 `--allow-no-self-image` |
+| 卡检报配图比例过高／过低 | 默认按需配图时仍按 `--profile` 给建议区间告警 | 按 `image.ratio` 与建议区间（tech 15–45% / book 20–50% / article 20–45%）检查；只补真正需要图解的卡，不要为凑比例加图 |
+| 卡检报 `image_required` | 只有显式开启 `--require-all-images` 才报 | 专题确实要求每张卡都有图时再补齐，否则去掉 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容 |
 | 同内容出现两张 | 更换了 `front` 文案 | 稳定 guid 依赖 `front`，改写文案即视为新卡 |
 | `ingest` 报 `low_text` | 扫描件/图片型 PDF，抽不出正文 | 先 OCR（`verified-image-ocr` / mediakit），再喂 md |
 | 切块把整节吞进表格 | 段落紧贴表格行，没有空行 | 源文件表格前后留空行；脚本已做「短引导句并入表格」的兜底 |

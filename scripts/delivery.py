@@ -192,8 +192,10 @@ def merge(args, root, stage, old, chunks):
     for opt in ("claims", "code_root", "quote_source", "figure_map", "code_map", "web_media_root"):
         if getattr(args, opt):
             argv.extend(["--" + opt.replace('_', '-'), getattr(args, opt)])
-    if getattr(args, "allow_missing_image", False):
-        argv.append("--allow-missing-image")
+    if getattr(args, "require_all_images", False):
+        argv.append("--require-all-images")
+    if getattr(args, "allow_no_self_image", False):
+        argv.append("--allow-no-self-image")
     original = unique(old.get("cards", []), "point_id")
     # 对明确沿用的图片检查已冻结的副本，原始资料可能已经移动。
     check_cfg = dict(cfg, cards=[])
@@ -467,8 +469,13 @@ def main(argv=None):
         parser.add_argument("--" + key, type=int)
     parser.add_argument("--profile", choices=("tech", "book", "article"), default="tech")
     parser.add_argument("--subdeck", choices=("chapter", "none"), default="none")
+    parser.add_argument("--require-all-images", dest="require_all_images", action="store_true",
+                        help="仅当专题明确要求每张卡都有主题配图时开启：透传 check_cards 的逐卡必配检查；"
+                             "默认按需配图，不强制每张卡有图")
     parser.add_argument("--allow-missing-image", dest="allow_missing_image", action="store_true",
-                        help="兼容旧专题：卡检允许部分卡没有配图（默认每张卡都要求至少一张主题配图）")
+                        help="旧命令兼容参数：默认已按需配图，此参数保留但无额外作用")
+    parser.add_argument("--allow-no-self-image", dest="allow_no_self_image", action="store_true",
+                        help="旧专题兼容：允许没有自绘配图（默认每个专题至少需要一条带自绘配图的笔记）")
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)

@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card_illustration.py —— 逐卡主题配图：spec / render / attach
+"""card_illustration.py —— 按需主题配图：spec / render / attach
 
-目标：每张 Anki 笔记（卡片）至少有一张说明「当前主题」的配图。
+目标：按需为真正需要图片辅助理解的 Anki 笔记生成说明「当前主题」的配图；不要求每张卡都配图。
+每个专题仍建议至少有一条自绘配图（可用 render --point-id 为选中的一张卡生成）。
 两种生成路线，写回的是同一组字段（image / image_caption / image_origin）：
 
 1. 文生图路线（默认推荐，由 Agent 的绘图工具完成）：
    python3 scripts/card_illustration.py spec --cards OUT/gen/cards.json \
-       --out-dir OUT/figs/illustrations
+       --point-id <id1> <id2> --out-dir OUT/figs/illustrations
    # 按 figs/illustrations/prompts.md / spec.json 的 prompt 逐张生成图片，存到 spec 的 out 路径
    python3 scripts/card_illustration.py attach --cards OUT/gen/cards.json \
-       --spec OUT/figs/illustrations/spec.json --require-all
+       --spec OUT/figs/illustrations/spec.json
    # 也可以直接写回 atoms（累计交付流程，merge 会透传 image 字段）：
-   python3 scripts/card_illustration.py spec --atoms OUT/plan/atoms/part-*.json --root OUT
+   python3 scripts/card_illustration.py spec --atoms OUT/plan/atoms/part-*.json --point-id <id>
    python3 scripts/card_illustration.py attach --atoms OUT/plan/atoms/part-*.json \
-       --root OUT --spec OUT/figs/illustrations/spec.json --require-all
+       --root OUT --spec OUT/figs/illustrations/spec.json
 
-2. 离线路线（没有绘图工具 / 需要确定性兜底）：用 Pillow 画 paper 风格主题图并直接写回：
-   python3 scripts/card_illustration.py render --cards OUT/gen/cards.json
-   python3 scripts/card_illustration.py render --atoms OUT/plan/atoms/part-*.json --root OUT
+2. 离线自绘路线（没有绘图工具 / 需要确定性自绘兜底）：用 Pillow 画 paper 风格主题图并直接写回：
+   python3 scripts/card_illustration.py render --cards OUT/gen/cards.json --point-id <id>
+   python3 scripts/card_illustration.py render --atoms OUT/plan/atoms/part-*.json --point-id <id>
 
 口径：
-- 每张卡一张图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
+- 按需配图：只给结构、流程、对比、空间关系等真正需要图解的卡配图；简单定义/命令/数值卡可不配；
+- 每张卡一张主题图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
 - 填空卡配图显示在答案面，可适度强化答案；
 - 已有且文件存在的配图默认保留（加 --force 才重画）；
 - 写回前自动备份 <目标>.before-illustration.json；图默认存 figs/illustrations/；
@@ -323,6 +325,19 @@ def infer_atoms_root(files, explicit=None):
     return root, False
 
 
+def select_entries(entries, args):
+    pids = set(getattr(args, "point_ids", None) or [])
+    kids = set(getattr(args, "kids", None) or [])
+    if not pids and not kids:
+        return entries
+    picked = [e for e in entries
+              if (e.get("point_id") in pids) or (e.get("kid") in kids)]
+    if not picked:
+        raise SystemExit("没有匹配的卡片：point_id=%s kid=%s" % (
+            ",".join(sorted(pids)) or "-", ",".join(sorted(kids)) or "-"))
+    return picked
+
+
 def build_context(args):
     """读目标文件，返回 {kind, files, root, standard, entries, containers}。"""
     if getattr(args, "cards", None):
@@ -346,7 +361,7 @@ def build_context(args):
                 "id": "card:%s" % kid,
             })
         return {"kind": "cards", "files": [str(path)], "root": str(root),
-                "standard": True, "entries": entries,
+                "standard": True, "entries": select_entries(entries, args),
                 "containers": {str(path): cfg}}
     files = resolve_glob_args(args.atoms)
     root, standard = infer_atoms_root(files, getattr(args, "root", None))
@@ -372,7 +387,8 @@ def build_context(args):
                 "point_id": pid, "id": aid, "rel_file": rel,
             })
     return {"kind": "atoms", "files": files, "root": str(root),
-            "standard": standard, "entries": entries, "containers": containers}
+            "standard": standard, "entries": select_entries(entries, args),
+            "containers": containers}
 
 
 def resolve_out_dir(args, ctx):
@@ -807,23 +823,25 @@ def cmd_spec(args):
         "out_dir": str(out_dir),
         "size": {"width": args.width, "height": args.height},
         "total": len(items), "need": need, "keep": keep,
-        "instructions": "按 items[].prompt 用文生图工具生成图片并保存到 items[].out；"
-                        "全部需要项完成后运行 attach --spec 本文件（可加 --require-all）。",
+        "instructions": "按需从 items 中挑选真正需要图解的卡，用文生图工具生成图片并保存到 items[].out；"
+                        "完成后运行 attach --spec 本文件（默认只写回已生成的图；"
+                        "专题明确要求每卡有图时再加 --require-all）。",
         "items": items,
     }
     spec_path = out_dir / "spec.json"
     write_json_atomic(spec_path, spec)
 
-    md = ["# 逐卡主题配图任务清单", "",
-          "- 目标：%s（%d 条）" % (ctx["kind"], len(items)),
+    md = ["# 按需主题配图任务清单", "",
+          "- 目标：%s（%d 条，按需挑选需要图解的卡）" % (ctx["kind"], len(items)),
           "- 需要生成：%d 条；已有配图保留：%d 条" % (need, keep),
           "- 图片尺寸：%d×%d（4:3，PNG/JPG）" % (args.width, args.height),
-          "- 操作：逐条把下面 prompt 交给文生图工具，保存到对应 out 路径；全部完成后运行：",
+          "- 操作：按需挑选下面真正需要图解的 prompt，保存到对应 out 路径；完成后运行：",
           "",
           "```bash",
           "python3 scripts/card_illustration.py attach --%s ... \\" % ctx["kind"],
-          "  --spec %s --require-all" % spec_path,
-          "```", ""]
+          "  --spec %s" % spec_path,
+          "```", "",
+          "（只有专题明确要求每张卡都有图时，才在 attach 时追加 --require-all。）", ""]
     for i, it in enumerate(items, 1):
         md += ["## %d. %s%s ｜ %s" % (
             i, it["kid"], (" / " + it["point_id"]) if it["point_id"] else "", it["status"]),
@@ -1002,6 +1020,10 @@ def main(argv=None):
                        help="专题根目录（atoms 在 plan/atoms 下可自动推断；不推断时图片写绝对路径）")
         p.add_argument("--out-dir", dest="out_dir", default=None,
                        help="配图输出目录，默认 <root>/figs/illustrations")
+        p.add_argument("--point-id", dest="point_ids", nargs="+", default=None, metavar="ID",
+                       help="只处理指定 point_id 的卡片（按需配图时可只选需要图解的卡）")
+        p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
+                       help="只处理指定 kid 的卡片（可多个）")
 
     sp = sub.add_parser("spec", help="生成逐卡主题图任务清单（prompt + 输出路径）")
     add_target(sp)
@@ -1027,7 +1049,8 @@ def main(argv=None):
     at.add_argument("--max-width", dest="max_width", type=int, default=1440,
                     help="超过该宽度的图自动等比缩小（0=不缩）")
     at.add_argument("--require-all", dest="require_all", action="store_true",
-                    help="有缺图/坏图/未覆盖卡时退出码 1")
+                    help="仅当专题明确要求每张卡都有图时启用：有缺图/坏图/未覆盖卡时退出码 1；"
+                         "默认按需配图，只写回已生成的图")
     at.set_defaults(func=cmd_attach)
 
     args = ap.parse_args(argv)
