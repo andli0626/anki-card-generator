@@ -443,8 +443,8 @@ def cmd_split(args):
                     if c["id"] not in media_chunks[m]:
                         media_chunks[m].append(c["id"])
         if part_media:
-            md += ["## 本批可用配图（优先选用；每张卡仍须至少一张主题配图）", "",
-                   "共 %d 张，全部来自本批原文；挑真正解释主题的挂卡，其余卡用 card_illustration.py 补主题配图。"
+            md += ["## 本批可用配图（按需选用；不要求每卡有图，但专题至少 1 条自绘）", "",
+                   "共 %d 张，全部来自本批原文；只挑真正解释主题的挂卡，确需补图的卡用 card_illustration.py --point-id 生成（AI 或离线自绘），至少留 1 条自绘配图。"
                    % len(part_media),
                    "格式：`路径` ｜ 像素 ｜ 体积 ｜ 出现在哪些块 ｜ 提示", ""]
             for m in part_media[:60]:
