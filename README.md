@@ -78,12 +78,17 @@ python3 scripts/deck_align.py --cards $OUT/gen/cards.json --deck "<父牌组名>
 python3 scripts/anki_import.py --ping
 python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数>
 # 导入默认跑内容级校验：逐条比字段、查模型 CSS、查图片是否落到 collection.media
+# 校验全部通过后默认自动同步到 AnkiWeb（含媒体），并核对未同步笔记 usn=-1 归零
 python3 scripts/anki_import.py --apkg $OUT/<牌组>.apkg --check-only --deck "<牌组名>" --expect <张数>
 # 共享排版规范落后（仍居中 / 代码块深底不折行）时整段替换成当前版本
 python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数> --sync-styling
+# 已导入但没同步的存量笔记：只同步并核对；--dry-run 只看未同步数量
+python3 scripts/anki_import.py --sync-only --deck "<牌组名>"
+# 离线导入不同步
+python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" --expect <张数> --no-sync
 ```
 
-退出码 4 = 张数/层级不符，5 = 内容不符（字段没更新、CSS 缺规范、破图、绝对路径）。
+退出码 4 = 张数/层级不符，5 = 内容不符（字段没更新、CSS 缺规范、破图、绝对路径），6 = 同步失败（未登录、超过 300 MB、需检查数据库、全量同步或超时，JSON 里带 `hint`）。
 
 微信读书解读（轨道 C）：
 

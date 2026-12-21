@@ -64,4 +64,4 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 - 对照 `plan/knowledge-points.json` 检查漏点、未覆盖块和跳过项。检查 `review/quality.json`、`review/待处理.md` 和 `delivery/changes.json`。整体结构错误时停止替换，保留上次合格成果。
 - 对本批卡运行 `python3 scripts/mobile_check.py --cards "$OUT/gen/cards.json"`。手机模拟与真实客户端验证分开记录。首次使用新样式或改模板时跑 [样式矩阵](references/delivery.md)。
 - 交付 `delivery/cards.apkg`、TSV、可搜索翻面的 HTML、Markdown 总表、康奈尔和 Obsidian 笔记。列明新增、更新、保留、待处理及各项缺口。只用 APKG 重导。没有合格新增时明确说明旧包未变。
-- 仅在用户明确要求且工作区允许时操作客户端。`anki_import.py --dry-run` 不导入，`--check-only` 只复核。不要直接编辑 collection。用户询问技能更新时参阅 [更新说明](references/update.md)，运行副本差异用 `delivery.py doctor` 只读检查。
+- 仅在用户明确要求且工作区允许时操作客户端。`anki_import.py --dry-run` 不导入，`--check-only` 只复核；导入校验全部通过后默认自动同步到 AnkiWeb/同步服务（AnkiConnect `sync`，含媒体），并只读核对未同步笔记（`usn=-1`）归零，失败退出码 6；离线导入可加 `--no-sync`，已导入未同步的存量用 `--sync-only [--deck "牌组"]` 补同步（`--dry-run` 只读查看）。不要直接编辑 collection。用户询问技能更新时参阅 [更新说明](references/update.md)，运行副本差异用 `delivery.py doctor` 只读检查。

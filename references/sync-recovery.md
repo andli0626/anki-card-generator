@@ -3,6 +3,18 @@
 > 适用：Anki 同步失败（尤其「集合文件过大」）、类型数量暴涨、导入后体积失控。
 > 工具：`scripts/anki_optimize.py`（本技能自带；桌面入口在 `99-工具/anki-optimize/一键体检压缩.command`）
 
+## 导入后自动同步
+
+`scripts/anki_import.py` 在导入及全部校验通过后默认调用 AnkiConnect `sync`（含媒体同步），并用只读方式核对当前牌组（不传 `--deck` 则全库）中 `notes.usn = -1` 是否归零，避免「导入成功但服务端没收到」。
+
+```bash
+python3 scripts/anki_import.py --sync-only --dry-run            # 只读：上次同步时间 + 未同步笔记数
+python3 scripts/anki_import.py --sync-only --deck "<牌组名>"     # 补同步已导入但未同步的笔记
+python3 scripts/anki_import.py --import deck.apkg --deck "<牌组名>" --expect <张数> --no-sync  # 只导入不同步
+```
+
+同步失败退出码 `6`，JSON 的 `hint` 指向对应处置：未登录同步账号、集合超过 300 MB（走下面体检压缩）、需要「检查数据库」、需要全量同步/超时（在 Anki 窗口按提示选「上传到 AnkiWeb」后重跑 `--sync-only`）。
+
 ## 一、先认症状，再决定动不动手
 
 | 症状 | 判断 | 动作 |

@@ -6,12 +6,18 @@
   python3 anki_import.py --install-addon [--launch]      # 安装 AnkiConnect（需用户同意后再跑）
   python3 anki_import.py --import deck.apkg --deck "主题::子牌组" --expect 10
   python3 anki_import.py --import deck.apkg --deck "主题::子牌组" --sync-styling
+  python3 anki_import.py --import deck.apkg --deck "主题::子牌组" --no-sync   # 只导入不同步
+  python3 anki_import.py --sync-only --deck "主题::子牌组"                    # 只同步已导入笔记
+  python3 anki_import.py --sync-only --dry-run                               # 只看未同步笔记数
   python3 anki_import.py --apkg deck.apkg --check-only --deck "主题::子牌组" --expect 10
 
 导入默认做「内容级校验」（--no-content-check 可关）：张数对 ≠ 内容对，
 必须逐条比对笔记字段、模型 CSS、配图媒体，防止「导入成功但界面还是旧样式」。
+校验全部通过后默认触发 AnkiWeb/同步服务同步（含媒体），并用本地只读状态确认
+笔记的 usn 已归零（--no-sync 关闭）。
 
-退出码：0 成功 / 2 连接不上 / 3 导入失败 / 4 张数或层级校验不符 / 5 内容级校验不符。
+退出码：0 成功 / 2 连接不上 / 3 导入失败 / 4 张数或层级校验不符 / 5 内容级校验不符
+       / 6 同步失败。
 """
 
 import argparse
@@ -26,6 +32,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -39,6 +46,7 @@ CSS_MARKER = "全局共享排版规范"
 # 共享规范段的第一行（整段追加在 CSS 末尾，可据此整段替换成新版）
 CSS_BANNER = "/* 全局共享排版规范"
 ALIGN_CSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "styles", "_align.css")
+SYNC_TIMEOUT = 600
 
 
 def addon_dir():
@@ -373,6 +381,137 @@ def sync_styling(apkg, dry_run=False):
             "skipped": skipped, "dry_run": dry_run}
 
 
+def _unicase(a, b):
+    a, b = a.casefold(), b.casefold()
+    return (a > b) - (a < b)
+
+
+def profile_db_path():
+    """当前 profile 的 collection.anki2（只读核对同步状态用）。"""
+    try:
+        media_dir = call("getMediaDirPath", timeout=5) or ""
+    except Exception:  # noqa: BLE001
+        media_dir = ""
+    if media_dir:
+        candidate = os.path.join(os.path.dirname(media_dir), "collection.anki2")
+        if os.path.isfile(candidate):
+            return candidate
+    try:
+        import anki_profile
+        profiles = anki_profile.find_profiles()
+        try:
+            active = call("getActiveProfile", timeout=5)
+        except Exception:  # noqa: BLE001
+            active = None
+        for name, db in profiles:
+            if active and name == active:
+                return db
+        if profiles:
+            return profiles[0][1]
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def deck_ids_for(deck):
+    """牌组名 → id 列表；父牌组包含全部 :: 子牌组。"""
+    mapping = call("deckNamesAndIds") or {}
+    prefix = deck + "::"
+    return [int(v) for k, v in mapping.items() if k == deck or k.startswith(prefix)]
+
+
+def read_sync_state(deck=None, db_path=None):
+    """只读查询上次同步时间与未同步笔记数（usn = -1）。
+
+    用 URI mode=ro 打开，Anki 正在运行时也能读到 WAL 最新状态且不会改库。
+    """
+    path = db_path or profile_db_path()
+    state = {"db": path, "deck": deck}
+    if not path or not os.path.isfile(path):
+        state["error"] = "找不到 collection.anki2，无法核对同步状态"
+        return state
+    try:
+        ids = deck_ids_for(deck) if deck else None
+        if deck and not ids:
+            state["error"] = "找不到牌组：%s" % deck
+            return state
+        uri = "file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(path))
+        con = sqlite3.connect(uri, uri=True, timeout=5)
+        try:
+            con.create_collation("unicase", _unicase)
+            ls = con.execute("select ls from col").fetchone()[0]
+            if deck:
+                marks = ",".join("?" * len(ids))
+                pending = con.execute(
+                    "select count(distinct n.id) from notes n join cards c on c.nid = n.id "
+                    "where n.usn = -1 and c.did in (%s)" % marks, ids).fetchone()[0]
+            else:
+                pending = con.execute("select count(*) from notes where usn = -1").fetchone()[0]
+        finally:
+            con.close()
+    except Exception as e:  # noqa: BLE001
+        state["error"] = "读取同步状态失败：%s" % e
+        return state
+    state["pending_notes"] = pending
+    state["last_sync_ms"] = ls
+    state["last_sync"] = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ls / 1000.0))
+                          if ls else None)
+    return state
+
+
+def sync_error_hint(message):
+    msg = message or ""
+    low = msg.lower()
+    if "authenticationrequired" in low or "auth not configured" in low or "authentication" in low:
+        return "Anki 还没登录同步账号：先在 Anki 里登录 AnkiWeb（或自建同步服务）并手动同步一次"
+    if "too large" in low or "过大" in msg or "314572800" in msg:
+        return ("集合超过 AnkiWeb 300MB 上限：先跑 scripts/anki_optimize.py --check，"
+                "必要时 --compress --merge-models --yes，再重试 --sync-only")
+    if "检查数据库" in msg or "check database" in low or "integrity" in low:
+        return "库需要检查：在 Anki 里点「工具 → 检查数据库」后再重试 --sync-only"
+    if ("full sync" in low or "全量同步" in msg or "out of sync" in low
+            or "clock" in low):
+        return "需要全量同步：在 Anki 窗口按提示选择「上传到 AnkiWeb」，完成后再重试 --sync-only"
+    if "timeout" in low or "timed out" in low:
+        return ("等待同步超时：检查网络；若 Anki 弹出全量同步选择框，"
+                "请在 Anki 窗口选择「上传到 AnkiWeb」或取消")
+    return "检查网络和 Anki 同步账号；也可在 Anki 手动点同步查看完整报错"
+
+
+def sync_server(deck=None, dry_run=False, timeout=SYNC_TIMEOUT, db_path=None):
+    """触发 AnkiWeb/同步服务同步，并核对未同步笔记是否归零。"""
+    before = read_sync_state(deck, db_path)
+    out = {"deck": deck, "dry_run": bool(dry_run), "before": before}
+    if dry_run:
+        out.update({"ok": not before.get("error"), "synced": False, "would_sync": True})
+        if before.get("error"):
+            out["error"] = before["error"]
+        return out
+    started = time.time()
+    try:
+        call("sync", timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        msg = str(e) or e.__class__.__name__
+        out.update({"ok": False, "synced": False, "error": msg,
+                    "hint": sync_error_hint(msg)})
+        return out
+    after = read_sync_state(deck, db_path)
+    problems = []
+    verified = None
+    if after.get("error"):
+        out["verify_warning"] = after["error"]
+    else:
+        verified = after.get("pending_notes") == 0
+        if not verified:
+            scope = ("牌组「%s」" % deck) if deck else "本地库"
+            problems.append("同步调用返回成功，但%s仍有 %d 条笔记未同步（usn=-1）"
+                            % (scope, after.get("pending_notes")))
+    out.update({"ok": not problems, "synced": True,
+                "duration_s": round(time.time() - started, 1),
+                "after": after, "verified": verified, "problems": problems})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ping", action="store_true")
@@ -387,9 +526,16 @@ def main():
                     help="跳过内容级校验（只查张数与牌组层级）")
     ap.add_argument("--sync-styling", action="store_true",
                     help="把当前 _align.css 整段推到本机同名模型（旧版本会被替换，修复旧 CSS 残留）")
+    ap.add_argument("--no-sync", action="store_true",
+                    help="导入校验通过后不自动同步到 AnkiWeb/同步服务")
+    ap.add_argument("--sync-only", action="store_true",
+                    help="不导入不校验，只触发同步并核对未同步笔记归零（可配合 --deck 限定范围）")
     ap.add_argument("--dry-run", action="store_true",
                     help="只读预演，不导入、不安装，配合 --sync-styling 可查看待更新模型")
     args = ap.parse_args()
+
+    if args.sync_only and (args.apkg or args.check_only):
+        ap.error("--sync-only 不能与 --import/--apkg/--check-only 同用")
 
     if args.ping:
         r = ping()
@@ -405,12 +551,22 @@ def main():
         print(json.dumps(r, ensure_ascii=False, indent=2))
         sys.exit(0 if (not args.launch or r.get("ready")) else 2)
 
+    if args.sync_only:
+        p = ping()
+        if not p["ok"]:
+            print(json.dumps(p, ensure_ascii=False, indent=2))
+            sys.exit(2)
+        r = sync_server(deck=args.deck, dry_run=args.dry_run)
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        sys.exit(0 if r.get("ok") else 6)
+
     if args.apkg:
         apkg = os.path.abspath(os.path.expanduser(args.apkg))
         if not os.path.isfile(apkg):
             raise SystemExit("apkg 不存在：%s" % apkg)
         if args.dry_run and not args.check_only:
-            result = {"dry_run": True, "apkg": apkg, "imported": False}
+            result = {"dry_run": True, "apkg": apkg, "imported": False,
+                      "would_sync": not args.no_sync}
             if args.sync_styling:
                 result["styling_sync"] = sync_styling(apkg, dry_run=True)
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -450,6 +606,13 @@ def main():
                 if not out["content_check"]["ok"]:
                     print(json.dumps(out, ensure_ascii=False, indent=2))
                     sys.exit(5)
+        if ok and not args.no_sync:
+            out["sync"] = sync_server(deck=args.deck)
+            if not out["sync"]["ok"]:
+                print(json.dumps(out, ensure_ascii=False, indent=2))
+                sys.exit(6)
+        elif ok:
+            out["sync"] = {"skipped": True, "reason": "--no-sync"}
         print(json.dumps(out, ensure_ascii=False, indent=2))
         sys.exit(0 if out["ok"] else 3)
 

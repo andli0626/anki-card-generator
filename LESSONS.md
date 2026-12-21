@@ -84,3 +84,10 @@
 - 根因：把「兜底自绘」当成必做项，缺少专题级图片作用域（`image_scope=topic`）和汇总全套笔记的 prompt 取材流程，逐卡主题图 prompt 只看单张卡。
 - 规则：每次生成 Anki 笔记至少 1 条笔记带 AI 专题总结图（`image_origin=ai` + `image_scope=topic` + 图注「专题图：」开头），卡检缺图报 `topic_illustration_required`；载体复用已有笔记不新建总览卡；prompt 只取专题级主题信息（专题名/板块/概念/标题短句，填空保留挖空），不读 `back`/`extra`/`summary` 不剧透答案；旧口径 `--allow-no-self-image` 保留为兼容别名，离线自绘降为单卡按需兜底。
 - 已固化为检查：`tests/code/test_card_illustration.py` 覆盖专题 prompt 不剧透、载体选择/替换、`topic` → 出图 → `attach` 写回 4 字段与卡检放行/告警；`tests/code/test_page_evidence.py` 核对 `image_scope` 累计交付保留；`tests/smoke/run_smoke.py` 断言冒烟包内 1 张 AI 专题总结图。
+
+## 2026-12-21 · 导入成功不等于同步到服务端
+
+- 现象：`anki_import.py` 导入并校验成功后，本机牌组已有新卡，但 AnkiWeb 端没有；脚本从未触发同步，退出码仍是 0。
+- 根因：把 `importPackage` 成功当成交付完成，缺少「同步」步骤和「服务端已收到」的判定口径。
+- 规则：客户端导入校验通过后默认调用 AnkiConnect `sync`（含媒体），并用本地只读状态确认本牌组 `notes.usn = -1` 归零；同步失败退出码 6 并给出处置提示；离线导入用 `--no-sync`，存量未同步用 `--sync-only`。
+- 已固化为检查：`tests/anki_sync/test_anki_import_sync.py`（mock AnkiConnect + 临时 SQLite，覆盖同步归零成功、返回成功但仍余留判失败、认证/超限/检查数据库/全量同步/超时提示、导入默认同步与 `--no-sync` 跳过）。
