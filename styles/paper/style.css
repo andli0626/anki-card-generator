@@ -114,6 +114,15 @@ hr, #answer, .divider, .hr {
   line-height: 1.6;
   color: #6b7787;
 }
+.meta .src {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  word-break: break-all;
+}
+/* 旧包兼容：来源曾包在空 <details class="source"> 里，去掉误套的页脚分隔线与换行 */
+.meta details.source { margin: 0; padding: 0; border: 0; }
+.meta details.source > summary .src { display: inline; }
 
 /* ---------- 说明块 / 解析 / 补充 ---------- */
 .extra, .note, .tip, .summary, .expl, .exp, .analysis, .explanation,

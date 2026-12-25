@@ -116,7 +116,8 @@ LAYER_LABEL = {"source": "原文", "read": "转述", "mine": "我的判断"}
 def meta_html(card, stamp_at, with_source=True):
     """统一信息条：分类 / 生成时间 / 来源（+ 解读分层）。前三段都在，样式只换配色。
 
-    layer 只在卡上有值时输出。来源由原生 details 控制展开。
+    layer 只在卡上有值时输出。来源直接输出一行文本：不再包空的 <details>——
+    空 details 的折叠箭头点开没有内容，且 .source 类与旧版页脚样式冲突会被画出独立分隔线。
     """
     parts = []
     cat = (card.get("category") or "").strip()
@@ -125,8 +126,7 @@ def meta_html(card, stamp_at, with_source=True):
     if stamp_at:
         parts.append('<span class="date">生成：%s</span>' % html.escape(stamp_at))
     if with_source and card.get("source"):
-        parts.append('<details class="source"><summary><span class="src">来源：%s</span>'
-                     '</summary></details>' % html.escape(card["source"]))
+        parts.append('<span class="src">来源：%s</span>' % html.escape(card["source"]))
     layer = (card.get("layer") or "").strip()
     if layer in LAYER_LABEL:
         parts.append('<span class="layer">%s</span>' % LAYER_LABEL[layer])
