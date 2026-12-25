@@ -52,6 +52,33 @@ def default_style():
     return val if val in ("classic", "paper", "cornell", "code", "dark") else "paper"
 
 
+ILLUSTRATION_DEFAULTS = {
+    "ai_policy": "topic-only",     # topic-only｜off｜allow
+    "ai_max_per_topic": 1,         # 每专题允许的 AI 图张数（只算专题总结图）
+    "topic_provider": "auto",      # auto｜drawio｜pillow｜ai（AI 仅用于专题总结图）
+    "card_provider": "local",      # 单卡配图只允许本地/原文图
+}
+
+
+def illustration_policy():
+    """配图 AI 策略（config.json 的 illustration 段）；缺省：AI 只给专题总结图，每专题最多 1 张。"""
+    pol = dict(ILLUSTRATION_DEFAULTS)
+    cfg = skill_config().get("illustration")
+    if not isinstance(cfg, dict):
+        return pol
+    if cfg.get("ai_policy") in ("topic-only", "off", "allow"):
+        pol["ai_policy"] = cfg["ai_policy"]
+    try:
+        pol["ai_max_per_topic"] = max(0, int(cfg.get("ai_max_per_topic", pol["ai_max_per_topic"])))
+    except (TypeError, ValueError):
+        pass
+    if cfg.get("topic_provider") in ("auto", "drawio", "pillow", "ai"):
+        pol["topic_provider"] = cfg["topic_provider"]
+    if cfg.get("card_provider") in ("local", "allow-ai"):
+        pol["card_provider"] = cfg["card_provider"]
+    return pol
+
+
 # 中文圈号 / 带括号数字 / 阿拉伯数字加点 / 全角数字
 ENUMS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽"
 ENUM_RE = re.compile(

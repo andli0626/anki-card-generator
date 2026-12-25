@@ -133,3 +133,24 @@
 - 根因：口径把「专题总结图这个必做项」和「必须用 AI 画」绑死在一起，且 `attach` 对 `scope=topic` 强制把来源改写成 `ai`，没有给本地自绘留出处。
 - 规则：必做项只认 `image_scope=topic` + 图注「专题图：」开头 + 来源为 `self`（默认本地绘制，图注含「（自绘）」）或 `ai`（显式 `--provider ai` 文生图，图注不得含「自绘」）；`attach` 尊重 item 的 `origin`，缺「自绘」自动补；历史账本沿用同时认 `self` 与 `ai`；文生图路线保留但必须显式 `--provider ai`。
 - 已固化为检查：`tests/code/test_non_ai_illustration.py`（self/ai 两种专题图均过卡检、AI 旧三步回归、历史 self 沿用、防剧透与降级）、`tests/smoke/run_smoke.py`（默认非 AI topic 真实出图进包）。
+
+## 2026-12-25 · 卡背来源包在空 `<details>` 里导致空箭头/空白虚线块
+
+- 现象：Anki 卡背信息条出现一行空的 ▶ 与上下两条虚线（截图反馈），点开无内容；来源文字另起一行。
+- 根因：`meta_html()` 把来源包进 `<details class="source"><summary><span class="src">来源：…</span></summary></details>`，details 内没有任何可展开内容；旧版 paper CSS 中 `.meta span{display:block}` 把 `.src` 挤到下一行，`.src/.source` 又套用了页脚虚线样式。
+- 规则：信息条来源直接输出 `<span class="src">来源：…</span>`（源码 `source` strip 后为空则不输出）；paper CSS 保留对旧包空 details 的兼容（去边距/边框 + 隐藏折叠箭头），避免旧笔记继续显示空块；已出包的旧专题需刷新笔记类型 CSS 或重发重导才能生效。
+- 已固化为检查：`tests/cards/test_meta_source_render.py`（meta_html 不含 `<details>`、空白 source 不输出、prepare 后的背面无 details、paper CSS 含旧包兼容与箭头隐藏规则）。
+
+## 2026-12-25 · 可选空字段一律落盘 + 填空 Extra 为空无卡检
+
+- 现象：批量抽查 171（140 张）/172（47 张）cards.json，`concept`/`links`/`tags` 100% 空、无图卡 `image`/`image_caption` 写空串、顶层 `category` 为空串，看起来像字段缺失；171 的 `summary` 140/140 为空；填空卡 `extra` 为空时卡检不报问题，卡背只剩页脚。
+- 根因：`plan_cards.build_card` 对可选字段统一用 `or ""`/`or []` 写占位值；`check_cards` 只校验 QA 的 front/back，没有校验 cloze 的 extra，也没有空字段分布统计；写卡规则里「可空/按需」没有说清楚不留占位。
+- 规则：可选字段（summary/concept/links/tags/image/image_caption）有值才落盘，空串/空数组不写；顶层 category 未指定时用出现最多的卡片分类回填；填空卡 `extra` 不允许为空；`quality.json["empty_fields"]` 与 `review/brief.md` 输出空字段分布（空数/总数）；写卡规则写明「没有就不写，不用空串占位」。
+- 已固化为检查：`tests/cards/test_empty_fields.py`（build_card 省略空可选字段、保留真实值、cloze 空 extra 报 `empty_extra`、`empty_fields` 分布统计）。
+
+## 2026-12-25 · 配图 AI 配额外溢到单卡（每专题 1 张专题总结图）
+
+- 现象：v1.16.0 虽默认本地绘图，但 `card_illustration.py spec --point-id` 与文档里「确需 AI 才用 spec → 出图 → attach」的旧引导仍在，单卡可以继续走 AI；历史 80 余个专题中有 60 个 `cards.json` 含 `image_origin=ai`，多的一个专题 12 张，积分持续消耗。
+- 根因：AI 只有「显式可选」入口而没有配额与作用域硬约束；`attach --origin` 默认值仍是 `ai`；卡检只统计 `image_origins`，不区分专题/单卡、不检查专题 AI 数量。
+- 规则：AI 绘图每专题最多 1 张，且只允许 `image_scope=topic` 的专题总结图；唯一出口是显式 `topic --provider ai`（已有专题图未 `--force` 不重复消耗）；单卡配图一律 0 积分本地/原文图（`diagram`/`render --provider drawio/Pillow`/`book`/`web`/`code`）；`spec` 停用，`attach` 拒绝写回单卡 AI；`config.json` 的 `illustration` 段声明策略；卡检对非专题 AI 图、超配额、`ai_policy=off` 禁用三类硬错，旧专题用 `--allow-legacy-ai` 显式降级。
+- 已固化为检查：`tests/cards/test_ai_image_policy.py`（非专题 AI 报 `ai_image_non_topic`、2 张专题 AI 报 `ai_image_over_budget`、1 张专题 AI + 本地图通过、`--allow-legacy-ai` 降 warning、`attach` 拒绝单卡 AI/允许专题 AI、`spec` 报错、brief 含配图来源行、delivery 透传策略）。

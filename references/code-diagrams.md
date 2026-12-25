@@ -9,7 +9,7 @@
 
 ## 1. 从全栈视角选图（先判断画哪种）
 
-一张图只表达一个维度，别把架构、类关系、时序塞一张。配图口径：**每次生成专题至少 1 条笔记带 专题总结图**（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才文生图），缺图报 `topic_illustration_required`）；其余配图按需，不强制每张卡都有图。画图选择口径：**「不看图说不清、看了图一眼记住」才画**，否则不画；需要补单卡图的用 `card_illustration.py spec --point-id`（见 `references/topic-illustrations.md`）。
+一张图只表达一个维度，别把架构、类关系、时序塞一张。配图口径：**每次生成专题至少 1 条笔记带 专题总结图**（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才用 AI 生成 1 张/专题），缺图报 `topic_illustration_required`）；其余配图按需且单卡禁止 AI，不强制每张卡都有图。画图选择口径：**「不看图说不清、看了图一眼记住」才画**，否则不画；需要补单卡图的用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）（见 `references/topic-illustrations.md`）。
 
 | 你想讲清什么 | 用哪种 `type` | 典型场景 |
 |---|---|---|
@@ -20,7 +20,7 @@
 | 表结构、主外键、一对多关系 | `er` | 数据模型精讲、DDL 解读、迁移影响面 |
 | 对象有哪些状态、什么事件触发迁移 | `state` | 订单/审批/工单状态机、终态与非法迁移 |
 
-组合建议：一份业务模块精讲通常配 **架构图（总览）+ 类图或 ER（结构）+ 时序或流程图（行为）** 共 2–3 张，挂在对应卡上；一张图最多挂 3 张卡且问法不同；其余真正需要图解的卡按需用 `card_illustration.py spec --point-id` 补单卡主题图；专题必做的 专题总结图（`topic`）另算，不计入这 2–3 张结构图。
+组合建议：一份业务模块精讲通常配 **架构图（总览）+ 类图或 ER（结构）+ 时序或流程图（行为）** 共 2–3 张，挂在对应卡上；一张图最多挂 3 张卡且问法不同；其余真正需要图解的卡按需用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）补本地单卡图（0 积分，禁止单卡 AI）；专题必做的 专题总结图（`topic`）另算，不计入这 2–3 张结构图。
 
 ---
 

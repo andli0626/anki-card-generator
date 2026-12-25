@@ -122,6 +122,9 @@ hr, #answer, .divider, .hr {
 }
 /* 旧包兼容：来源曾包在空 <details class="source"> 里，去掉误套的页脚分隔线与换行 */
 .meta details.source { margin: 0; padding: 0; border: 0; }
+.meta details.source > summary { list-style: none; cursor: default; }
+.meta details.source > summary::-webkit-details-marker { display: none; }
+.meta details.source > summary::marker { content: ""; }
 .meta details.source > summary .src { display: inline; }
 
 /* ---------- 说明块 / 解析 / 补充 ---------- */

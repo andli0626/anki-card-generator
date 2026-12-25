@@ -223,20 +223,19 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - `--attach` 写 `image` / `image_caption` / `image_origin="self"`，并自动给图注加「自绘：」前缀；元数据写 `<spec>.diagram.json`（不覆盖用户 spec）。
 - 自绘图只能画**解释性结构**（流程、层级、对比、论证、时间线），不做装饰插画、不生成「看起来像照片」的示意图冒充原书插图。
 
-**③ 按需补主题图（不是每卡必配）**
+**③ 按需补单卡本地主题图（不是每卡必配；单卡禁止 AI）**
 
-每次专题必须先生成 1 张 专题总结图（`scripts/card_illustration.py topic --atoms ...` 默认一条命令本地非 AI 直出并写回，`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才文生图）；书中裁图与自绘结构图未覆盖、但确实需要图解的卡，按需用 `scripts/card_illustration.py spec --point-id` 补齐（`references/topic-illustrations.md`）；不是每张卡都要有图：
+每次专题必须先生成 1 张 专题总结图（`scripts/card_illustration.py topic --atoms ...` 默认一条命令本地非 AI 直出并写回，`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才用 AI 生成 1 张/专题，消耗 1 次积分）；书中裁图与自绘结构图未覆盖、但确实需要图解的卡，按需用 `scripts/card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地补图（`references/topic-illustrations.md`，0 积分）；不是每张卡都要有图：
 
 ```bash
-python3 $SKILL_DIR/scripts/card_illustration.py spec --cards "$OUT/gen/cards.json" --point-id 5
-# 按 spec.json 的 items[].prompt 生成到 items[].out
-python3 $SKILL_DIR/scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" \
-  --spec "$OUT/figs/illustrations/spec.json"
-# 可选：仅指定需要图解的卡且文生图不可用时，离线单卡自绘兜底（非专题必做项）
-python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json" --point-id 5
+python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json" --point-id 5 --provider drawio
+# 结构图（archify）：
+python3 $SKILL_DIR/scripts/card_illustration.py diagram --atoms "$OUT"/plan/atoms/part-*.json \
+  --point-id 5 --type workflow --spec wf.json
+# 单卡 AI 绘图已停用（spec 报错退出；attach --origin ai 写回单卡会被拒绝）
 ```
 
-- 已有 `book` / `self` / `code` 图且文件存在时默认保留；只给真正需要图解的卡补，已有图的卡不会被覆盖。AI 主题图写 `image_origin="ai"`，图注以「主题图：」开头，不冒充原书插图；正面图不写背面答案。
+- 已有 `book` / `self` / `code` 图且文件存在时默认保留；只给真正需要图解的卡补，已有图的卡不会被覆盖。AI 仅允许用于专题总结图（`image_origin="ai"`、`image_scope="topic"`、图注以「专题图：」开头，每专题最多 1 张），不冒充原书插图；单卡自绘图图注以「自绘：」开头；正面图不写背面答案。
 
 ### C4.0 书籍整体介绍（全书层第 0 块）
 
@@ -322,10 +321,10 @@ python3 $SKILL_DIR/scripts/weread_intro.py --check "$OUT/notes/书籍介绍.md"
 
 | 场景 | 默认要求 | 校验命令 |
 |---|---|---|
-| 所有专题 | 必做 1 条 专题总结图（`image_scope=topic` + `image_origin=self`（默认）或 `ai`，缺图报 `topic_illustration_required`）；其余按需配图（不强制每卡有图），原文图优先，需要补单卡图的用 `card_illustration.py spec --point-id` | `check_cards.py --cards …` |
+| 所有专题 | 必做 1 条 专题总结图（`image_scope=topic` + `image_origin=self`（默认）或 `ai`（每专题最多 1 张），缺图报 `topic_illustration_required`）；其余按需配图（不强制每卡有图），原文图优先，单卡补图只用本地 `diagram`/`render`（禁止单卡 AI） | `check_cards.py --cards …` |
 | 书籍解读（`--profile book`） | 同上；按 20%/50% 建议比例告警；旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名） | `check_cards.py --cards … --profile book --quote-source source/` |
 
-`--profile book` 同时启用引用逐字核对（`quote_not_verbatim` / `quote_too_long` / `quote_too_many`）、`layer` 必填检查（有「我认为/我觉得」等评价措辞却缺 layer 会报 `layer_missing`）、`image_origin` 与 `figs/figure-map.json` 交叉校验（`self` 图注必须以「自绘」开头，`ai` 图注以「主题图」开头）。按需主题配图完整规则见 `references/topic-illustrations.md`。
+`--profile book` 同时启用引用逐字核对（`quote_not_verbatim` / `quote_too_long` / `quote_too_many`）、`layer` 必填检查（有「我认为/我觉得」等评价措辞却缺 layer 会报 `layer_missing`）、`image_origin` 与 `figs/figure-map.json` 交叉校验（`self` 图注必须以「自绘」开头，`ai` 仅允许专题总结图且图注以「专题图」开头）。按需主题配图完整规则见 `references/topic-illustrations.md`。
 
 第 4 章则暴露了裁剪框与路径两处坑（见第 6 节）：窗口从竖屏变横屏后沿用旧裁剪框导致页码被裁没，且 screencapture 写中文路径静默失败。教训是**每章开截前先确认窗口尺寸、用 auto 裁剪、脚本内截图一律走 /tmp**。
 

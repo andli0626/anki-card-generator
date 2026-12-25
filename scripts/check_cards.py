@@ -10,6 +10,7 @@
 
 import argparse
 from pathlib import Path
+import card_format as cf
 import card_quality as quality
 import unicodedata
 import html
@@ -289,7 +290,18 @@ def check(argv=None, media_base=None):
     ap.add_argument("--no-code-snippet-check", dest="no_code_snippet_check",
                     action="store_true",
                     help="跳过代码示例卡的片段比对（默认开启：code 字段必须能在 code_ref 行区间逐字命中）")
+    ap.add_argument("--ai-policy", dest="ai_policy", choices=["topic-only", "off", "allow"], default=None,
+                    help="AI 配图策略：默认取 config.json illustration.ai_policy（topic-only）；"
+                         "topic-only=AI 只允许专题总结图，off=完全禁用 AI 图，allow=不限制（仅排障用）")
+    ap.add_argument("--ai-max-per-topic", dest="ai_max_per_topic", type=int, default=None,
+                    help="每专题允许的 AI 图张数（默认取 config.json illustration.ai_max_per_topic=1）")
+    ap.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
+                    help="旧专题兼容：把 AI 配图超配额/非专题 AI 图从硬错误降为告警（新专题不要加）")
     args = ap.parse_args(argv)
+    illustration_policy = cf.illustration_policy()
+    ai_policy = args.ai_policy or illustration_policy["ai_policy"]
+    ai_max_per_topic = (illustration_policy["ai_max_per_topic"] if args.ai_max_per_topic is None
+                        else max(0, args.ai_max_per_topic))
 
     require_image = args.require_all_images
     if args.min_image_ratio is None:
@@ -637,7 +649,8 @@ def check(argv=None, media_base=None):
                          "image_origin=ai 但图注标了「自绘」，来源标注冲突")
             elif origin == "ai" and not caption.startswith("主题图"):
                 warn("image_origin_mismatch", kid,
-                     "AI 主题图图注要以「主题图：」开头（专题总结图请用 image_scope=topic 且图注以「专题图：」开头）")
+                     "单卡 AI 配图已停用：AI 只允许用于 image_scope=topic 的专题总结图（图注「专题图：」开头）；"
+                     "旧专题遗留单卡 AI 图图注须以「主题图：」开头（并加 --allow-legacy-ai）")
         else:
             if c.get("image_origin"):
                 warn("image_origin_without_image", kid, "写了 image_origin 却没有 image")
@@ -645,8 +658,8 @@ def check(argv=None, media_base=None):
                 image_missing.append(kid)
                 bad("image_required", kid,
                     "本专题启用了 --require-all-images：每张 Anki 笔记至少需要一张主题配图："
-                    "跑 `card_illustration.py render`（离线）或 `spec` → 文生图 → `attach`；"
-                    "默认按需配图时不需要强制每张卡有图")
+                    "用原文图，或跑 `card_illustration.py render` / `diagram`（本地绘制，0 AI 积分）；"
+                    "单卡禁止 AI 绘图，AI 只允许每专题 1 张专题总结图；默认按需配图时不需要强制每张卡有图")
 
         if typ == "cloze":
             text = c.get("text") or ""
@@ -657,6 +670,8 @@ def check(argv=None, media_base=None):
             # 挖空内容本身是 `<applet>` 这类标签名时，若渲染前就被当标签剥掉，
             # 卡面只剩一个空的【】，学员看不到答案。这里按「渲染后的题干」拦。
             front_text, back_text = plain(text.replace("{{c1::", "").replace("}}", "")), plain(c.get("extra"))
+            if not back_text.strip():
+                bad("empty_extra", kid, "填空卡 Extra 为空：至少写 1 条判断依据，否则卡背只剩页脚")
             _fmt = re.compile(r"(?i)</?(?:code|b|i|em|strong|span|br|sub|sup|u|mark)(?:\s[^>]*)?>")
             for _inner in re.findall(r"{{c\d+::(.*?)}}", text, flags=re.S):
                 if not _fmt.sub("", _inner).strip():
@@ -865,6 +880,36 @@ def check(argv=None, media_base=None):
     topic_cards = sum(1 for c in cards if _has_image(c)
                       and c.get("image_origin") in ("ai", "self") and c.get("image_scope") == "topic"
                       and str(c.get("image_caption") or "").startswith("专题图"))
+    ai_topic_cards = [c.get("id") for c in cards if _has_image(c)
+                      and c.get("image_origin") == "ai" and c.get("image_scope") == "topic"]
+    ai_card_cards = [c.get("id") for c in cards if _has_image(c)
+                     and c.get("image_origin") == "ai" and c.get("image_scope") != "topic"]
+    ai_total = len(ai_topic_cards) + len(ai_card_cards)
+    ai_exceeded = len(ai_topic_cards) > ai_max_per_topic
+
+    def _ai_problem(code, card, msg):
+        if args.allow_legacy_ai:
+            warn(code, card, msg + "（旧专题兼容 --allow-legacy-ai，已降为告警）")
+        else:
+            bad(code, card, msg)
+
+    if ai_policy in ("topic-only", "off") and ai_card_cards:
+        _ai_problem(
+            "ai_image_non_topic", ",".join(str(x) for x in ai_card_cards if x)[:80] or "%d 张" % len(ai_card_cards),
+            "发现 %d 张单卡 AI 配图（image_origin=ai 且非 image_scope=topic）：AI 绘图只允许每专题 1 张专题总结图；"
+            "单卡配图请改用原文图、archify `diagram`、`render --provider drawio/Pillow`（0 积分）。"
+            "旧专题续写可显式加 --allow-legacy-ai" % len(ai_card_cards))
+    if ai_policy == "off" and ai_total:
+        _ai_problem(
+            "ai_image_disabled", "%d 张" % ai_total,
+            "当前 ai_policy=off 禁用 AI 绘图，但发现 %d 张 image_origin=ai 的配图：请改为本地/原文图；"
+            "旧专题兼容可显式加 --allow-legacy-ai" % ai_total)
+    if ai_exceeded:
+        _ai_problem(
+            "ai_image_over_budget", ",".join(str(x) for x in ai_topic_cards if x)[:80],
+            "专题 AI 图 %d 张，超过配额 %d（每专题仅允许 1 张专题总结图）：保留 1 张，其余改本地/原文图；"
+            "旧专题续写可显式加 --allow-legacy-ai" % (len(ai_topic_cards), ai_max_per_topic))
+
     topic_required = not args.allow_no_topic_image
     if cards and topic_required and topic_cards < 1:
         bad("topic_illustration_required", "-",
@@ -872,17 +917,22 @@ def check(argv=None, media_base=None):
             "（image_scope=topic、image_origin=self 或 ai、图注以「专题图：」开头）："
             "累计交付 prepare 前用一条本地非 AI 命令直出并写回："
             "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`（draw.io 优先、Pillow 兜底，0 积分）；"
-            "只有显式加 `--provider ai` 才走旧文生图路线（出 topic-prompt.md → AI 绘图 → attach --spec）；"
+            "只有显式加 `--provider ai` 才用 AI 生成专题总结图（每专题配额 1 张，消耗 1 次积分）；"
             "已有 gen/cards.json 的旧式独立 merge 流程用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
               "profile": args.profile,
+              "empty_fields": {f: {"empty": sum(1 for c in cards if not c.get(f)), "total": total}
+                               for f in ("summary", "concept", "links", "tags", "image", "image_caption")},
               "quotes": {"cards": quote_cards,
                          "source_checked": bool(quote_text is not None),
                          "source": quote_path},
               "image_origins": image_origins,
+              "ai_images": {"total": ai_total, "topic": len(ai_topic_cards),
+                            "card": len(ai_card_cards), "policy": ai_policy,
+                            "max_per_topic": ai_max_per_topic, "exceeded": ai_exceeded},
               "decks": {"parent": parent_deck, "declared": sorted(n for n in declared_decks if n),
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,

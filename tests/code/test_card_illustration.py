@@ -212,23 +212,35 @@ class IllustrationCommandTests(unittest.TestCase):
         self.assertTrue(self.run_check("--allow-no-topic-image")["ok"])
 
     @unittest.skipUnless(ci._pil(), "需要 Pillow 才能生成测试图片并验证缩放")
-    def test_spec_attach_require_all_invalid_and_shrink(self):
+    def test_attach_require_all_invalid_and_shrink(self):
         self.write_cards([make_card(), make_cloze()])
-        spec = self.run_ci(["spec", "--cards", str(self.cards_path),
-                            "--out-dir", str(self.out_dir)])
-        self.assertEqual((spec["total"], spec["need"], spec["keep"]), (2, 2, 0))
-        spec_data = json.loads(Path(spec["spec"]).read_text(encoding="utf-8"))
-        self.assertEqual(len(spec_data["items"]), 2)
-        for item in spec_data["items"]:
-            self.assertTrue(item["prompt"])
-            self.assertTrue(item["out"].endswith(".png"))
-        prompts_md = Path(spec["prompts"]).read_text(encoding="utf-8")
-        self.assertNotIn("先尝试回忆", prompts_md)
+        # 单卡 AI 清单已停用；verify spec 子命令退出并给出替代方案
+        with self.assertRaises(SystemExit) as ctx_spec:
+            ci.main(["spec", "--cards", str(self.cards_path), "--out-dir", str(self.out_dir)])
+        self.assertIn("单卡 AI 文生图已停用", str(ctx_spec.exception))
+
+        # 单卡本地图走 attach（scope=card、origin=self）：验证 --require-all/坏图/缩放仍正常
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        items = []
+        for i, (kid, pid) in enumerate([("K-0001", "recall"), ("K-0002", "timeout")], 1):
+            items.append({
+                "id": kid, "kid": kid, "point_id": pid, "scope": "card", "origin": "self",
+                "title": "测试卡%d" % i, "caption": "自绘：测试卡%d" % i,
+                "out": str((self.out_dir / ("card-%d.png" % i)).resolve()),
+                "fingerprint": "fp%d" % i,
+            })
+        spec_path = self.out_dir / "manual-spec.json"
+        spec_path.write_text(json.dumps({
+            "version": 1,
+            "target": {"kind": "cards", "files": [str(self.cards_path)], "root": str(self.tmp)},
+            "out_dir": str(self.out_dir), "items": items,
+        }, ensure_ascii=False), encoding="utf-8")
+        spec_data = {"items": items}
 
         # 还没生成图片：--require-all 必须退出码 1，且不改写 cards.json
         before = self.cards_path.read_text(encoding="utf-8")
         missing = self.run_ci(["attach", "--cards", str(self.cards_path),
-                               "--spec", spec["spec"], "--require-all"], expect_exit=1)
+                               "--spec", str(spec_path), "--require-all"], expect_exit=1)
         self.assertEqual(missing["attached"], 0)
         self.assertEqual(len(missing["missing"]), 2)
         self.assertEqual(self.cards_path.read_text(encoding="utf-8"), before)
@@ -237,7 +249,7 @@ class IllustrationCommandTests(unittest.TestCase):
         first_out = Path(spec_data["items"][0]["out"])
         first_out.write_text("not an image", encoding="utf-8")
         bad = self.run_ci(["attach", "--cards", str(self.cards_path),
-                           "--spec", spec["spec"]], expect_exit=None)
+                           "--spec", str(spec_path)], expect_exit=None)
         self.assertEqual(len(bad["invalid"]), 1)
         self.assertEqual(bad["attached"], 0)
         self.assertTrue(all(not c.get("image") for c in self.read_cards()))
@@ -249,7 +261,7 @@ class IllustrationCommandTests(unittest.TestCase):
         Image.new("RGB", (800, 600), (250, 248, 241)).save(second_out, "PNG")
 
         attached = self.run_ci(["attach", "--cards", str(self.cards_path),
-                                "--spec", spec["spec"], "--require-all"])
+                                "--spec", str(spec_path), "--require-all"])
         self.assertEqual((attached["attached"], len(attached["missing"])), (2, 0))
         self.assertEqual(attached["image_ratio"], 1.0)
         self.assertTrue(attached["resized"])
@@ -257,30 +269,22 @@ class IllustrationCommandTests(unittest.TestCase):
             self.assertEqual(shrunk.size[0], 1440)
         cards = self.read_cards()
         for card in cards:
-            self.assertTrue(card["image"].startswith("figs/illustrations/"))
+            self.assertTrue(card["image"].startswith("figs/illustrations/"), card["image"])
             self.assertTrue((self.tmp / card["image"]).is_file())
-            self.assertEqual(card["image_origin"], "ai")
+            self.assertEqual(card["image_origin"], "self")
             self.assertEqual(card["image_scope"], "card")
-            self.assertTrue(card["image_caption"].startswith("主题图："))
+            self.assertTrue(card["image_caption"].startswith("自绘："))
         manifest = json.loads(Path(attached["manifest"]).read_text(encoding="utf-8"))
         self.assertEqual(len(manifest["images"]), 2)
         backup = Path(str(self.cards_path) + ".before-illustration.json")
         self.assertTrue(backup.is_file())
-        # 普通 AI 主题图（image_scope=card）不能代替 AI 专题总结图
+        # 单卡自绘图不能代替专题总结图
         checked = self.run_check()
         self.assertFalse(checked["ok"])
         self.assertIn("topic_illustration_required", {p["code"] for p in checked["problems"]})
         self.assertEqual(checked["image"]["topic"], 0)
         self.assertTrue(self.run_check("--allow-no-topic-image")["ok"])
         self.assertTrue(self.run_check("--allow-no-self-image")["ok"])
-
-        # 已有配图且文件存在：spec 默认保留，--force 才重生成
-        kept = self.run_ci(["spec", "--cards", str(self.cards_path),
-                            "--out-dir", str(self.out_dir)])
-        self.assertEqual((kept["need"], kept["keep"]), (0, 2))
-        forced = self.run_ci(["spec", "--cards", str(self.cards_path),
-                              "--out-dir", str(self.out_dir), "--force"])
-        self.assertEqual((forced["need"], forced["keep"]), (2, 0))
 
     def test_topic_command_anchor_attach_and_check(self):
         (self.tmp / "figs" / "illustrations").mkdir(parents=True, exist_ok=True)
@@ -489,7 +493,8 @@ class IllustrationCheckGateTests(unittest.TestCase):
         self.assertIn("topic_illustration_required", {p["code"] for p in result["problems"]})
         self.assertEqual(result["image"]["topic"], 0)
 
-        # 自绘专题图：image_origin=self + image_scope=topic + 图注「专题图：…（自绘）…」即算数
+        # 自绘专题图：image_origin=self + image_scope=topic + 图注「专题图：…（自绘）…」即算数；
+        # 单卡 AI 图需旧专题兼容开关，且图注仍按主题图规则告警
         self.write_cards([
             make_card(kid="K-0001", point_id="a", image="pic.png",
                       image_caption="专题图：检索练习（自绘）——一图看懂本专题", image_origin="self",
@@ -497,13 +502,15 @@ class IllustrationCheckGateTests(unittest.TestCase):
             make_cloze(kid="K-0002", point_id="b", image="pic.png",
                        image_caption="随手写的图注", image_origin="ai"),
         ])
-        result = check_cards.check(["--cards", str(self.cards_path)])
+        result = check_cards.check(["--cards", str(self.cards_path), "--allow-legacy-ai"])
         warns = {w["code"] for w in result["warnings"]}
         self.assertNotIn("topic_image_caption_mismatch", warns)
         self.assertNotIn("topic_image_origin_mismatch", warns)
-        self.assertIn("image_origin_mismatch", warns)  # ai 单卡图注要以「主题图：」开头
+        self.assertIn("ai_image_non_topic", warns)  # 单卡 AI 图（旧专题兼容下降为告警）
+        self.assertIn("image_origin_mismatch", warns)  # 旧单卡 AI 图注要以「主题图：」开头
         self.assertTrue(result["ok"], result["problems"])
         self.assertEqual(result["image"]["topic"], 1)
+        self.assertEqual(result["ai_images"]["card"], 1)
 
         # self+topic 但图注漏了「自绘」→ 告警且不算数；非法 origin 仍告警
         self.write_cards([

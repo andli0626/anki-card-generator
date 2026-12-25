@@ -25,14 +25,14 @@ Agent 先读 `plan/writing-rules.md`（一次）和当次批次的 `part-XX.md`�
 
 `point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
 
-默认口径：**每次生成一个专题至少 1 条笔记要带专题总结图**（`image_scope=topic` + `image_origin=self`（默认，本地非 AI 绘制、0 积分）或 `ai`（显式文生图）+ 图注以「专题图：」开头，自绘须含「（自绘）」），缺图会在卡检里报 `topic_illustration_required`；其余配图**按需**，不要求每张卡都有图。累计流程在 `prepare` 之前、atoms 写完后用一条命令直出并写回：
+默认口径：**每次生成一个专题至少 1 条笔记要带专题总结图**（`image_scope=topic` + `image_origin=self`（默认，本地非 AI 绘制、0 积分）或 `ai`（AI 专题总结图，每专题最多 1 张，显式 `--provider ai` 才消耗 1 次积分）+ 图注以「专题图：」开头，自绘须含「（自绘）」），缺图会在卡检里报 `topic_illustration_required`；其余配图**按需**且**一律 0 积分本地/原文图，禁止单卡 AI 绘图**，不要求每张卡都有图。累计流程在 `prepare` 之前、atoms 写完后用一条命令直出并写回：
 
 ```bash
 python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
-# 如需手工定板块：追加 --outline outline.json；只有显式 --provider ai 才走旧 AI 文生图三步（出 topic-prompt.md → 出图 → attach --spec）
+# 如需手工定板块：追加 --outline outline.json；只有显式 --provider ai 才走 AI 专题总结图路线（出 topic-prompt.md → 出图 → attach --spec，每专题 1 张）
 ```
 
-若 `topic` 输出 `status=keep`（该载体卡已有有效专题图）可直接进入 `prepare`；换一张无图卡或加 `--force` 可重画。累计交付历史账本里已有专题图（`self`/`ai`）会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`。原文图/自绘结构图可直接挂在 atoms 上；单卡补图优先 0 积分本地绘制：结构图用 `diagram --point-id <id> --type … --spec …`（archify），纸感主题图用 `render --point-id <id> --provider drawio`（兜底 Pillow），确需 AI 才用 `spec --point-id` → 出图 → `attach --spec`；详见 [专题总结图与按需配图](topic-illustrations.md)。
+若 `topic` 输出 `status=keep`（该载体卡已有有效专题图）可直接进入 `prepare`，不会重复消耗 AI 积分；换一张无图卡或加 `--force` 可重画。累计交付历史账本里已有专题图（`self`/`ai`）会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`。原文图/自绘结构图可直接挂在 atoms 上；单卡补图只用 0 积分本地绘制：结构图用 `diagram --point-id <id> --type … --spec …`（archify），纸感主题图用 `render --point-id <id> --provider drawio`（兜底 Pillow），单卡禁止 AI（`spec` 已停用、`attach --origin ai` 写回单卡会被拒绝）；`check_cards.py` / `delivery.py` 对非专题 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`，旧专题续写可显式加 `--allow-legacy-ai`。详见 [专题总结图与按需配图](topic-illustrations.md)。
 
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"

@@ -1,34 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card_illustration.py —— 专题总结图（必做，默认本地非 AI）+ 按需配图：topic / spec / render / diagram / attach
+"""card_illustration.py —— 专题总结图（必做，默认本地非 AI）+ 按需单卡配图：topic / render / diagram / attach
 
 目标：每次生成 Anki 笔记，至少有一条笔记带一张「专题总结图」，让学习者一眼看懂当前专题是什么；
-其余配图仍按需，不要求每张卡都有图。**默认 0 积分本地确定性绘图**：draw.io 纸感总览图为主、
-archify 画复杂结构图、Pillow 兜底；AI 文生图降级为显式 `--provider ai` / `spec`→`attach` 可选路线。
+其余配图仍按需，不要求每张卡都有图。**AI 绘图配额：每专题最多 1 张，且只允许用于专题总结图**
+（显式 `topic --provider ai` 才消耗 1 次积分；config.json illustration.ai_policy=topic-only）；
+单卡配图一律 0 积分本地/原文图：draw.io 纸感图、archify 结构图、Pillow 兜底，禁止单卡 AI 绘图。
 
 1. 专题总结图（每次必做，默认本地非 AI：一条命令出图并写回）：
    python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json
    # 或 --cards OUT/gen/cards.json；draw.io 优先（留 .drawio 源文件）、失败降级 Pillow；
    # 写回 image_origin=self、image_scope=topic、图注以「专题图：」开头且含「（自绘）」
-   # 手工定板块：--outline outline.json；显式走文生图：--provider ai
-   #   → 出 topic-prompt.md/topic-spec.json → AI 出图到 items[0].out →
+   # 手工定板块：--outline outline.json；显式走 AI（唯一出口，1 张/专题）：
+   #   --provider ai → 出 topic-prompt.md/topic-spec.json → AI 出图到 items[0].out →
    #   attach --spec OUT/figs/illustrations/topic-spec.json（写回 image_origin=ai）
 
-2. 按需单卡图（0 积分优先）：
+2. 按需单卡图（0 积分，禁止 AI）：
    python3 scripts/card_illustration.py diagram --atoms OUT/plan/atoms/part-01.json \
        --point-id <id> --type workflow --spec wf.json
    # archify 结构图（workflow/sequence/architecture/tree/lifecycle 紧凑 spec；erd/class/dataflow/timeline 透传 candidate）
    python3 scripts/card_illustration.py render --cards OUT/gen/cards.json --point-id <id> --provider drawio
    # 纸感单卡主题图（drawio/auto/pillow），写回 image_origin=self
 
-3. AI 文生图按需路线（消耗积分，显式使用）：
-   python3 scripts/card_illustration.py spec --cards OUT/gen/cards.json --point-id <id1> <id2>
-   # 按 spec.json / prompts.md 的 prompt 逐张生成图片到 items[].out，再：
-   python3 scripts/card_illustration.py attach --spec OUT/figs/illustrations/spec.json
+3. 已停用：`spec`（单卡 AI 文生图清单）直接报错退出；`attach --origin ai` 写回单卡会被拒绝。
 
 口径：
 - 专题总结图（必做）：每次生成一个专题至少 1 条笔记带专题总结图（image_scope=topic，
-  image_origin=self 本地绘制（默认）或 ai（文生图），图注「专题图：」开头；self 还须含「自绘」），
+  image_origin=self 本地绘制（默认）或 ai（AI 专题总结图，每专题最多 1 张），图注「专题图：」开头；self 还须含「自绘」），
   挂在一条已有笔记上，不新建总览卡；
 - 按需配图：只给结构、流程、对比、空间关系等真正需要图解的卡配图；简单定义/命令/数值卡可不配；
 - 每张卡一张主题图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
@@ -55,6 +53,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import card_format as cf  # noqa: E402  config.json 配图 AI 策略
 import diagram_render as dr  # noqa: E402  非 AI 确定性绘图后端（draw.io / archify / Pillow 兜底）
 
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断",
@@ -596,8 +595,8 @@ def render_topic_png(view, branches, out_path, width=1200, height=900, theme="pa
     """用 Pillow 画一张 paper 风格的主题概念图（离线兜底）。"""
     mod = _pil()
     if not mod:
-        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请改用 spec + 文生图工具 + attach，"
-                         "或安装 Pillow（pip install pillow）。")
+        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请安装 Pillow（pip install pillow）"
+                         "或用 --provider drawio；AI 文生图只允许用于专题总结图（topic --provider ai，每专题最多 1 张）。")
     Image, ImageDraw, _ = mod
     pal = THEMES.get(theme) or THEMES["paper"]
     W, H = int(width), int(height)
@@ -1072,7 +1071,13 @@ def cmd_topic(args):
     all_entries = ctx.get("all_entries") or ctx["entries"]
     if not all_entries:
         raise SystemExit("没有可汇总的卡片")
-    provider = getattr(args, "provider", "auto") or "auto"
+    policy = cf.illustration_policy()
+    provider = getattr(args, "provider", None) or policy["topic_provider"] or "auto"
+    ai_allowed = policy["ai_policy"] != "off" and policy["ai_max_per_topic"] >= 1
+    if provider == "ai" and not ai_allowed:
+        raise SystemExit("当前 config.json 的 illustration 策略不允许 AI 绘图"
+                         "（ai_policy=%s, ai_max_per_topic=%s）：专题总结图请用本地 auto/drawio/pillow。"
+                         % (policy["ai_policy"], policy["ai_max_per_topic"]))
     title = resolve_topic_title(args, ctx)
     profile = topic_profile(title, all_entries)
     fp = topic_fingerprint(profile)
@@ -1119,9 +1124,9 @@ def cmd_topic(args):
         "size": {"width": args.width, "height": args.height},
         "total": 1, "need": 1 if status == "need" else 0,
         "keep": 1 if status == "keep" else 0,
-        "instructions": ("每次生成 Anki 笔记必须生成 1 张 AI 专题总结图：按 items[0].prompt 用文生图工具生成图片，"
+        "instructions": ("本专题 AI 配额 1 张，且只允许用于专题总结图：按 items[0].prompt 用文生图工具生成图片，"
                          "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/image_origin=ai/"
-                         "image_scope=topic。") if provider == "ai" else (
+                         "image_scope=topic。普通卡配图不得使用 AI 绘图（用原文图/diagram/render 本地绘制）。") if provider == "ai" else (
                          "非 AI 本地绘图：topic 已直接渲染并写回（image_origin=self、image_scope=topic）；"
                          "如需重画加 --force。"),
         "items": [item],
@@ -1138,6 +1143,8 @@ def cmd_topic(args):
                 "out": existing, "image_ref": existing, "origin": rec.get("image_origin") or "self",
                 "scope": "topic", "caption": rec.get("image_caption") or caption,
                 "fingerprint": fp, "spec": str(spec_path),
+                "ai_used": rec.get("image_origin") == "ai",
+                "ai_quota": ("1/%d" if rec.get("image_origin") == "ai" else "0/%d") % policy["ai_max_per_topic"],
             }, ensure_ascii=False, separators=(",", ":")))
             return
         try:
@@ -1187,12 +1194,13 @@ def cmd_topic(args):
             "caption": caption, "fingerprint": fp, "source": meta.get("source") or "",
             "width": info.get("width"), "height": info.get("height"),
             "spec": str(spec_path), "manifest": manifest,
+            "ai_used": False, "ai_quota": "0/%d" % policy["ai_max_per_topic"],
         }, ensure_ascii=False, separators=(",", ":")))
         return
 
-    # provider == "ai"：旧文生图三步（出 prompt → 外部 AI 绘图 → attach），保留兼容
+    # provider == "ai"：唯一允许的 AI 出口（每专题最多 1 张专题总结图）
     write_json_atomic(spec_path, spec)
-    md = ["# AI 专题总结图任务（每次必做）", "",
+    md = ["# AI 专题总结图任务（每专题配额 1 张）", "",
           "- 专题：%s（共 %d 张笔记：%s）" % (title, profile["total"], profile["type_mix"]),
           "- 载体笔记：%s%s（%s）" % (item["kid"],
                               (" / " + item["point_id"]) if item["point_id"] else "",
@@ -1220,12 +1228,19 @@ def cmd_topic(args):
         "status": status, "spec": str(spec_path), "prompt_md": str(prompt_path),
         "out": abs_out, "image_ref": item["image_ref"], "caption": caption,
         "fingerprint": fp, "profile": profile,
+        "ai_used": provider == "ai" and status != "keep",
+        "ai_quota": ("1/%d" if (provider == "ai" and status != "keep")
+                     or (status == "keep" and rec.get("image_origin") == "ai")
+                     else "0/%d") % policy["ai_max_per_topic"],
     }, ensure_ascii=False, indent=2))
 
 
 # ---------------------------------------------------------------- 子命令
 
 def cmd_spec(args):
+    raise SystemExit("单卡 AI 文生图已停用：AI 绘图只允许用于专题总结图"
+                     "（每专题最多 1 张，card_illustration.py topic --provider ai）。"
+                     "单卡配图请用原文图、diagram（archify）或 render --provider drawio/Pillow（0 积分）。")
     ctx = build_context(args)
     out_dir = resolve_out_dir(args, ctx)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1313,8 +1328,8 @@ def cmd_spec(args):
 def cmd_render(args):
     provider = getattr(args, "provider", "pillow") or "pillow"
     if provider == "pillow" and not _pil():
-        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请改用 spec → 文生图工具 → attach，"
-                         "或 --provider drawio。")
+        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请安装 Pillow（pip install pillow）"
+                         "或 --provider drawio（本地绘制，0 AI 积分）。")
     ctx = build_context(args)
     out_dir = resolve_out_dir(args, ctx)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1424,7 +1439,7 @@ def cmd_attach(args):
     ctx = build_context(args)
     spec_path = args.spec or str(resolve_out_dir(args, ctx) / "spec.json")
     if not Path(spec_path).is_file():
-        raise SystemExit("找不到 spec：%s（先跑 card_illustration.py spec）" % spec_path)
+        raise SystemExit("找不到 spec：%s（专题总结图 AI 请先跑 card_illustration.py topic --provider ai）" % spec_path)
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
     items = spec.get("items") or []
     by_id = {it.get("id"): it for it in items if it.get("id")}
@@ -1489,6 +1504,9 @@ def cmd_attach(args):
                 caption = caption.rstrip("。") + "（自绘）"
         else:
             origin = args.origin
+            if origin == "ai" or str(item.get("origin") or "") == "ai":
+                raise SystemExit("拒绝写回单卡 AI 图：AI 绘图只允许用于专题总结图（scope=topic，每专题最多 1 张）。"
+                                 "单卡配图请用原文图、diagram（archify）或 render --provider drawio/Pillow（0 积分）。")
             caption = item.get("caption") or build_caption(item.get("title", ""), origin)
             if origin == "self" and not caption.startswith("自绘"):
                 caption = "自绘：" + caption
@@ -1612,12 +1630,14 @@ def main(argv=None):
         p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
                        help="只处理指定 kid 的卡片（可多个）")
 
-    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图，每次必做；默认本地非 AI 绘制直出）")
+    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图；默认本地非 AI 绘制直出，--provider ai 才消耗 AI 积分，每专题最多 1 张）")
     add_target(tp)
     tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
-    tp.add_argument("--provider", choices=["auto", "drawio", "pillow", "ai"], default="auto",
-                    help="绘图后端：auto(默认，draw.io 优先，失败降级内置 Pillow) / drawio / pillow / "
-                         "ai(旧文生图三步：出 prompt → 外部 AI 出图 → attach；消耗积分)")
+    tp.add_argument("--provider", choices=["auto", "drawio", "pillow", "ai"], default=None,
+                    help="绘图后端：不传取 config.json illustration.topic_provider（默认 auto）；"
+                         "auto=draw.io 优先、失败降级 Pillow；drawio；pillow；"
+                         "ai=主题总结图唯一 AI 出口（出 prompt → 外部 AI 出图 → attach，消耗 1 次积分，每专题最多 1 张）；"
+                         "已有专题图且未 --force 时保留不重复消耗")
     tp.add_argument("--outline", default=None,
                     help="可选：总览图板块 JSON {title?, sections:[{label, items}]}，覆盖自动聚合的板块")
     tp.add_argument("--force", action="store_true", help="载体卡已有专题总结图时也重新生成")
@@ -1625,7 +1645,7 @@ def main(argv=None):
     tp.add_argument("--height", type=int, default=900)
     tp.set_defaults(func=cmd_topic)
 
-    sp = sub.add_parser("spec", help="生成逐卡主题图任务清单（prompt + 输出路径，AI 文生图路线）")
+    sp = sub.add_parser("spec", help="【已停用】单卡 AI 文生图任务清单；AI 只允许 topic --provider ai 的专题总结图")
     add_target(sp)
     sp.add_argument("--force", action="store_true", help="已有配图的卡也重新生成任务")
     sp.add_argument("--width", type=int, default=1200)
@@ -1656,14 +1676,14 @@ def main(argv=None):
     dg.add_argument("--height", type=int, default=900)
     dg.set_defaults(func=cmd_diagram)
 
-    at = sub.add_parser("attach", help="把已生成的专题总结图 / 主题图写回 cards.json / atoms（默认按 --spec 的 target 推断目标）")
+    at = sub.add_parser("attach", help="把已生成的专题总结图（scope=topic，AI 或自绘）写回 cards.json / atoms；单卡 AI 图会被拒绝")
     add_target(at, required=False)
     at.add_argument("--spec", default=None,
                     help="spec.json 路径；未传 --cards/--atoms 时必填，用于推断写回目标")
-    at.add_argument("--origin", choices=["ai", "self"], default="ai",
-                    help="写回的 image_origin，默认 ai（文生图）；--origin self 时图注补「自绘：」；"
-                         "专题总结图（spec item 的 scope=topic）按 item.origin 写回（ai 或 self），"
-                         "都不再强行改标为 ai")
+    at.add_argument("--origin", choices=["ai", "self"], default="self",
+                    help="写回的 image_origin，默认 self（本地/自绘，0 AI 积分）；"
+                         "单卡（scope=card）传 ai 会被拒绝，AI 只允许写回专题总结图"
+                         "（spec item 的 scope=topic，按 item.origin 写回 ai 或 self）")
     at.add_argument("--max-width", dest="max_width", type=int, default=1440,
                     help="超过该宽度的图自动等比缩小（0=不缩）")
     at.add_argument("--require-all", dest="require_all", action="store_true",

@@ -82,7 +82,7 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ```
 - 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
-- `image`：专题总结图每次必做，**默认本地非 AI 绘制**（0 积分）：全部批次 atoms 写完后跑一条命令 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`，即自动 draw.io 优先、Pillow 兜底出图并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）——…」；只有显式加 `--provider ai` 才走旧 AI 文生图路线（出 `topic-prompt.md` → AI 绘图 → `attach --spec`，`image_origin=ai`）。由 `check_cards.py` 的 `topic_illustration_required` 把关。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从「本批可用配图」挑原文图（写路径 + `image_caption` + `image_origin`）；需补单卡图时：结构图/流程图用 `card_illustration.py diagram`（archify），纸感主题图用 `render --provider drawio`，兜底 `render`（Pillow）。画面只表现主题，不写答案要点，避免正面剧透。
+- `image`：专题总结图每次必做，**默认本地非 AI 绘制**（0 积分）：全部批次 atoms 写完后跑一条命令 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`，即自动 draw.io 优先、Pillow 兜底出图并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）——…」；只有显式加 `--provider ai` 才用 AI 生成 1 张专题总结图（每专题配额 1 张，消耗 1 次积分：出 `topic-prompt.md` → AI 绘图 → `attach --spec`，`image_origin=ai`）。由 `check_cards.py` 的 `topic_illustration_required` 与 AI 配额规则把关。**AI 绘图禁止用于单卡配图**。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从「本批可用配图」挑原文图（写路径 + `image_caption` + `image_origin`）；需补单卡图时只用 0 积分本地绘制：结构图/流程图用 `card_illustration.py diagram`（archify），纸感主题图用 `render --provider drawio`，兜底 `render`（Pillow）。画面只表现主题，不写答案要点，避免正面剧透。
 - 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。`check_cards.py` 默认按需校验：给出配图就查文件、来源和图注，并按 `--profile` 给比例建议告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`。
 
 ## 原文（带 chunk_id、章节、行号）
@@ -99,19 +99,19 @@ SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
 - 密度：每千字 {per1k} 张（各批另给预算上限）；纯背景、客套话、目录导航不出卡，跳过项在 `plan/points.json` 写 `skip_reason`；同命题只出一张，绝不凑题。
 - 题型（目标配比 `{mix}`，上限指引而非硬凑）：
   - `qa`：用 `front` / `back`。
-  - `cloze`：原句只挖 1 个 `{{{{c1::答案}}}}` 写进 `text`（题面不露答案），`extra` 写判断依据，不重复抄原文。
+  - `cloze`：原句只挖 1 个 `{{{{c1::答案}}}}` 写进 `text`（题面不露答案），`extra` 写判断依据（不能为空，至少 1 条判据），不重复抄原文。
   - `judge`：陈述须有原文依据，`back` 写 `答案：正确/错误` + 错在哪条 + 正确表述。
   - `mcq`：`front` 题干下分行写 A–D 四项，`back` 写 `答案：X` + 各干扰项错因；凑不出 3 个真实干扰项就改 `qa`。
 - 代码卡：真实片段、`code_ref`（`file:start-end`）与简短 `code_notes`（2–5 条解释为什么），核实过才填 `code_result`；保留 5–15 行关键代码、单行 ≤72 字符。
 {profile_rules}
 ## 原子 JSON（写回各批指定的 `atoms/part-XX.json`）
 - 外层 `{{"atoms":[...]}}`；每条必填 `point_id`（稳定短横线 ID，改写题干时保留）、`chunk_id`（只能用本批列出的 ID；综合多节时另加 `chunks` 数组）、`category`、`type`。
-- `point_id` 跨批次不可重复；`summary` 仅填原文支持的 ≤30 字结论（可空）；`concept` / `links` 按需填写，`links` 目标必须真实存在或本次新建。
+- `point_id` 跨批次不可重复；`summary` 仅填原文支持的 ≤30 字结论（有明确结论就写，没有就不写）；`concept` / `links` 按需填写，没有就不写（不要用空串、空数组占位），`links` 目标必须真实存在或本次新建；`image` / `image_caption` 仅配图时填写。
 - 最小示例：
 ```json
 {{"atoms":[{{"point_id":"build-mem","chunk_id":"DOC-0001","type":"qa","category":"构建","front":"构建内存溢出先调哪个参数？","back":"<ul><li>先调 NODE_OPTIONS</li><li>不够再调 JAVA_OPTS</li></ul>"}}]}}
 ```
-- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（默认本地非 AI 一条命令直出，见 SKILL.md），写单批 atoms 时不必为每张卡找图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
+- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（默认本地非 AI 一条命令直出，见 SKILL.md），写单批 atoms 时不必为每张卡找图。单卡配图只用原文图或本地绘制（`diagram`/`render`，`image_origin=self`），**单卡禁止 AI 绘图**；AI 仅允许显式 `topic --provider ai` 生成每专题最多 1 张专题总结图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
 """
 
 PROFILE_RULES = {
@@ -707,14 +707,21 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
     if meta.get("原文地址"):
         src += "（原文：%s）" % meta["原文地址"]
     card = {"type": typ, "category": cat, "source": src, "generated_at": gen_at,
-            "tags": a.get("tags") or [],
             "level": a.get("level") or "L2", "chunk_id": a.get("chunk_id"),
             "chunks": a.get("chunks") or ([a.get("chunk_id")] if a.get("chunk_id") else []),
-            "summary": a.get("summary") or "", "concept": a.get("concept") or "",
-            "links": a.get("links") or [],
             # 子牌组覆盖：deck=完整牌组名（最高优先），chapter=按章节标题匹配
             "deck": (a.get("deck") or "").strip(),
             "chapter": (a.get("chapter") or "").strip()}
+    # 可选字段只在有值时落盘：空串/空数组不写，避免交付数据里满是“假缺口”空字段。
+    for key in ("summary", "concept"):
+        val = a.get(key)
+        val = val.strip() if isinstance(val, str) else val
+        if val:
+            card[key] = val
+    for key in ("tags", "links"):
+        val = a.get(key)
+        if isinstance(val, list) and val:
+            card[key] = val
     # 代码解读轨道：原子可自带代码出处（file:line）与结构化 refs，覆盖 chunk 来源
     if a.get("source"):
         card["source"] = a["source"]
@@ -734,13 +741,21 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
         card["front"] = plain(card["text"])
         card["back"] = plain(card["extra"])
         # 填空卡也支持配图（build_apkg 渲染到 Extra 答案面），需透传
-        card["image"] = a.get("image", "")
-        card["image_caption"] = a.get("image_caption", "")
+        img = (a.get("image") or "").strip()
+        if img:
+            card["image"] = img
+            cap = (a.get("image_caption") or "").strip()
+            if cap:
+                card["image_caption"] = cap
     else:
         card["front"] = a.get("front", "")
         card["back"] = a.get("back", "")
-        card["image"] = a.get("image", "")
-        card["image_caption"] = a.get("image_caption", "")
+        img = (a.get("image") or "").strip()
+        if img:
+            card["image"] = img
+            cap = (a.get("image_caption") or "").strip()
+            if cap:
+                card["image_caption"] = cap
     return card
 
 
@@ -963,13 +978,23 @@ def cmd_merge(args):
         c.pop("chapter", None)
         deck_counts[name] = deck_counts.get(name, 0) + 1
 
+    # 顶层分类未指定时用出现最多的卡片分类回填，避免写出空串误导下游
+    top_cat = (args.category or "").strip()
+    if not top_cat and cards:
+        counts = {}
+        for _c in cards:
+            _cat = (_c.get("category") or "").strip()
+            if _cat:
+                counts[_cat] = counts.get(_cat, 0) + 1
+        if counts:
+            top_cat = max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
     cfg = {
         "title": "%s · 卡片总表" % args.deck,
         "deck": args.deck,
         "deck_id": args.deck_id,
         "style": style,
         "type_mix": args.type_mix,
-        "category": args.category,
+        "category": top_cat,
         "model": {"name": "%s·问答" % args.deck, "id": args.model_id, "fields": ["正面", "背面"]},
         "cloze_model": {"name": "%s·填空" % args.deck, "id": args.cloze_model_id, "fields": ["Text", "Extra"]},
         "stamp_time": True,
@@ -983,7 +1008,7 @@ def cmd_merge(args):
             json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     deck_meta = {"deck": args.deck, "deck_id": args.deck_id, "model_id": args.model_id,
                  "cloze_model_id": args.cloze_model_id, "style": style,
-                 "type_mix": args.type_mix, "category": args.category, "generated_at": gen_at}
+                 "type_mix": args.type_mix, "category": top_cat, "generated_at": gen_at}
     if sub_decks:
         deck_meta["subdecks"] = sub_decks
         deck_meta["cards_by_deck"] = deck_counts

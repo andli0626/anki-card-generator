@@ -199,6 +199,10 @@ def merge(args, root, stage, old, chunks):
             argv.extend(["--" + opt.replace('_', '-'), getattr(args, opt)])
     if getattr(args, "require_all_images", False):
         argv.append("--require-all-images")
+    if getattr(args, "ai_policy", None):
+        argv.extend(["--ai-policy", args.ai_policy])
+    if getattr(args, "allow_legacy_ai", False):
+        argv.append("--allow-legacy-ai")
     old_cards = old.get("cards", [])
     # 累计交付/重导：历史账本里已有专题总结图（AI 文生图或本地非 AI 自绘）时，本批只新增其它卡不重报缺专题图
     inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "self")
@@ -283,7 +287,7 @@ def review(args, root, stage, old, history, cfg, report, sources):
             if code == "topic_illustration_required":
                 msg += ('。prepare 前用一条本地非 AI 命令直出专题图（draw.io 优先、Pillow 兜底，0 积分）：'
                         'python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json'
-                        '（显式 --provider ai 才走旧 AI 文生图路线）')
+                        '（显式 --provider ai 才用 AI 生成专题总结图，每专题最多 1 张，消耗 1 次积分）')
             raise ValueError(msg)
         errors[problem["card"]].append(problem["msg"])
     tasks, changes = [], {"added": [], "updated": [], "retained": []}
@@ -428,6 +432,17 @@ def review_brief_md(report, tasks, pending, changes, kp):
         lines.append("- problem 分布：" + "，".join("%s×%d" % kv for kv in pcodes.most_common(10)))
     if wcodes:
         lines.append("- warning 分布（非阻断，按需抽查）：" + "，".join("%s×%d" % kv for kv in wcodes.most_common(10)))
+    ef = report.get("empty_fields") or {}
+    ef_parts = ["%s %d/%d" % (k, v.get("empty", 0), v.get("total", 0))
+                for k, v in ef.items() if v.get("empty")]
+    if ef_parts:
+        lines.append("- 空字段分布（可选字段未填/总数）：" + "，".join(ef_parts))
+    ai = report.get("ai_images")
+    if isinstance(ai, dict) and ai:
+        origins = report.get("image_origins") or {}
+        lines.append("- 配图来源：ai %d（专题 %d / 普通卡 %d，配额 %d/专题），self %d，book %d，code %d，web %d" % (
+            ai.get("total", 0), ai.get("topic", 0), ai.get("card", 0), ai.get("max_per_topic", 1),
+            origins.get("self", 0), origins.get("book", 0), origins.get("code", 0), origins.get("web", 0)))
     if changes["added"] or changes["updated"]:
         lines.append("- 新增 ID（前 30）：" + "、".join(changes["added"][:30]))
         lines.append("- 更新 ID（前 30）：" + "、".join(changes["updated"][:30]))
@@ -539,11 +554,14 @@ def run(args, root, stage):
     write(gen / "history" / ("%06d.json" % ledger["generation"]), dict(ledger, changes=changes))
     files.extend((p, root / p.relative_to(stage)) for p in (gen / "history").iterdir())
     write(out / "changes.json", changes)
+    ai = report.get("ai_images") or {}
     (out / "交付说明.md").write_text(
         "# %s\n\n第 %d 次累计交付，共 %d 张。新增 %d 张，更新 %d 张，保留 %d 张。\n\n"
-        "本次待处理 %d 条，详情见 ../review/待处理.md。请只导入 cards.apkg，TSV 仅供查阅。\n" %
+        "本次待处理 %d 条，详情见 ../review/待处理.md。请只导入 cards.apkg，TSV 仅供查阅。\n\n"
+        "本专题配图：AI %d/%d 张（仅专题总结图可用 AI），其余为原文图/本地绘制（0 AI 积分）。\n" %
         (cfg["deck"], ledger["generation"], len(approved), len(changes["added"]), len(changes["updated"]),
-         len(changes["retained"]), len(pending)), encoding="utf-8")
+         len(changes["retained"]), len(pending),
+         ai.get("total", 0), ai.get("max_per_topic", 1)), encoding="utf-8")
     assets = {gen / path for c in cfg["cards"] for path in c.get("media_snapshot", {}).values()}
     for p in [*assets, gen / "cards.json", gen / "deck.json", *out.iterdir(), gen / "identity.json"]:
         files.append((p, root / p.relative_to(stage)))
@@ -592,8 +610,12 @@ def main(argv=None):
     parser.add_argument("--allow-no-topic-image", "--allow-no-self-image",
                         dest="allow_no_topic_image", action="store_true",
                         help="旧专题兼容：允许没有专题总结图（默认每个专题至少需要一条带专题总结图的笔记："
-                             "本地非 AI 自绘 image_origin=self 或 AI 文生图 image_origin=ai + "
+                             "本地非 AI 自绘 image_origin=self 或 AI 专题总结图 image_origin=ai + "
                              "image_scope=topic）；--allow-no-self-image 为同义别名")
+    parser.add_argument("--ai-policy", dest="ai_policy", choices=("topic-only", "off", "allow"), default=None,
+                        help="透传 check_cards --ai-policy：默认取 config.json illustration.ai_policy（topic-only）")
+    parser.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
+                        help="旧专题兼容：把历史单卡 AI 图/超配额 AI 图从硬错误降为告警（新专题不要加）")
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)

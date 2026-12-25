@@ -137,23 +137,24 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 - 手机优先：竖排、宽 ≤1080px（不足 900px 自动提 dpi）、节点 ≤12、标题 ≤14 字、边标签 ≤10 字；脚本会自检告警。
 - 折行只切中文，不切 ASCII 标识符：`RuntimeException`、`InputStreamReader` 这类长名字整体换行，宁可某行略超也不出现 `RuntimeExcepti on`。
 - **生成后必须打开图复核**：中文无方框、文字没被裁、箭头关系一眼懂；超宽就拆图。
-- 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页·公众号原文配图）/ `ai`（文生图主题图）；自绘图图注以「自绘：」开头，AI 图注以「主题图：」开头，都不得冒充原书插图。
+- 卡片写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页·公众号原文配图）/ `ai`（仅专题总结图，`image_scope=topic`，每专题最多 1 张）；自绘图图注以「自绘：」开头，AI 专题图图注以「专题图：」开头，都不得冒充原书插图。单卡禁止 AI 图。
 - 口径与失败模式见 `references/weread-interpretation.md`。
 
-**③ 专题总结图（每次必做）+ 按需补单卡主题图**
+**③ 专题总结图（每次必做）+ 按需补单卡本地主题图（单卡禁止 AI）**
 
-书中裁图与自绘结构图只覆盖一部分卡，其余真正需要图解的卡用 `card_illustration.py --point-id` 补主题图（`references/topic-illustrations.md`）：
+书中裁图与自绘结构图只覆盖一部分卡，其余真正需要图解的卡用 `card_illustration.py --point-id` 补本地主题图（`references/topic-illustrations.md`，0 积分）：
 
 ```bash
-python3 $SKILL_DIR/scripts/card_illustration.py spec --cards "$OUT/gen/cards.json"
-# 按 spec.json 的 items[].prompt 生成图片到 items[].out
-python3 $SKILL_DIR/scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" \
-  --spec "$OUT/figs/illustrations/spec.json" --require-all
-# 无绘图工具时离线兜底
-python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json"
+# 结构图（archify）
+python3 $SKILL_DIR/scripts/card_illustration.py diagram --atoms "$OUT"/plan/atoms/part-*.json \
+  --point-id <point_id> --type workflow --spec wf.json
+# 纸感主题图（draw.io 优先，兜底 Pillow）
+python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json" \
+  --point-id <point_id> --provider drawio
+# 单卡 AI 绘图已停用（spec 报错退出；attach --origin ai 写回单卡会被拒绝）
 ```
 
-- 已有配图（书中裁图/自绘图/结构图）且文件存在时默认保留；`spec`/`render` 只补缺图卡。
+- 已有配图（书中裁图/自绘图/结构图）且文件存在时默认保留；`render`/`diagram` 只补缺图卡（加 `--force` 才重画）。
 - 正面图只表现主题，不写背面答案；图注写「看什么」。
 
 ### C4. 解读笔记（全书 + 章节）
@@ -164,7 +165,7 @@ python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.j
 - 全书一页：一句话主张、作者在反对什么、三条主线、论证骨架（前提/结论/最脆一环）、我的反驳；
 - 每章一篇：主线句、3–8 条关键命题、≤3 段原文摘录、图解、我的批注、本章判据表；
 - 六类解读知识点（主张 / 论证链 / 概念 / 案例 / 前提假设 / 边界反例）与问法见 `references/weread-interpretation.md`；
-- 每次专题必须有 1 张 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才文生图）、图注「专题图：」开头，旧专题兼容才加 `--allow-no-topic-image`）；其余按需，每章可至少 1 张图（书中裁图或自绘），但不要求每张卡都有图。
+- 每次专题必须有 1 张 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才用 AI 生成 1 张/专题）、图注「专题图：」开头，旧专题兼容才加 `--allow-no-topic-image`）；其余按需，每章可至少 1 张图（书中裁图或自绘），但不要求每张卡都有图；单卡禁止 AI 绘图。
 
 出卡时：
 

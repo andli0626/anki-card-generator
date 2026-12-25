@@ -89,12 +89,12 @@
 
 ### 5.3 配图口径
 
-- 默认口径：**每次专题至少 1 条笔记带 专题总结图**（`image_scope=topic`、`image_origin=self` 本地自绘（默认）或 `ai`、图注「专题图：」开头，缺图报 `topic_illustration_required`）；**其余配图按需**，不是每张卡都要图。完整规则见 `references/topic-illustrations.md`。
-- 选图顺序：专题必做专题总结图用 `card_illustration.py topic` 一条命令本地非 AI 直出并写回（`self` + `image_scope=topic`，图注「专题图：…（自绘）」；显式 `--provider ai` 才文生图）；单卡配图优先书中裁图（`book`）；原文没有、但机制/层级/对比/论证链看图更清楚时用 `concept_diagram.py` 自绘（`self`）；其余真正需要图解的卡按需用 `card_illustration.py spec --point-id` 补单卡主题图——`spec` → 文生图 → `attach`（`ai`，图注以「主题图：」开头），无绘图工具时 `render --point-id` 离线画（`self`，仅兜底）。
-- **允许解释性结构图和主题概念图；禁止装饰插画、无信息量的示意图、AI 伪造的原书插图/真实照片**。AI 图只用于说明当前主题，不冒充书中内容；封面仍禁止 AI 生成冒充原书封面。
+- 默认口径：**每次专题至少 1 条笔记带 专题总结图**（`image_scope=topic`、`image_origin=self` 本地自绘（默认）或 `ai`（显式 `--provider ai`，每专题最多 1 张）、图注「专题图：」开头，缺图报 `topic_illustration_required`）；**其余配图按需且禁止单卡 AI**，不是每张卡都要图。完整规则见 `references/topic-illustrations.md`。
+- 选图顺序：专题必做专题总结图用 `card_illustration.py topic` 一条命令本地非 AI 直出并写回（`self` + `image_scope=topic`，图注「专题图：…（自绘）」；显式 `--provider ai` 才用 AI 生成 1 张/专题）；单卡配图优先书中裁图（`book`）；原文没有、但机制/层级/对比/论证链看图更清楚时用 `concept_diagram.py` 自绘（`self`）；其余真正需要图解的卡按需用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制（`self`，图注以「自绘：」开头，0 积分）。单卡 AI 绘图（`spec` / `attach --origin ai`）已停用。
+- **允许解释性结构图和本地主题概念图；禁止装饰插画、无信息量的示意图、AI 伪造的原书插图/真实照片**。AI 图只允许用于专题总结图，不冒充书中内容；封面仍禁止 AI 生成冒充原书封面。
 - 问答卡的图显示在正面，画面与图注只表现主题和概念关系，**不写背面答案要点**；填空卡图在答案面，可适度强化答案。
 - 同一张图最多挂 3 张卡且问法不同；一图配五卡就是图册，不是记忆卡。
-- 卡片必须写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页原文）/ `ai`（文生图主题图）。自绘图图注统一以「自绘：」开头，AI 图注以「主题图：」开头，都不得冒充原书插图。
+- 卡片必须写 `image_origin`：`book`（书中裁图）/ `self`（自绘）/ `code`（工程结构图）/ `web`（网页原文）/ `ai`（仅专题总结图，`image_scope=topic`）。自绘图图注统一以「自绘：」开头，AI 专题图图注以「专题图：」开头，都不得冒充原书插图。
 
 ## 六、每章交付前自查 6 问
 
@@ -131,7 +131,7 @@
 | 把解读当原文 | 卡面出现「其实/我认为」但 `layer` 缺失 | 补 `layer=mine`，并把评价与判据分开写 |
 | 引用过长 | 整段抄书，一张卡 200 字 | 引用 ≤80 字，其余转述 |
 | 图册化 | 一张图挂 5 张卡，或给所有卡凑无关装饰图 | 一图 ≤3 卡；只给需要图解的卡配主题图 |
-| 自绘图/AI 图冒充原图 | `image_origin` 缺失或写错、图注写「原图」 | 自绘图图注以「自绘：」开头，AI 主题图写 `ai` 且图注以「主题图：」开头 |
+| 自绘图/AI 图冒充原图 | `image_origin` 缺失或写错、图注写「原图」 | 自绘图图注以「自绘：」开头；AI 仅允许专题总结图（`ai` + `image_scope=topic` + 图注以「专题图：」开头）；单卡禁止 AI |
 | 缺 专题总结图 | 卡检报 `topic_illustration_required` | 跑 `card_illustration.py topic --atoms OUT/plan/atoms/part-*.json`（旧式独立 merge 用 `--cards OUT/gen/cards.json`）默认本地非 AI 一条命令直出并写回；旧专题兼容可加 `--allow-no-topic-image` |
 | 页码当主键 | 换了字号后 source 页码全错 | 以「书名 §章名 §小节」为准，页码只作辅助 |
 | 书籍介绍缺位 | 只有解读稿，没有封面/评分/主要章节/阅读建议 | 跑 `weread_intro.py` 生成 `notes/书籍介绍.md`，补全语义块后 `--check` 通过才交付 |

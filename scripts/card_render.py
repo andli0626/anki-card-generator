@@ -125,8 +125,9 @@ def meta_html(card, stamp_at, with_source=True):
         parts.append('<span class="cat">分类：%s</span>' % html.escape(cat))
     if stamp_at:
         parts.append('<span class="date">生成：%s</span>' % html.escape(stamp_at))
-    if with_source and card.get("source"):
-        parts.append('<span class="src">来源：%s</span>' % html.escape(card["source"]))
+    src = (card.get("source") or "").strip()
+    if with_source and src:
+        parts.append('<span class="src">来源：%s</span>' % html.escape(src))
     layer = (card.get("layer") or "").strip()
     if layer in LAYER_LABEL:
         parts.append('<span class="layer">%s</span>' % LAYER_LABEL[layer])
