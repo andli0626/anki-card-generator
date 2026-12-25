@@ -27,5 +27,6 @@
 - [技能升级说明-2026-12-25-v1.16.0-非AI绘图配图](技能升级说明-2026-12-25-v1.16.0-非AI绘图配图.md)：v1.16.0 发布说明：配图默认改为 0 积分本地确定性绘图（`topic` 一条命令 draw.io 直出、Pillow 兜底；`diagram`=archify 结构图；`render --provider drawio`），AI 文生图降级为显式 `--provider ai`；卡检认 `self`/`ai` 专题图、防剧透与历史沿用。
 - [技能升级说明-2026-12-25-配图AI配额收敛](技能升级说明-2026-12-25-配图AI配额收敛.md)：AI 绘图收紧为每专题最多 1 张专题总结图（`topic --provider ai`），单卡禁 AI（`spec` 停用、`attach --origin ai` 拒绝）；卡检新增 `ai_image_non_topic` / `ai_image_over_budget` / `ai_image_disabled` 与 `--allow-legacy-ai`，brief/交付说明展示 AI 用量。
 - [技能升级说明-2026-12-25-v1.16.1-paper样式紧凑化](技能升级说明-2026-12-25-v1.16.1-paper样式紧凑化.md)：v1.16.1 样式补丁：paper-sheet 全面收紧留白与间距（同卡渲染高度约 -29%），合并旧包兼容规则，`PAPER_SHA` 更新为 `8457a414`。
+- [技能升级说明-2026-12-25-v1.16.2-合并发版](技能升级说明-2026-12-25-v1.16.2-合并发版.md)：v1.16.2 合并发版：包含 v1.16.1 紧凑样式、来源信息条改 span、空字段治理（`empty_extra` / `empty_fields` 统计）与配图 AI 配额收敛（每专题仅 1 张专题总结图）。
 
 - [制卡质量、累计交付与五套主题验收](../references/delivery.md)（2026-12-18）　审核格式、旧包迁移、异常处理、人工样式补丁与离线矩阵。
