@@ -5,7 +5,7 @@
 | key | 名称 | 视觉 | 适用 | 正面是否显示分类 |
 |---|---|---|---|---|
 | `classic` | 清爽学术 | 白底、蓝标题、细分割线、19px/1.75 | 默认，通用复习 | 显示（小标签） |
-| `paper` | 卡片笔记 | 暖纸底 `#fdfaf3`、左侧竖线、衬线标题、卡片化成块 | Zettelkasten 阅读型、书籍/文档类 | 不显示 |
+| `paper` | 纸感双卡（paper-sheet） | 暖米底 `#f4f0e5` + 题/答双白圆角卡 `#fffdf6`、棕色章节标签 `.chaptag`、答案顶部分隔线、虚线来源页脚；**自包含**（不追加 `_align.css`） | 默认，通用复习（2026-12-23 起本机全库统一） | 不显示（有 `Chapter` 字段时显示章节标签） |
 | `cornell` | 康奈尔三区 | 左侧 72px 线索栏 + 右侧问题；背面笔记区；底部双线总结带 | 教学、复盘、与拆点方法同构 | 线索栏即分类替代 |
 | `code` | 代码精讲 | 深色底 `#0d1117`、等宽代码块、荧光绿标记、橙色分类标签 | 技术栈、源码类卡片 | 显示（橙色标签） |
 | `dark` | 夜间聚焦 | 深灰底 `#1c1f24`、低饱和标签、21px 大字距 | 夜间、长时间复习 | 不显示 |
@@ -47,6 +47,13 @@ styles/<key>/
 5. 在 `SKILL.md` 的「题型配比与显示样式」表格登记。
 
 约束：新样式必须完整渲染 `.meta` 三段，不允许把「生成日期」或「来源」藏起来——这是可追溯的底线。
+
+## paper-sheet（自包含样式）与 margin-note 皮肤
+
+- **paper 已升级为「纸感双卡 paper-sheet」**（2026-12-23）：`style.css` 首行带 `/* paper-sheet` 标记，文件自带 `overflow-wrap`、手机端 `@media`、`pre/table/img.zoomed` 等全套规则。`card_format.rebase_align()` / `anki_import.sync_styling()` 遇到该标记会**跳过** `styles/_align.css`（`_align.css` 的 `.card > *{margin-left:0!important}` 会把 `.sheet` 白卡拉偏，`.enum-mark` 蓝色也会盖掉棕色）。改这份 CSS 时请保持首行标记不要改，也不要把 `_align.css` 手工拼回来。
+- **模板**：`qfmt.html = <div class="sheet">__Q__</div>`，`afmt.html = {{FrontSide}}\n<div class="sheet"><div class="divider"><span>答案</span></div>__A__</div>`；填空题由 `card_render.templates()` 推导为「题 `{{cloze:Text}}` 白卡 + 答案 `{{Extra}}` 白卡」两段。
+- **margin-note 皮肤**（`styles/margin-note/style.css`）：给 MarginNote 导入类型（`.section` 直接承载段落、字段内自带 `.a/.b/.c` 布局类）用的同色系专用 CSS——`.section` 做成白圆角卡，**不**定义 `.a/.b/.q/.t` 等旧类名，避免污染 MN 字段。不是可出包主题（不在 `config.json` 的 `styles` 里），只由 `scripts/anki_restyle.py` 读取。
+- **全库统一脚本**：`python3 scripts/anki_restyle.py inventory`（只读盘点）→ `apply --execute`（经 AnkiConnect 改模板与 CSS）→ `verify`（复核，`remaining` 为空即达标）→ `preview`（无头 Chrome 渲染代表卡面）。以后升级 paper-sheet CSS 时，把新 CSS 覆盖进 `styles/paper/style.css` 再跑一遍 `apply --execute` + `verify` 即可让全库 200+ 笔记类型同步。
 
 ## 配图与放大（5 套共用）
 

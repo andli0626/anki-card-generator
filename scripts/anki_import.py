@@ -45,6 +45,8 @@ ADDON_SRC = "https://codeload.github.com/FooSoft/AnkiConnect/zip/refs/heads/mast
 CSS_MARKER = "全局共享排版规范"
 # 共享规范段的第一行（整段追加在 CSS 末尾，可据此整段替换成新版）
 CSS_BANNER = "/* 全局共享排版规范"
+# 自包含样式（paper-sheet）的首行标记：自带排版与手机端规则，不需要 _align.css
+SELF_CONTAINED_MARKER = "/* paper-sheet"
 ALIGN_CSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "styles", "_align.css")
 SYNC_TIMEOUT = 600
 
@@ -251,11 +253,12 @@ def content_check(apkg, deck, expect=None, sample=6):
         try:
             st = call("modelStyling", modelName=name)["css"]
             _base, block = split_align(st)
-            state = align_state(block)
+            self_contained = SELF_CONTAINED_MARKER in _base
+            state = "self-contained" if self_contained else align_state(block)
             expected_base = split_align(pkg["css_by_name"][name])[0]
             if norm_css(_base) != norm_css(expected_base):
                 problems.append("模型「%s」主题与包内不一致，请核对本地自定义样式" % name)
-            css_report[name] = {"len": len(st), "shared": CSS_MARKER in st,
+            css_report[name] = {"len": len(st), "shared": (CSS_MARKER in st) or self_contained,
                                 "shared_version": state,
                                 "left_rules": st.count("text-align: left !important")}
             if state == "missing":
@@ -295,7 +298,8 @@ def content_check(apkg, deck, expect=None, sample=6):
             ci = (call("cardsInfo", cards=[cid]) or [{}])[0]
             rendered.append({
                 "card": cid,
-                "css_shared": CSS_MARKER in (ci.get("css") or ""),
+                "css_shared": (CSS_MARKER in (ci.get("css") or ""))
+                              or (SELF_CONTAINED_MARKER in (ci.get("css") or "")),
                 "question_has_figure": 'class="figure"' in (ci.get("question") or ""),
             })
         except Exception as e:  # noqa: BLE001
@@ -366,6 +370,9 @@ def sync_styling(apkg, dry_run=False):
             skipped.append({"name": name, "reason": "模型不存在或读不到：%s" % e})
             continue
         base, block = split_align(cur)
+        if SELF_CONTAINED_MARKER in base:
+            skipped.append({"name": name, "reason": "自包含样式（paper-sheet），无需追加共享规范"})
+            continue
         state = align_state(block)
         if state == "current":
             skipped.append({"name": name, "reason": "已是当前版本"})

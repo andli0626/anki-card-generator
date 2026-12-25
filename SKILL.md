@@ -43,7 +43,7 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
   2. 用 AI 绘图工具按 `topic-prompt.md` 生成专题总结图，保存到 `topic-spec.json` 里该任务的 `out` 路径。
   3. `python3 scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" --spec "$OUT/figs/illustrations/topic-spec.json"` 写回 4 个字段。
 - **按需主题配图（其余按需，不强制每卡有图）**：只给结构、流程、对比、空间关系、原文有解释力的图等真正需要图解的卡配图；简单定义、单条命令/数值卡可不配。优先挂原文图（`book`/`web`/`code`）；需要补单卡主题图的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach`（`ai`，图注「主题图：」开头），自绘/离线兜底用 `render --point-id`（`self`，图注「自绘：」开头，不计入专题必做项）或 `concept_diagram.py`，详见 [专题总结图与按需配图](references/topic-illustrations.md)。正面图不得剧透背面答案。
-- 新专题优先抽看三张不同题型。默认 paper，另有 classic、cornell、code、dark。选择主题不会改变 GUID。题型配比服从材料，禁止为凑数造题。
+- 新专题优先抽看三张不同题型。默认 paper（纸感双卡 paper-sheet：暖米底 + 题/答双白圆角卡，自带章节标签与答案分隔线；自包含，不追加 `_align.css`），另有 classic、cornell、code、dark。选择主题不会改变 GUID。题型配比服从材料，禁止为凑数造题。
 
 ## 3. 审核与累计交付
 

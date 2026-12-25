@@ -1,0 +1,98 @@
+/* margin-note：MarginNote 导入卡片（.section 直接承载段落）——暖纸底 + 白卡面板，
+   与 paper 的 paper-sheet 同色系（#f4f0e5 纸底 / #fffdf6 白卡 / #dfd5c1 描边）。
+   注意：字段 HTML 自带 MarginNote 的 .a/.b/.c 等布局类，本样式刻意不覆盖这些选择器；
+   本文件自包含（不追加 _align.css），首行标记不要改。 */
+.card {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 19px;
+  line-height: 1.72;
+  color: #1c1814;
+  background-color: #f4f0e5;
+  margin: 0;
+  padding: 22px 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.section {
+  max-width: 720px;
+  margin: 0 auto 12px;
+  padding: 18px 22px;
+  background: #fffdf6;
+  border: 1px solid #dfd5c1;
+  border-radius: 14px;
+  box-shadow: 0 3px 14px rgba(55, 45, 25, 0.06);
+  box-sizing: border-box;
+}
+
+.section:last-child { margin-bottom: 0; }
+.section:empty { display: none; }
+
+.mbooks-highlight-txt { display: inline; }
+
+.section b, .section strong { color: #663a10; font-weight: 700; }
+
+.cloze { font-weight: 700; color: #8a6d3b; border-bottom: 2px solid #d8ac66; padding: 0 1px; }
+.cloze-inactive { color: #8a6d3b; }
+
+.section img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 8px 0; }
+.card video, .card svg, .card canvas { max-width: 100%; }
+
+.section a { color: #7a4b12; text-decoration: none; word-break: break-all; }
+.section a:hover { text-decoration: underline; }
+
+.section ul, .section ol { margin: 6px 0; padding-left: 1.4em; }
+.section li { margin: 3px 0; }
+
+blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid #d8ac66;
+  background: #faf5e8;
+  color: #6b5d48;
+  font-size: 0.92em;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  background: #f0eadb;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+pre, pre.code {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #faf6ea;
+  border: 1px solid #e4dac6;
+  border-radius: 8px;
+  font-size: 0.85em;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+
+table { border-collapse: collapse; width: auto; max-width: 100%; margin: 8px 0; font-size: 0.92em; display: block; overflow-x: auto; }
+th, td { border: 1px solid #dfd5c1; padding: 5px 10px; vertical-align: top; }
+th { background: #f6efe0; color: #4a3b25; font-weight: 700; }
+
+hr { border: 0; border-top: 1px solid #e6dccd; margin: 12px 0; }
+
+.nightMode.card, .card.nightMode { background-color: #171513; color: #ece5d8; }
+.nightMode .section { background: #211e1a; border-color: #3a342b; box-shadow: none; }
+.nightMode .section b, .nightMode .section strong { color: #d9a85f; }
+.nightMode .section a { color: #d9a85f; }
+.nightMode .cloze { color: #d9a85f; border-bottom-color: #8a6d3b; }
+.nightMode code { background: #2b2620; }
+.nightMode pre, .nightMode pre.code { background: #1c1916; border-color: #3a342b; }
+.nightMode th { background: #2b2620; color: #e0d5c0; }
+.nightMode th, .nightMode td { border-color: #3a342b; }
+
+@media (max-width: 480px) {
+  .card { padding: 12px 10px; font-size: 18px; }
+  .section { padding: 14px 16px; border-radius: 11px; margin-bottom: 10px; }
+  .section img { border-radius: 6px; }
+}

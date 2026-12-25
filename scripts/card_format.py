@@ -26,6 +26,14 @@ ALIGN_CSS_PATH = os.path.join(STYLES_DIR, "_align.css")
 ALIGN_MARKER = "全局共享排版规范"
 # 共享规范文件的第一行注释，用来定位「模型 CSS 里哪一段是共享规范」
 ALIGN_BANNER = "/* 全局共享排版规范"
+# 自包含样式的首行标记：paper-sheet 自带整套排版/手机端规则，不再追加 _align.css
+# （_align.css 的 `.card > *{margin-left:0!important}` 会把 .sheet 白卡拉偏，.enum-mark 蓝色也会盖掉棕色）
+SELF_CONTAINED_MARKER = "/* paper-sheet"
+
+
+def is_self_contained(css):
+    """该 CSS 是否为自包含样式（paper-sheet），无需/不能追加共享排版规范。"""
+    return SELF_CONTAINED_MARKER in (css or "")
 
 
 def skill_config():
@@ -83,6 +91,8 @@ def rebase_align(css):
     之后，已经拼过旧规范的样式永远拿不到新规则。这里改成幂等替换：
     规范段每次都取当前文件内容，样式自身部分原样保留。
     """
+    if is_self_contained(css):
+        return css
     extra = align_css()
     base, _old = split_align(css)
     if not extra:

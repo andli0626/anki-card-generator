@@ -409,10 +409,26 @@ def parse_markdown(text, max_chars, min_chars, doc_key):
         table_buf = []
         if not body:
             return
-        if len(body) > max_chars:
-            body = body[:max_chars] + "\n…（表格过长，已截断，完整内容见原文）"
-        chunks.append({"kind": "table", "heading": heading_path(), "text": body,
-                       "line_start": table_start, "line_end": table_end})
+        if len(body) <= max_chars:
+            chunks.append({"kind": "table", "heading": heading_path(), "text": body,
+                           "line_start": table_start, "line_end": table_end})
+            return
+        # 宽表按行分组切，而不是整张截断：截断会丢掉后半部分的行
+        lines = body.split("\n")
+        head = lines[:2] if len(lines) > 2 else []
+        rows = lines[len(head):]
+        buf, start = [], table_start
+        for r in rows:
+            if buf and sum(len(x) for x in buf) + len(r) > max_chars:
+                chunks.append({"kind": "table", "heading": heading_path(),
+                               "text": "\n".join(head + buf), "line_start": start,
+                               "line_end": last_line})
+                buf, start = [], last_line
+            buf.append(r)
+        if buf:
+            chunks.append({"kind": "table", "heading": heading_path(),
+                           "text": "\n".join(head + buf), "line_start": start,
+                           "line_end": last_line})
 
     for i, ln in enumerate(lines, 1):
         last_line = i
@@ -456,6 +472,8 @@ def parse_markdown(text, max_chars, min_chars, doc_key):
         buf.append(ln)
         if not chunks and len(buf) == 1 and not heading_path():
             pass
+    # 文件以表格结尾时，table_buf 还没落盘；这里补一次，否则最后一张表整张丢失
+    flush_table()
     flush_para(force=True)
 
     for c in chunks:
