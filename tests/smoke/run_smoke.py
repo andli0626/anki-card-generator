@@ -99,27 +99,23 @@ def main():
         ])
         cards_path = os.path.join(out, "gen", "cards.json")
 
-        # 每次生成 Anki 笔记必做：AI 专题总结图。冒烟不依赖模型，用固定 PNG 模拟文生图产物。
-        topic = run_step("card_illustration topic", [
+        # 每次生成 Anki 笔记必做：专题总结图。默认本地非 AI 一条命令直出（0 积分，draw.io 优先、Pillow 兜底）。
+        run_step("card_illustration topic", [
             PY, os.path.join(SCRIPTS, "card_illustration.py"), "topic",
             "--cards", cards_path, "--topic", "冒烟测试专题",
-        ])
-        topic_spec_path = os.path.join(out, "figs", "illustrations", "topic-spec.json")
-        with open(topic_spec_path, encoding="utf-8") as f:
-            topic_spec = json.load(f)
-        with open(topic_spec["items"][0]["out"], "wb") as f:
-            f.write(PNG_1X1)
-        run_step("card_illustration attach", [
-            PY, os.path.join(SCRIPTS, "card_illustration.py"), "attach",
-            "--cards", cards_path, "--spec", topic_spec_path,
         ])
         with open(cards_path, encoding="utf-8") as f:
             topic_cards = json.load(f)["cards"]
         topic_marked = [c for c in topic_cards
-                        if c.get("image_origin") == "ai" and c.get("image_scope") == "topic"
-                        and str(c.get("image_caption") or "").startswith("专题图：")]
+                        if c.get("image_origin") == "self" and c.get("image_scope") == "topic"
+                        and str(c.get("image_caption") or "").startswith("专题图：")
+                        and "自绘" in str(c.get("image_caption") or "")]
         if len(topic_marked) != 1:
-            print("[FAIL] 应恰好 1 条笔记带 AI 专题总结图，实际 %d" % len(topic_marked))
+            print("[FAIL] 应恰好 1 条笔记带本地自绘专题总结图，实际 %d" % len(topic_marked))
+            return 1
+        topic_png = os.path.join(out, topic_marked[0]["image"])
+        if not (os.path.isfile(topic_png) and os.path.getsize(topic_png) > 1000):
+            print("[FAIL] 专题总结图未真正出图：%s" % topic_png)
             return 1
         run_step("check_cards", [
             PY, os.path.join(SCRIPTS, "check_cards.py"),
@@ -136,7 +132,7 @@ def main():
         report = json.loads(verified.stdout)
         media_count = report.get("media", {}).get("count")
         if media_count != 1:
-            print("[FAIL] 包内媒体数应为 1（本次只生成了 1 张 AI 专题总结图），实际 %s" % media_count)
+            print("[FAIL] 包内媒体数应为 1（本次只生成了 1 张专题总结图），实际 %s" % media_count)
             return 1
         print("SMOKE OK")
         return 0

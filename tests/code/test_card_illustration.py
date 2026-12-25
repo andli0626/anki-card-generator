@@ -290,7 +290,7 @@ class IllustrationCommandTests(unittest.TestCase):
                       image_origin="web"),
             make_cloze(concept="缓存周期"),
         ])
-        res = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题"])
+        res = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题", "--provider", "ai"])
         self.assertEqual(res["topic"], "高效学习专题")
         self.assertEqual(res["anchor"]["kid"], "K-0002")  # 默认选第一条尚无配图的笔记
         self.assertEqual(res["status"], "need")
@@ -311,7 +311,7 @@ class IllustrationCommandTests(unittest.TestCase):
 
         # --point-id 可指定载体卡（即使该卡已有配图，会提示替换）
         picked = self.run_ci(["topic", "--cards", str(self.cards_path),
-                              "--topic", "高效学习专题", "--point-id", "recall",
+                              "--topic", "高效学习专题", "--point-id", "recall", "--provider", "ai",
                               "--out-dir", str(self.tmp / "picked-illu")])
         self.assertEqual(picked["anchor"]["kid"], "K-0001")
         self.assertEqual(picked["anchor"]["selection"], "specified")
@@ -343,15 +343,15 @@ class IllustrationCommandTests(unittest.TestCase):
         self.assertTrue(checked["image"]["topic_required"])
 
         # 全部卡都有图时：默认第一条（提示会替换其配图）；指定已带专题图的载体卡则 keep
-        all_have = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题"])
+        all_have = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题", "--provider", "ai"])
         self.assertEqual(all_have["anchor"]["selection"], "replace_first")
         self.assertEqual(all_have["anchor"]["kid"], "K-0001")
         self.assertEqual(all_have["anchor"]["replaces_image"], "figs/illustrations/web.png")
         again = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题",
-                             "--point-id", "timeout"])
+                             "--point-id", "timeout", "--provider", "ai"])
         self.assertEqual(again["status"], "keep")
         forced = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题",
-                              "--point-id", "timeout", "--force"])
+                              "--point-id", "timeout", "--force", "--provider", "ai"])
         self.assertEqual(forced["status"], "need")
 
     def test_topic_atoms_standard_layout_and_attach(self):
@@ -363,7 +363,7 @@ class IllustrationCommandTests(unittest.TestCase):
         atoms_path.write_text(json.dumps({"atoms": [
             make_card(category="学习方法"), make_cloze(category="缓存")]},
             ensure_ascii=False, indent=2), encoding="utf-8")
-        res = self.run_ci(["topic", "--atoms", str(atoms_path)])
+        res = self.run_ci(["topic", "--atoms", str(atoms_path), "--provider", "ai"])
         self.assertEqual(res["topic"], "缓存与学习")
         self.assertEqual(res["image_ref"], "figs/illustrations/" + Path(res["image_ref"]).name)
         self.assertEqual(res["anchor"]["kid"], "K-0001")
@@ -470,8 +470,9 @@ class IllustrationCheckGateTests(unittest.TestCase):
         self.assertEqual(result["image"]["topic"], 1)
         self.assertEqual(result["image"]["ratio"], 1.0)
 
-    def test_topic_scope_requires_ai_origin_and_caption_prefix(self):
+    def test_topic_scope_requires_ai_or_self_origin_and_self_caption_marker(self):
         (self.tmp / "pic.png").write_bytes(PNG_1X1)
+        # 本地自绘必须标「自绘」；只写「自绘：」不算专题总览图（图注要以「专题图：」开头）
         self.write_cards([
             make_card(kid="K-0001", point_id="a", image="pic.png",
                       image_caption="自绘：检索练习", image_origin="self", image_scope="topic"),
@@ -480,23 +481,50 @@ class IllustrationCheckGateTests(unittest.TestCase):
         ])
         result = check_cards.check(["--cards", str(self.cards_path)])
         warns = {w["code"] for w in result["warnings"]}
-        self.assertIn("topic_image_origin_mismatch", warns)
         self.assertIn("topic_image_caption_mismatch", warns)
+        self.assertNotIn("image_origin_mismatch", warns)  # self+topic 不再要求「自绘：」开头
         self.assertIn("image_scope_invalid", warns)
-        # scope=topic 但不是 AI 绘制：不算数，默认仍然报缺专题图
+        # 图注不以「专题图：」开头：不算数，默认仍然报缺专题图
         self.assertFalse(result["ok"])
         self.assertIn("topic_illustration_required", {p["code"] for p in result["problems"]})
         self.assertEqual(result["image"]["topic"], 0)
 
+        # 自绘专题图：image_origin=self + image_scope=topic + 图注「专题图：…（自绘）…」即算数
         self.write_cards([
             make_card(kid="K-0001", point_id="a", image="pic.png",
-                      image_caption="专题图：检索练习", image_origin="ai", image_scope="topic"),
+                      image_caption="专题图：检索练习（自绘）——一图看懂本专题", image_origin="self",
+                      image_scope="topic"),
             make_cloze(kid="K-0002", point_id="b", image="pic.png",
                        image_caption="随手写的图注", image_origin="ai"),
         ])
         result = check_cards.check(["--cards", str(self.cards_path)])
         warns = {w["code"] for w in result["warnings"]}
-        self.assertIn("image_origin_mismatch", warns)
+        self.assertNotIn("topic_image_caption_mismatch", warns)
+        self.assertNotIn("topic_image_origin_mismatch", warns)
+        self.assertIn("image_origin_mismatch", warns)  # ai 单卡图注要以「主题图：」开头
+        self.assertTrue(result["ok"], result["problems"])
+        self.assertEqual(result["image"]["topic"], 1)
+
+        # self+topic 但图注漏了「自绘」→ 告警且不算数；非法 origin 仍告警
+        self.write_cards([
+            make_card(kid="K-0001", point_id="a", image="pic.png",
+                      image_caption="专题图：检索练习", image_origin="self", image_scope="topic"),
+            make_cloze(kid="K-0002", point_id="b", image="pic.png",
+                       image_caption="专题图：缓存", image_origin="web", image_scope="topic"),
+        ])
+        result = check_cards.check(["--cards", str(self.cards_path)])
+        warns = {w["code"] for w in result["warnings"]}
+        self.assertIn("topic_image_caption_mismatch", warns)
+        self.assertIn("topic_image_origin_mismatch", warns)
+        self.assertEqual(result["image"]["topic"], 1)
+
+        self.write_cards([
+            make_card(kid="K-0001", point_id="a", image="pic.png",
+                      image_caption="专题图：检索练习", image_origin="ai", image_scope="topic"),
+        ])
+        result = check_cards.check(["--cards", str(self.cards_path)])
+        warns = {w["code"] for w in result["warnings"]}
+        self.assertNotIn("topic_image_origin_mismatch", warns)
         self.assertTrue(result["ok"], result["problems"])
         self.assertEqual(result["image"]["topic"], 1)
 

@@ -101,25 +101,25 @@
 - **日志**：`log.snippet.md` 记一行「YYYY-MM-DD 导入 <文档>，新增 N 张卡、M 条笔记」。
 - 断链为零：`[[目标]]` 必须能对上本次生成的笔记名或已存在的笔记名，否则 `plan_cards.py merge` 报 `broken_links`。
 
-## 十、AI 专题总结图（每次必做）+ 按需主题配图
+## 十、专题总结图（每次必做）+ 按需主题配图
 
-**默认口径：每次生成一个专题，至少 1 条笔记要带一张由 AI 绘制的「专题总结图」**（`image_origin: "ai"`、`image_scope: "topic"`，图注以「专题图：」开头），让学习者一眼看懂整个专题是什么；**其余配图按需**，不强制每张卡有图。`check_cards.py` 默认校验专题总结图，缺失报硬问题 `topic_illustration_required`，并按 `--profile` 给比例建议告警。只有专题明确要求每卡有图时才加 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容。完整流程见 `references/topic-illustrations.md`。
+**默认口径：每次生成一个专题，至少 1 条笔记要带一张「专题总结图」**（默认本地非 AI 绘制、0 积分：`image_origin: "self"`、`image_scope: "topic"`，图注「专题图：…（自绘）——…」；显式 `--provider ai` 才文生图、`image_origin: "ai"`），让学习者一眼看懂整个专题是什么；**其余配图按需**，不强制每张卡有图。`check_cards.py` 默认校验专题总结图，缺失报硬问题 `topic_illustration_required`，并按 `--profile` 给比例建议告警。只有专题明确要求每卡有图时才加 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容。完整流程见 `references/topic-illustrations.md`。
 
-**专题总结图三条命令（必做）**：
+**专题总结图一条命令（必做，默认非 AI）**：
 
 ```bash
-python3 card_illustration.py topic --cards gen/cards.json            # 汇总全部卡片，产出 topic-spec.json + topic-prompt.md
-# 用 AI 绘图工具按 topic-prompt.md 生成图，保存到 topic-spec.json 的 items[0].out
-python3 card_illustration.py attach --cards gen/cards.json --spec figs/illustrations/topic-spec.json
+python3 card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json   # 一条命令直出并写回（draw.io 优先，失败降级 Pillow）
+# 旧式独立 merge 已有 gen/cards.json 用 --cards gen/cards.json；--outline outline.json 可手工指定板块
+# 仅显式 --provider ai 才走旧三步：出 topic-prompt.md → AI 出图到 items[0].out → attach --spec figs/illustrations/topic-spec.json
 ```
 
-默认挂在第一条尚无配图的笔记上（可用 `--point-id` / `--kid` 指定，不新建总览卡）；prompt 只取专题名/板块/概念/标题短句，不读 `back`/`extra`，不剧透答案。
+默认挂在第一条尚无配图的笔记上（可用 `--point-id` / `--kid` 指定，不新建总览卡）；总览图只取专题名/板块/概念/标题短句，不读 `back`/`extra`，撞答案片段的词自动过滤、残留报 `illustration_spoiler_risk`。
 
 **其余配图选图顺序**：
 
 1. **原文图优先**：`part-XX.md` 的「本批可用配图」、书中裁图（`book`）、网页原文媒体（`web`）、工程结构图（`code`）。界面截图、架构/分层图、流程图、状态迁移图、前后对比图、报错截图、趋势图，以及书籍解读里的主张/论证链/前提假设关系图，能解释主题就挂。
 2. **自绘结构图**：原文没有、但机制/层级/对比/论证链看图更清楚时，用 `concept_diagram.py`（`self`，图注「自绘：」开头）；五种图型 `flow / tree / compare / chain / timeline`。
-3. **按需主题图**：只给其余真正需要图解的卡用 `card_illustration.py --point-id` 按主题生成——推荐 `spec` 产出所选卡 prompt → 用绘图工具生成到 `items[].out` → `attach` 写回（`image_origin: "ai"`、`image_scope: "card"`，图注「主题图：」开头）；离线 `render --point-id` 仅作单卡兜底（`self`，图注「自绘：」开头，不计入专题必做项）。简单定义、单条命令/数值卡可不配图。
+3. **按需主题图（0 积分优先）**：结构/流程/时序/层级/架构/生命周期图用 `card_illustration.py diagram --point-id <id> --type … --spec …`（archify，写回 `self`，图注「自绘：」开头）；纸感主题图用 `render --point-id <id> --provider drawio`（兜底 Pillow）；确需 AI 才用 `spec --point-id` → 出图到 `items[].out` → `attach --spec`（`image_origin: "ai"`，图注「主题图：」开头）。单卡图均不计入专题必做项。简单定义、单条命令/数值卡可不配图。
 
 **硬规则**：
 
@@ -181,8 +181,8 @@ python3 concept_diagram.py --spec figs/rag-flow.json --out figs/自绘-rag四段
 | `layer` | `source` / `read` / `mine` | 原文 / 我的转述 / 我的判断 | 缺失是**硬错误**；`read`+`mine` 占比 <15% 报 `layer_ratio_low` |
 | `kpoint` | `claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码 | 知识点类型 | 缺失/非法告警；全篇缺 `claim` 或缺 `premise`/`bound` 报 `kpoint_structure`（摘抄式解读） |
 | `claim` | `plan/claims.json` 的 id | 卡背数字 / 统计 / 引用对应的事实条目 | id 不存在是**硬错误**；卡背有数字却没标报 `claim_unmarked` |
-| `image_origin` | `web` / `self` / `ai`（`book` / `code` 沿用） | 图片来源 | 每次专题至少 1 条 AI 专题总结图（`origin=ai` + `scope=topic`，缺 `topic_illustration_required`）；其余按需。`web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；`self` 图注以「自绘：」开头，普通 `ai` 图注以「主题图：」开头，专题图图注以「专题图：」开头 |
-| `image_scope` | `topic` / `card`（可空） | 配图作用域 | `topic`＝AI 专题总结图，是本专题必做项；`card` 或不写＝普通配图；非法值告警 `image_scope_invalid` |
+| `image_origin` | `web` / `self` / `ai`（`book` / `code` 沿用） | 图片来源 | 每次专题至少 1 条专题总结图（`scope=topic` + `origin` 为 `self`（默认本地）或 `ai`，缺 `topic_illustration_required`）；其余按需。`web` 的图必须能在 `--web-media-root`（原文媒体目录）找到；普通 `self` 图注以「自绘：」开头，普通 `ai` 图注以「主题图：」开头，专题图图注以「专题图：」开头（`self` 专题图还须含「自绘」） |
+| `image_scope` | `topic` / `card`（可空） | 配图作用域 | `topic`＝专题总结图，是本专题必做项；`card` 或不写＝普通配图；非法值告警 `image_scope_invalid` |
 
 - 文章场景 `image_origin` 写 `web`：媒体来源是文章而不是书，**别混用 `book`**；`--web-media-root $OUT/source/media` 会校验图确实来自原文。
 - 事实清单状态只有 `unverified` / `self_contradict` / `suspect` / `ocr` 四种——**本流程不联网核实，没有「已核实」**；

@@ -9,7 +9,7 @@
 
 ## 1. 从全栈视角选图（先判断画哪种）
 
-一张图只表达一个维度，别把架构、类关系、时序塞一张。配图口径：**每次生成专题至少 1 条笔记带 AI 专题总结图**（`card_illustration.py topic` → 文生图 → `attach`，`image_origin=ai`、`image_scope=topic`，缺图报 `topic_illustration_required`）；其余配图按需，不强制每张卡都有图。画图选择口径：**「不看图说不清、看了图一眼记住」才画**，否则不画；需要补单卡图的用 `card_illustration.py spec --point-id`（见 `references/topic-illustrations.md`）。
+一张图只表达一个维度，别把架构、类关系、时序塞一张。配图口径：**每次生成专题至少 1 条笔记带 专题总结图**（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才文生图），缺图报 `topic_illustration_required`）；其余配图按需，不强制每张卡都有图。画图选择口径：**「不看图说不清、看了图一眼记住」才画**，否则不画；需要补单卡图的用 `card_illustration.py spec --point-id`（见 `references/topic-illustrations.md`）。
 
 | 你想讲清什么 | 用哪种 `type` | 典型场景 |
 |---|---|---|
@@ -20,7 +20,7 @@
 | 表结构、主外键、一对多关系 | `er` | 数据模型精讲、DDL 解读、迁移影响面 |
 | 对象有哪些状态、什么事件触发迁移 | `state` | 订单/审批/工单状态机、终态与非法迁移 |
 
-组合建议：一份业务模块精讲通常配 **架构图（总览）+ 类图或 ER（结构）+ 时序或流程图（行为）** 共 2–3 张，挂在对应卡上；一张图最多挂 3 张卡且问法不同；其余真正需要图解的卡按需用 `card_illustration.py spec --point-id` 补单卡主题图；专题必做的 AI 专题总结图（`topic`）另算，不计入这 2–3 张结构图。
+组合建议：一份业务模块精讲通常配 **架构图（总览）+ 类图或 ER（结构）+ 时序或流程图（行为）** 共 2–3 张，挂在对应卡上；一张图最多挂 3 张卡且问法不同；其余真正需要图解的卡按需用 `card_illustration.py spec --point-id` 补单卡主题图；专题必做的 专题总结图（`topic`）另算，不计入这 2–3 张结构图。
 
 ---
 
@@ -150,5 +150,5 @@ python3 "$SKILL_DIR/scripts/code_diagram.py" --attach gen/cards.json \
 | 终态没文字 | `end` 状态 `label` 留空 | 填 `label` 自动改粗边带字画法；要纯终止符才留空 |
 | 挂卡后图不显示 | image 用了绝对路径或文件不在 cards.json 同级 | 用相对路径；`build_apkg.py` 会改名进包 |
 | ER 主外键没标红 | `key` 写成小写或全名 | 只认 `PK`/`FK`/`UK`（大小写不敏感） |
-| 缺 AI 专题总结图 | 卡检报 `topic_illustration_required` | 跑 `card_illustration.py topic --cards ...` → 用 AI 绘图工具按 `topic-prompt.md` 出图 → `attach --spec .../topic-spec.json`；结构图仍按需挂卡 |
+| 缺 专题总结图 | 卡检报 `topic_illustration_required` | 跑 `card_illustration.py topic --atoms ...`（或 `--cards ...`）默认本地非 AI 一条命令直出并写回（0 积分）；结构图仍按需挂卡 |
 | 一图挂太多卡 | 图册化 | 一图 ≤3 卡，超了拆图或改文字判据；旧专题兼容模式才看 `image_ratio` |

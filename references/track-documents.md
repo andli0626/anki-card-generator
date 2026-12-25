@@ -126,10 +126,10 @@ python3 $SKILL_DIR/scripts/article_init.py \
 - 一张卡综合了两个小节时，atoms 里写 `"chunks": ["…-0004","…-0005"]`，让 grounding 同时查这两块；只写 `chunk_id` 会把另一块的数字误判为「原文找不到」。
 - **文章解读层的四个字段**（A2.5 跑过或 `--profile article` 时写）：`"layer": "source|read|mine"`（原文 / 我的转述 / 我的判断）、`"kpoint"`（`claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码）、`"claim": "C01"`（指向 `plan/claims.json`）、`"image_origin": "web|self|ai"`。`merge` 会原样透传进 `cards.json`；不写这些字段的旧 atoms 产出与改动前逐字段一致。
 
-**AI 专题总结图（每次必做）+ 按需主题配图（其余不是每张卡都要图，详见 `references/topic-illustrations.md`）**：
+**专题总结图（每次必做）+ 按需主题配图（其余不是每张卡都要图，详见 `references/topic-illustrations.md`）**：
 
-- 默认口径：每次专题必须生成 1 张 AI 专题总结图（`card_illustration.py topic` → AI 绘图工具出图 → `attach`，写 `image_origin=ai`、`image_scope=topic`、图注「专题图：」开头），`check_cards.py` 缺图报 `topic_illustration_required`；其余配图按需，不强制每张卡都有图，并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）。
-- 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余真正需要图解的卡用 `card_illustration.py --point-id` 补图：`spec` → 文生图 → `attach`（`ai`，图注「主题图：」），或 `render --point-id` 离线自绘（`self`，图注「自绘：」）；简单事实卡可不配图。
+- 默认口径：每次专题必须生成 1 张 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）」开头；显式 `--provider ai` 才文生图），`check_cards.py` 缺图报 `topic_illustration_required`；其余配图按需，不强制每张卡都有图，并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）。
+- 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余真正需要图解的卡用 `card_illustration.py --point-id` 补图：结构图 `diagram --type … --spec …`（archify）或 `render --provider drawio`（兜底 Pillow）本地自绘（`self`，图注「自绘：」），确需 AI 才 `spec` → 文生图 → `attach`（`ai`，图注「主题图：」）；简单事实卡可不配图。
 - 配图只说明主题，**正面不剧透**：问答/判断/选择/代码卡的图显示在正面，画面与图注不写背面答案、结论或判据；填空卡图在答案面，可强化答案。
 - atoms 写 `"image": "<路径>"` + `"image_caption": "看这张图先看什么"` + `"image_origin"`；图注别写「图片」「示意图」这类空话。字段内嵌 `<img>` 也算有图，但优先用结构化 `image` 字段。
 - 紧凑模式默认只列本批正文引用到的图片（每行 `路径` + 像素 + 块号，异常图附短提示），上限 20 张（`plan_cards split --media-list-limit` 可调，0 为不列）；完整图片列表始终在 `part-XX.json` 的 `media` 字段，`--inline-rules` 模式恢复最多 60 行带体积/提示的列表。先按块号对上原文上下文，再选真正解释主题的图。

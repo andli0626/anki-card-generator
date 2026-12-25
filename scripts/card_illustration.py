@@ -1,37 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card_illustration.py —— AI 专题总结图（必做）+ 按需主题配图：topic / spec / render / attach
+"""card_illustration.py —— 专题总结图（必做，默认本地非 AI）+ 按需配图：topic / spec / render / diagram / attach
 
-目标：每次生成 Anki 笔记，至少有一条笔记带一张由 AI 绘制的「专题总结图」，让学习者一眼看懂
-当前专题是什么；其余配图仍按需，不要求每张卡都有图。
+目标：每次生成 Anki 笔记，至少有一条笔记带一张「专题总结图」，让学习者一眼看懂当前专题是什么；
+其余配图仍按需，不要求每张卡都有图。**默认 0 积分本地确定性绘图**：draw.io 纸感总览图为主、
+archify 画复杂结构图、Pillow 兜底；AI 文生图降级为显式 `--provider ai` / `spec`→`attach` 可选路线。
 
-1. 专题总结图（每次必做，文生图）：
-   python3 scripts/card_illustration.py topic --cards OUT/gen/cards.json
-   # 或 --atoms OUT/plan/atoms/part-*.json；产出 figs/illustrations/topic-spec.json
-   # 与 topic-prompt.md（汇总全部卡片的专题名/分类/概念/标题短句，不读 back/extra 答案）
-   # 用 AI 绘图工具按 prompt 生成图片，保存到 topic-spec.json 里该任务的 out 路径
-   python3 scripts/card_illustration.py attach --cards OUT/gen/cards.json \
-       --spec OUT/figs/illustrations/topic-spec.json
-   # 写回 image_origin=ai、image_scope=topic、图注以「专题图：」开头
+1. 专题总结图（每次必做，默认本地非 AI：一条命令出图并写回）：
+   python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json
+   # 或 --cards OUT/gen/cards.json；draw.io 优先（留 .drawio 源文件）、失败降级 Pillow；
+   # 写回 image_origin=self、image_scope=topic、图注以「专题图：」开头且含「（自绘）」
+   # 手工定板块：--outline outline.json；显式走文生图：--provider ai
+   #   → 出 topic-prompt.md/topic-spec.json → AI 出图到 items[0].out →
+   #   attach --spec OUT/figs/illustrations/topic-spec.json（写回 image_origin=ai）
 
-2. 按需单卡主题图（可选，文生图路线）：
-   python3 scripts/card_illustration.py spec --cards OUT/gen/cards.json \
-       --point-id <id1> <id2> --out-dir OUT/figs/illustrations
-   # 按 figs/illustrations/prompts.md / spec.json 的 prompt 逐张生成图片，存到 spec 的 out 路径
-   python3 scripts/card_illustration.py attach --cards OUT/gen/cards.json \
-       --spec OUT/figs/illustrations/spec.json
-   # 也可以直接写回 atoms（累计交付流程，merge 会透传 image 字段）：
-   python3 scripts/card_illustration.py spec --atoms OUT/plan/atoms/part-*.json --point-id <id>
-   python3 scripts/card_illustration.py attach --atoms OUT/plan/atoms/part-*.json \
-       --root OUT --spec OUT/figs/illustrations/spec.json
+2. 按需单卡图（0 积分优先）：
+   python3 scripts/card_illustration.py diagram --atoms OUT/plan/atoms/part-01.json \
+       --point-id <id> --type workflow --spec wf.json
+   # archify 结构图（workflow/sequence/architecture/tree/lifecycle 紧凑 spec；erd/class/dataflow/timeline 透传 candidate）
+   python3 scripts/card_illustration.py render --cards OUT/gen/cards.json --point-id <id> --provider drawio
+   # 纸感单卡主题图（drawio/auto/pillow），写回 image_origin=self
 
-3. 离线自绘路线（可选，仅作单卡按需图的离线兜底，不计入专题必做项）：用 Pillow 画 paper 风格主题图并直接写回：
-   python3 scripts/card_illustration.py render --cards OUT/gen/cards.json --point-id <id>
-   python3 scripts/card_illustration.py render --atoms OUT/plan/atoms/part-*.json --point-id <id>
+3. AI 文生图按需路线（消耗积分，显式使用）：
+   python3 scripts/card_illustration.py spec --cards OUT/gen/cards.json --point-id <id1> <id2>
+   # 按 spec.json / prompts.md 的 prompt 逐张生成图片到 items[].out，再：
+   python3 scripts/card_illustration.py attach --spec OUT/figs/illustrations/spec.json
 
 口径：
-- 专题总结图（必做）：每次生成一个专题至少 1 条笔记带 AI 绘制的专题总结图（image_scope=topic、
-  image_origin=ai、图注「专题图：」开头），挂在一条已有笔记上，不新建总览卡；
+- 专题总结图（必做）：每次生成一个专题至少 1 条笔记带专题总结图（image_scope=topic，
+  image_origin=self 本地绘制（默认）或 ai（文生图），图注「专题图：」开头；self 还须含「自绘」），
+  挂在一条已有笔记上，不新建总览卡；
 - 按需配图：只给结构、流程、对比、空间关系等真正需要图解的卡配图；简单定义/命令/数值卡可不配；
 - 每张卡一张主题图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
 - 填空卡配图显示在答案面，可适度强化答案；
@@ -56,6 +54,8 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+
+import diagram_render as dr  # noqa: E402  非 AI 确定性绘图后端（draw.io / archify / Pillow 兜底）
 
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断",
               "mcq": "选择", "code": "代码", "img": "看图"}
@@ -790,7 +790,10 @@ def overall_ratio(entries):
 
 # ---------------------------------------------------------------- 专题总结图（必做）
 
-def build_topic_caption(title):
+def build_topic_caption(title, origin="ai"):
+    """专题总览图图注：AI 版「专题图：…——…」；自绘版标「（自绘）」不冒充 AI。"""
+    if origin == "self":
+        return "专题图：%s（自绘）——一图看懂本专题的板块与核心概念" % title
     return "专题图：%s——一图看懂本专题的板块与核心概念" % title
 
 
@@ -960,11 +963,116 @@ def pick_topic_anchor(entries, args):
     return entries[0], "replace_first" if entries else ("", "none")
 
 
+def build_topic_overview(profile, outline=None, spoiler_terms=None):
+    """专题总览图内容：3–6 个板块 + 每板块 1–2 个短关键词（只取专题/正面信息，过滤疑似答案短语）。"""
+    def clean(x):
+        s = re.sub(r"\s+", " ", str(x or "")).strip()
+        if not s:
+            return ""
+        if spoiler_terms and any(t in s for t in spoiler_terms):
+            return ""
+        return s
+
+    title = str(profile.get("topic") or "知识专题").strip()
+    sections = []
+    if isinstance(outline, dict):
+        if str(outline.get("title") or "").strip():
+            title = str(outline["title"]).strip()
+        for sec in outline.get("sections") or []:
+            if not isinstance(sec, dict):
+                continue
+            label = clean(sec.get("label"))
+            if not label:
+                continue
+            items = []
+            for x in sec.get("items") or []:
+                it = clean(x)
+                if it and it not in items and it != label:
+                    items.append(trim(it, 10))
+                if len(items) >= 2:
+                    break
+            sections.append({"label": trim(label, 12), "items": items})
+    if not sections:
+        labels = []
+        for x in profile.get("sections") or profile.get("branches") or []:
+            s = clean(x)
+            if s and s not in labels:
+                labels.append(s)
+        if not labels:
+            labels = [title]
+        pool = []
+        for x in (list(profile.get("concepts") or []) + list(profile.get("branches") or [])
+                  + list(profile.get("card_labels") or [])):
+            s = clean(x)
+            if s and s not in pool and s not in labels:
+                pool.append(s)
+        used = set()
+        for lb in labels[:6]:
+            items = []
+            for cand in pool:
+                if len(items) >= 2 or len(used) >= 10:
+                    break
+                if cand in used or cand == lb or cand in labels:
+                    continue
+                items.append(trim(cand, 10))
+                used.add(cand)
+            sections.append({"label": trim(lb, 12), "items": items})
+    if not sections:
+        sections = [{"label": trim(title, 12), "items": []}]
+    mix = str(profile.get("type_mix") or "知识卡").strip()
+    subtitle = "共 %d 张 · %s" % (int(profile.get("total") or 0), mix)
+    if len(subtitle) > 20:
+        subtitle = "共 %d 张卡片" % int(profile.get("total") or 0)
+    return {"title": title, "subtitle": subtitle, "sections": sections[:6]}
+
+
+def overview_texts(overview):
+    texts = [overview.get("title") or "", overview.get("subtitle") or ""]
+    for sec in overview.get("sections") or []:
+        texts.append(sec.get("label") or "")
+        texts.extend(sec.get("items") or [])
+    return [t for t in texts if t]
+
+
+def _print_error_and_exit(message):
+    print(json.dumps({"ok": False, "error": message}, ensure_ascii=False), file=sys.stderr)
+    sys.exit(1)
+
+
+def _render_topic_overview(overview, title, out_png, source_drawio, width, height, provider):
+    """按 provider（auto/drawio/pillow）渲染专题总览图；auto 先 draw.io，失败再 Pillow 兜底。"""
+    if provider in ("auto", "drawio"):
+        try:
+            meta = dr.render_topic_drawio(overview, out_png, source_path=source_drawio, width=width)
+            meta["fallback"] = None
+            return meta
+        except Exception as e:  # 无 draw.io / 导出失败：仅 auto 降级
+            if provider == "drawio":
+                raise
+            fallback = str(e)
+    else:
+        fallback = None
+    view = {"title": title, "question": overview.get("subtitle") or "",
+            "type_label": "专题总览", "category": ""}
+    branches = []
+    for i, sec in enumerate(overview.get("sections") or []):
+        val = sec.get("label") or ""
+        if sec.get("items"):
+            val += "：" + " · ".join(sec["items"])
+        branches.append({"tag": "板块 %d" % (i + 1), "value": val})
+    meta = render_topic_png(view, branches, out_png, width=width, height=height, theme="paper")
+    meta["provider"] = "pillow"
+    meta["source"] = ""
+    meta["fallback"] = fallback
+    return meta
+
+
 def cmd_topic(args):
     ctx = build_context(args)
     all_entries = ctx.get("all_entries") or ctx["entries"]
     if not all_entries:
         raise SystemExit("没有可汇总的卡片")
+    provider = getattr(args, "provider", "auto") or "auto"
     title = resolve_topic_title(args, ctx)
     profile = topic_profile(title, all_entries)
     fp = topic_fingerprint(profile)
@@ -975,21 +1083,21 @@ def cmd_topic(args):
     existing = str(rec.get("image") or "").strip()
     existing_ok = bool(existing) and resolve_image_ref(existing, ctx, anchor) is not None
     existing_is_topic = (existing_ok and rec.get("image_scope") == "topic"
-                         and rec.get("image_origin") == "ai")
+                         and rec.get("image_origin") in ("ai", "self"))
     status = "need"
     if existing_is_topic and not args.force:
         status = "keep"
     slug = safe_name(title, 24)
     filename = "topic-%s-%s.png" % (slug, fp)
     abs_out = str((out_dir / filename).resolve())
-    caption = build_topic_caption(title)
+    origin = "ai" if provider == "ai" else "self"
+    caption = build_topic_caption(title, origin)
     item = {
         "id": anchor["id"], "index": anchor["index"],
         "kid": anchor["kid"], "point_id": anchor.get("point_id") or "",
         "type": rec.get("type") or "qa", "category": rec.get("category") or "",
-        "title": title, "topic": title, "scope": "topic", "origin": "ai",
+        "title": title, "topic": title, "scope": "topic", "origin": origin,
         "caption": caption,
-        "prompt": build_topic_prompt(profile, args.width, args.height),
         "out": abs_out,
         "image_ref": make_image_ref(abs_out, ctx),
         "fingerprint": fp, "status": status,
@@ -997,6 +1105,8 @@ def cmd_topic(args):
         "replaces_image": existing if (existing and not existing_is_topic) else "",
         "width": args.width, "height": args.height,
     }
+    if provider == "ai":
+        item["prompt"] = build_topic_prompt(profile, args.width, args.height)
     spec = {
         "version": 1,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -1009,12 +1119,78 @@ def cmd_topic(args):
         "size": {"width": args.width, "height": args.height},
         "total": 1, "need": 1 if status == "need" else 0,
         "keep": 1 if status == "keep" else 0,
-        "instructions": "每次生成 Anki 笔记必须生成 1 张 AI 专题总结图：按 items[0].prompt 用文生图工具生成图片，"
-                        "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/image_origin=ai/"
-                        "image_scope=topic。",
+        "instructions": ("每次生成 Anki 笔记必须生成 1 张 AI 专题总结图：按 items[0].prompt 用文生图工具生成图片，"
+                         "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/image_origin=ai/"
+                         "image_scope=topic。") if provider == "ai" else (
+                         "非 AI 本地绘图：topic 已直接渲染并写回（image_origin=self、image_scope=topic）；"
+                         "如需重画加 --force。"),
         "items": [item],
     }
     spec_path = out_dir / "topic-spec.json"
+
+    if provider != "ai":
+        if status == "keep":
+            print(json.dumps({
+                "status": "keep", "provider": rec.get("image_origin") or "self",
+                "topic": title, "anchor": {"id": item["id"], "kid": item["kid"],
+                                           "point_id": item["point_id"], "selection": how,
+                                           "replaces_image": item["replaces_image"]},
+                "out": existing, "image_ref": existing, "origin": rec.get("image_origin") or "self",
+                "scope": "topic", "caption": rec.get("image_caption") or caption,
+                "fingerprint": fp, "spec": str(spec_path),
+            }, ensure_ascii=False, separators=(",", ":")))
+            return
+        try:
+            outline = None
+            if getattr(args, "outline", None):
+                outline = json.loads(Path(args.outline).read_text(encoding="utf-8"))
+            spoiler_terms = dr.spoiler_fragments([e["record"] for e in all_entries])
+            overview = build_topic_overview(profile, outline=outline, spoiler_terms=spoiler_terms)
+            hits = dr.find_spoiler_hits(overview_texts(overview), spoiler_terms)
+            if hits:
+                raise ValueError("illustration_spoiler_risk: 总览图文字包含疑似答案片段：%s；"
+                                 "请改用概念/分类词，或用 --outline 指定板块关键词"
+                                 % "、".join(hits[:3]))
+            source_path = os.path.splitext(abs_out)[0] + ".drawio"
+            meta = _render_topic_overview(overview, title, abs_out, source_path,
+                                          args.width, args.height, provider)
+            info = image_info(abs_out)
+            if info.get("width") and info["width"] > 1440:
+                info, _ = shrink_to_width(abs_out, info, 1440)
+        except Exception as e:
+            _print_error_and_exit(str(e))
+        rec["image"] = make_image_ref(abs_out, ctx)
+        rec["image_caption"] = caption
+        rec["image_origin"] = origin
+        rec["image_scope"] = "topic"
+        backup_file(anchor["file"])
+        write_json_atomic(anchor["file"], ctx["containers"][anchor["file"]])
+        manifest = update_manifest(out_dir, [{
+            "id": anchor["id"], "kid": anchor["kid"], "point_id": item["point_id"],
+            "image": abs_out, "image_ref": rec["image"], "origin": origin, "scope": "topic",
+            "caption": caption, "topic": title, "fingerprint": fp,
+            "provider": meta.get("provider"), "source": meta.get("source") or "",
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "width": info.get("width"), "height": info.get("height"),
+        }])
+        item.update({"status": "rendered", "provider": meta.get("provider") or "pillow",
+                     "out": abs_out, "image_ref": rec["image"]})
+        spec["status"] = "rendered"
+        spec["overview"] = overview
+        write_json_atomic(spec_path, spec)
+        print(json.dumps({
+            "status": "rendered", "provider": meta.get("provider"), "fallback": meta.get("fallback"),
+            "topic": title, "anchor": {"id": item["id"], "kid": item["kid"],
+                                       "point_id": item["point_id"], "selection": how,
+                                       "replaces_image": item["replaces_image"]},
+            "out": abs_out, "image_ref": rec["image"], "origin": origin, "scope": "topic",
+            "caption": caption, "fingerprint": fp, "source": meta.get("source") or "",
+            "width": info.get("width"), "height": info.get("height"),
+            "spec": str(spec_path), "manifest": manifest,
+        }, ensure_ascii=False, separators=(",", ":")))
+        return
+
+    # provider == "ai"：旧文生图三步（出 prompt → 外部 AI 绘图 → attach），保留兼容
     write_json_atomic(spec_path, spec)
     md = ["# AI 专题总结图任务（每次必做）", "",
           "- 专题：%s（共 %d 张笔记：%s）" % (title, profile["total"], profile["type_mix"]),
@@ -1135,15 +1311,17 @@ def cmd_spec(args):
 
 
 def cmd_render(args):
-    mod = _pil()
-    if not mod:
-        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请改用 spec → 文生图工具 → attach。")
+    provider = getattr(args, "provider", "pillow") or "pillow"
+    if provider == "pillow" and not _pil():
+        raise SystemExit("缺少 Pillow，无法离线渲染主题图；请改用 spec → 文生图工具 → attach，"
+                         "或 --provider drawio。")
     ctx = build_context(args)
     out_dir = resolve_out_dir(args, ctx)
     out_dir.mkdir(parents=True, exist_ok=True)
     generated, kept, manifest_rows = 0, 0, []
     warnings = []
     changed_files = set()
+    rendered_providers = []
     for entry in ctx["entries"]:
         rec = entry["record"]
         existing = str(rec.get("image") or "").strip()
@@ -1158,9 +1336,34 @@ def cmd_render(args):
         slug = safe_name(view["title"], 10) or "topic"
         filename = "%s-%s-%s.png" % (base, slug, fp)
         abs_out = str((out_dir / filename).resolve())
-        meta = render_topic_png(view, branches, abs_out,
-                                width=args.width, height=args.height, theme=args.theme)
+        meta = None
+        if provider in ("drawio", "auto"):
+            spoiler_terms = dr.spoiler_fragments([rec])
+            sections = []
+            for b in branches:
+                val = str(b.get("value") or "").strip()
+                tag = str(b.get("tag") or "").strip()
+                if not val or (spoiler_terms and any(t in val for t in spoiler_terms)):
+                    continue
+                sections.append({"label": val, "items": [tag] if tag else []})
+            overview = {"title": view["title"], "subtitle": view["category"] or view["type_label"],
+                        "sections": sections or [{"label": view["title"], "items": []}]}
+            try:
+                meta = dr.render_topic_drawio(overview, abs_out,
+                                              source_path=os.path.splitext(abs_out)[0] + ".drawio",
+                                              width=args.width)
+            except Exception as e:
+                if provider == "drawio":
+                    _print_error_and_exit(str(e))
+                warnings.append("drawio 不可用，已降级 Pillow：%s" % e)
+                meta = None
+        if meta is None:
+            meta = render_topic_png(view, branches, abs_out,
+                                    width=args.width, height=args.height, theme=args.theme)
+            meta["provider"] = "pillow"
         warnings.extend(w for w in meta.get("warnings") or [] if w not in warnings)
+        if meta.get("provider") and meta["provider"] not in rendered_providers:
+            rendered_providers.append(meta["provider"])
         rec["image"] = make_image_ref(abs_out, ctx)
         rec["image_caption"] = build_caption(view["title"], "self")
         rec["image_origin"] = "self"
@@ -1170,7 +1373,9 @@ def cmd_render(args):
             "id": entry["id"], "kid": entry["kid"], "point_id": entry["point_id"],
             "image": abs_out, "image_ref": rec["image"], "origin": "self",
             "caption": rec["image_caption"], "topic": view["title"],
-            "fingerprint": fp, "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "fingerprint": fp, "provider": meta.get("provider"),
+            "source": meta.get("source") or "",
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "prompt": build_prompt(view, branches, args.width, args.height),
         })
     for file in sorted(changed_files):
@@ -1181,6 +1386,8 @@ def cmd_render(args):
         manifest = update_manifest(out_dir, manifest_rows)
     result = {
         "total": len(ctx["entries"]), "generated": generated, "kept": kept,
+        "provider": (rendered_providers[0] if len(rendered_providers) == 1 else
+                     ("mixed" if rendered_providers else "none")),
         "out_dir": str(out_dir), "image_ratio": overall_ratio(ctx["entries"]),
         "manifest": manifest, "warnings": warnings,
     }
@@ -1268,13 +1475,18 @@ def cmd_attach(args):
                 info = info2
         scope = str(item.get("scope") or "card").strip() or "card"
         if scope == "topic":
-            origin = "ai"
+            # 专题总览图：尊重 item.origin（ai=文生图 / self=本地自绘），不再强行标成 ai
+            origin = str(item.get("origin") or "ai").strip()
+            if origin not in ("ai", "self"):
+                origin = "ai"
             title = item.get("title") or item.get("topic") or ""
-            caption = item.get("caption") or build_topic_caption(title)
+            caption = item.get("caption") or build_topic_caption(title, origin)
             if caption.startswith("主题图："):
                 caption = "专题图：" + caption[len("主题图："):]
             if not caption.startswith("专题图："):
                 caption = "专题图：" + caption
+            if origin == "self" and "自绘" not in caption:
+                caption = caption.rstrip("。") + "（自绘）"
         else:
             origin = args.origin
             caption = item.get("caption") or build_caption(item.get("title", ""), origin)
@@ -1314,6 +1526,74 @@ def cmd_attach(args):
         sys.exit(1)
 
 
+def cmd_diagram(args):
+    """用 archify 把一张按需卡片的紧凑 JSON spec 渲染成结构图并写回（image_origin=self）。"""
+    provider = getattr(args, "provider", "archify") or "archify"
+    ctx = build_context(args)
+    if len(ctx["entries"]) != 1:
+        raise SystemExit("diagram 需用 --point-id 或 --kid 指定恰好一张卡（当前命中 %d 张）" % len(ctx["entries"]))
+    entry = ctx["entries"][0]
+    rec = entry["record"]
+    existing = str(rec.get("image") or "").strip()
+    if existing and resolve_image_ref(existing, ctx, entry) and not args.force:
+        print(json.dumps({"status": "keep", "out": existing, "image_ref": existing,
+                          "origin": rec.get("image_origin") or "self"},
+                         ensure_ascii=False, separators=(",", ":")))
+        return
+    try:
+        spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        _print_error_and_exit("diagram spec 读取失败：%s" % e)
+    if not isinstance(spec, dict):
+        _print_error_and_exit("diagram spec 需要 JSON 对象")
+    view = card_view(rec)
+    if not spec.get("title") and not spec.get("diagram_type"):
+        spec["title"] = view["title"]
+    out_dir = resolve_out_dir(args, ctx)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fp = fingerprint(rec)
+    base = safe_name(entry.get("point_id") or entry.get("kid") or ("card-%04d" % entry["index"]), 28)
+    slug = safe_name(view["title"], 10) or "topic"
+    abs_out = str((out_dir / ("%s-%s-%s.png" % (base, slug, fp))).resolve())
+    work = str(out_dir / "archify" / ("%s-%s" % (base, fp)))
+    fallback = None
+    try:
+        meta = dr.render_archify(args.type, spec, abs_out, work)
+    except Exception as e:
+        if provider == "archify":
+            _print_error_and_exit(str(e))
+        fallback = str(e)
+        meta = render_topic_png(view, branch_items(rec, view), abs_out,
+                                width=args.width, height=args.height)
+        meta["provider"] = "pillow"
+        meta["source"] = ""
+    info = image_info(abs_out)
+    if info.get("width") and info["width"] > 1440:
+        info, _ = shrink_to_width(abs_out, info, 1440)
+    caption = str(spec.get("caption") or "").strip() or build_caption(view["title"], "self")
+    if not caption.startswith("自绘"):
+        caption = "自绘：" + caption
+    rec["image"] = make_image_ref(abs_out, ctx)
+    rec["image_caption"] = caption
+    rec["image_origin"] = "self"
+    backup_file(entry["file"])
+    write_json_atomic(entry["file"], ctx["containers"][entry["file"]])
+    manifest = update_manifest(out_dir, [{
+        "id": entry["id"], "kid": entry["kid"], "point_id": entry["point_id"],
+        "image": abs_out, "image_ref": rec["image"], "origin": "self", "caption": caption,
+        "topic": view["title"], "fingerprint": fp, "provider": meta.get("provider"),
+        "source": meta.get("source") or "",
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "width": info.get("width"), "height": info.get("height"),
+    }])
+    print(json.dumps({"status": "rendered", "provider": meta.get("provider"), "fallback": fallback,
+                      "type": args.type, "kid": entry["kid"], "point_id": entry["point_id"],
+                      "out": abs_out, "image_ref": rec["image"], "origin": "self",
+                      "caption": caption, "source": meta.get("source") or "",
+                      "width": info.get("width"), "height": info.get("height"),
+                      "manifest": manifest}, ensure_ascii=False, separators=(",", ":")))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1332,28 +1612,49 @@ def main(argv=None):
         p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
                        help="只处理指定 kid 的卡片（可多个）")
 
-    tp = sub.add_parser("topic", help="生成 AI 专题总结图任务（整套笔记的总览图，每次必做）")
+    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图，每次必做；默认本地非 AI 绘制直出）")
     add_target(tp)
     tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
-    tp.add_argument("--force", action="store_true", help="载体卡已有专题总结图时也重新生成任务")
+    tp.add_argument("--provider", choices=["auto", "drawio", "pillow", "ai"], default="auto",
+                    help="绘图后端：auto(默认，draw.io 优先，失败降级内置 Pillow) / drawio / pillow / "
+                         "ai(旧文生图三步：出 prompt → 外部 AI 出图 → attach；消耗积分)")
+    tp.add_argument("--outline", default=None,
+                    help="可选：总览图板块 JSON {title?, sections:[{label, items}]}，覆盖自动聚合的板块")
+    tp.add_argument("--force", action="store_true", help="载体卡已有专题总结图时也重新生成")
     tp.add_argument("--width", type=int, default=1200)
     tp.add_argument("--height", type=int, default=900)
     tp.set_defaults(func=cmd_topic)
 
-    sp = sub.add_parser("spec", help="生成逐卡主题图任务清单（prompt + 输出路径）")
+    sp = sub.add_parser("spec", help="生成逐卡主题图任务清单（prompt + 输出路径，AI 文生图路线）")
     add_target(sp)
     sp.add_argument("--force", action="store_true", help="已有配图的卡也重新生成任务")
     sp.add_argument("--width", type=int, default=1200)
     sp.add_argument("--height", type=int, default=900)
     sp.set_defaults(func=cmd_spec)
 
-    rp = sub.add_parser("render", help="离线用 Pillow 画主题图并直接写回（无绘图工具时用）")
+    rp = sub.add_parser("render", help="本地非 AI 渲染单卡主题图并写回（Pillow 或 draw.io）")
     add_target(rp)
+    rp.add_argument("--provider", choices=["pillow", "drawio", "auto"], default="pillow",
+                    help="单卡绘图后端：pillow(默认，最快) / drawio(纸感卡片图，保留 .drawio 源文件) / "
+                         "auto(drawio 优先，失败降级 pillow)")
     rp.add_argument("--force", action="store_true", help="已有配图也重画")
     rp.add_argument("--theme", choices=sorted(THEMES), default="paper")
     rp.add_argument("--width", type=int, default=1200)
     rp.add_argument("--height", type=int, default=900)
     rp.set_defaults(func=cmd_render)
+
+    dg = sub.add_parser("diagram", help="用 archify 按紧凑 JSON spec 给单卡渲染结构图并写回（默认非 AI）")
+    add_target(dg)
+    dg.add_argument("--type", required=True, choices=list(dr.ARCHIFY_TYPES),
+                    help="结构图类型：workflow / sequence / architecture / tree / lifecycle 支持紧凑 spec；"
+                         "erd / class / dataflow / timeline 需直接给 archify candidate JSON")
+    dg.add_argument("--spec", required=True, help="紧凑 spec 或 archify candidate JSON 路径")
+    dg.add_argument("--provider", choices=["archify", "auto"], default="archify",
+                    help="archify(默认，严格) / auto(archify 不可用时降级 Pillow 主题图)")
+    dg.add_argument("--force", action="store_true", help="已有配图也重画")
+    dg.add_argument("--width", type=int, default=1200)
+    dg.add_argument("--height", type=int, default=900)
+    dg.set_defaults(func=cmd_diagram)
 
     at = sub.add_parser("attach", help="把已生成的专题总结图 / 主题图写回 cards.json / atoms（默认按 --spec 的 target 推断目标）")
     add_target(at, required=False)
@@ -1361,7 +1662,8 @@ def main(argv=None):
                     help="spec.json 路径；未传 --cards/--atoms 时必填，用于推断写回目标")
     at.add_argument("--origin", choices=["ai", "self"], default="ai",
                     help="写回的 image_origin，默认 ai（文生图）；--origin self 时图注补「自绘：」；"
-                         "专题总结图（spec item 的 scope=topic）强制 ai 并写 image_scope=topic")
+                         "专题总结图（spec item 的 scope=topic）按 item.origin 写回（ai 或 self），"
+                         "都不再强行改标为 ai")
     at.add_argument("--max-width", dest="max_width", type=int, default=1440,
                     help="超过该宽度的图自动等比缩小（0=不缩）")
     at.add_argument("--require-all", dest="require_all", action="store_true",

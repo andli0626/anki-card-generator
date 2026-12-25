@@ -112,7 +112,7 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 
 ## 九、配图：原文图优先 + 按需主题图
 
-- 默认口径：**每次专题至少 1 条笔记带 AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头，缺专题图 `topic_illustration_required`）；**其余配图按需**，不是每张卡都要图。完整规则见 `references/topic-illustrations.md`。
+- 默认口径：**每次专题至少 1 条笔记带 专题总结图**（`image_scope=topic`、`image_origin=self` 本地自绘（默认）或 `ai`、图注「专题图：」开头，缺图报 `topic_illustration_required`）；**其余配图按需**，不是每张卡都要图。完整规则见 `references/topic-illustrations.md`。
 - **原文图**：`image_origin: "web"`，图只能来自 `source/media/`（或 `ingest/media/`），`check_cards --web-media-root` 会校验。装饰图（头像、二维码、尾部 banner）不挂；图注写「看什么」，不写「示意图」。
 - **自绘图**：文中没有、但「看图才懂」的机制 / 层级 / 对比 / 论证链，用 `concept_diagram.py`（`flow` / `tree` / `compare` / `chain` / `timeline`），图注以「自绘：」开头，`image_origin: "self"`。
 - **按需补主题图**：只给真正需要图解的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach --spec`（`image_origin: "ai"`，图注以「主题图：」开头）；无需为凑自绘数量离线自绘，`render --point-id` 只在指定卡需要且文生图不可用时作单卡兜底（`self`，图注「自绘：」开头），结构/机制关系也可用 `concept_diagram.py`。画面只表现主题与概念关系，**正面不剧透答案**；AI 图不伪造原文截图或真实照片。
@@ -154,5 +154,5 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 | OCR 当原文 | 长图识别结果被逐字引用 | 标 `status=ocr`，解读稿注明出处为 OCR，引用前对照原图 |
 | 图册化 | 一张图挂 5 张卡，或给所有卡凑无关装饰图 | 一图 ≤3 卡；只给需要图解的卡配主题图 |
 | 自绘图/AI 图冒充原图 | `image_origin` 缺失或写错、图注写「原图」 | 自绘图图注以「自绘：」开头，AI 主题图写 `ai` 且图注以「主题图：」开头 |
-| 缺 AI 专题总结图 | 卡检报 `topic_illustration_required` | 跑 `card_illustration.py topic --cards OUT/gen/cards.json` → 用 AI 绘图工具按 `figs/illustrations/topic-prompt.md` 出图保存到 `topic-spec.json` 的 out → `card_illustration.py attach --spec .../topic-spec.json`；旧专题兼容可加 `--allow-no-topic-image` |
+| 缺 专题总结图 | 卡检报 `topic_illustration_required` | 跑 `card_illustration.py topic --atoms OUT/plan/atoms/part-*.json`（旧式独立 merge 用 `--cards OUT/gen/cards.json`）默认本地非 AI 一条命令直出并写回；旧专题兼容可加 `--allow-no-topic-image` |
 | 时效丢失 | 2023 年的结论写成 timeless 事实 | 卡面写「按 <年份> 的说法」，或标 claim 备注 |

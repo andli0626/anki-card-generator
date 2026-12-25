@@ -200,8 +200,8 @@ def merge(args, root, stage, old, chunks):
     if getattr(args, "require_all_images", False):
         argv.append("--require-all-images")
     old_cards = old.get("cards", [])
-    # 累计交付/重导：历史账本里已有 AI 专题总结图时，本批只新增其它卡不重报缺专题图
-    inherited_topic = any(c.get("image") and c.get("image_origin") == "ai"
+    # 累计交付/重导：历史账本里已有专题总结图（AI 文生图或本地非 AI 自绘）时，本批只新增其它卡不重报缺专题图
+    inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "self")
                           and c.get("image_scope") == "topic" for c in old_cards)
     if (getattr(args, "allow_no_topic_image", False) or getattr(args, "allow_no_self_image", False)
             or inherited_topic):
@@ -281,9 +281,9 @@ def review(args, root, stage, old, history, cfg, report, sources):
             code = problem.get("code") or "check_error"
             msg = "%s: %s" % (code, problem["msg"])
             if code == "topic_illustration_required":
-                msg += ('。prepare 前先用本批 atoms 完成专题图：python3 scripts/card_illustration.py topic '
-                        '--atoms "$OUT"/plan/atoms/part-*.json；AI 出图到 topic-spec.json 的 out 后执行 '
-                        'python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json"')
+                msg += ('。prepare 前用一条本地非 AI 命令直出专题图（draw.io 优先、Pillow 兜底，0 积分）：'
+                        'python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json'
+                        '（显式 --provider ai 才走旧 AI 文生图路线）')
             raise ValueError(msg)
         errors[problem["card"]].append(problem["msg"])
     tasks, changes = [], {"added": [], "updated": [], "retained": []}
@@ -591,8 +591,9 @@ def main(argv=None):
                         help="旧命令兼容参数：默认已按需配图，此参数保留但无额外作用")
     parser.add_argument("--allow-no-topic-image", "--allow-no-self-image",
                         dest="allow_no_topic_image", action="store_true",
-                        help="旧专题兼容：允许没有 AI 专题总结图（默认每个专题至少需要一条带 AI "
-                             "专题总结图的笔记）；--allow-no-self-image 为同义别名")
+                        help="旧专题兼容：允许没有专题总结图（默认每个专题至少需要一条带专题总结图的笔记："
+                             "本地非 AI 自绘 image_origin=self 或 AI 文生图 image_origin=ai + "
+                             "image_scope=topic）；--allow-no-self-image 为同义别名")
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)

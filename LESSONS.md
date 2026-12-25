@@ -119,3 +119,17 @@
 - 根因：测试用 `\.card pre, \.a pre, \.back pre\s*\{` 精确匹配三个选择器组成的串，样式后续扩展为 `.card pre, .a pre, .back pre, .q pre, .front pre, pre` 后匹配不到。
 - 规则：校验 CSS 属性时按规则块解析选择器集合（逗号拆分后包含目标选择器即可），不绑定选择器的书写顺序与完整列表；不要为了过测试去删有效样式或放宽属性断言。
 - 已固化为检查：`tests/code/test_code_mobile_css.py` 的 `test_generic_pre_keeps_single_line` 改为选择器集合匹配并逐个断言属性。
+
+## 2026-12-25 · 非 AI 绘图后端实测踩坑（draw.io / archify）
+
+- 现象：① draw.io XML 属性值里写 `<br/>` 报 `not well-formed (invalid token)`；② 边 `source/target` 指向不存在的 vertex id 时 draw.io 不报错但静默丢线；③ archify `export-svg` 报 `[output/meta-extension]` 退出，输出的 SVG 含 CSS 变量用 `rsvg-convert` 转 PNG 全黑丢字；④ archify `visual-check` 整页截图自带工具栏和节点索引，不能直接挂卡；⑤ 旧副本 `~/.agents/skills/archify` 等没有 `export-svg`，会打印 usage 退出码 2。
+- 根因：draw.io 属性是转义后的 HTML 文本；archify 的候选渲染入口校验 `meta.output` 必须 `.html`，且样式靠浏览器解析 CSS 变量；多个安装副本版本不一致。
+- 规则：`diagram_render._esc` 先 `html.escape(quote=True)` 再把换行替换成 `&lt;br/&gt;`；生成 XML 后用 `validate_drawio_xml` 校验边引用与根节点；archify 只选含 `export-svg` 的副本（`find_archify`），`export-svg` 出 SVG 后用极简 `.wrap` HTML + 无头 Chrome 截图并裁剪留白，禁用 `rsvg-convert` 与 `visual-check` 整页图。
+- 已固化为检查：`tests/code/test_non_ai_illustration.py`（drawio 专题图 `.drawio` 源文件经 `validate_drawio_xml` 零错误；archify workflow 端到端真实出图并写回单卡）。
+
+## 2026-12-25 · 配图从「AI 文生图必做」切到「本地非 AI 默认」
+
+- 现象：v1.15.0 及之前 `check_cards.py` / `delivery.py` / 卡检文案 / 写卡模板 / 15 份参考文档都写死「专题图必须 `image_origin=ai`」；直接把 `topic` 默认改成本地绘制后，`self + topic` 的专题图被卡检判为不算数，旧测试与冒烟也因断言 `image_origin==ai` 而失败。
+- 根因：口径把「专题总结图这个必做项」和「必须用 AI 画」绑死在一起，且 `attach` 对 `scope=topic` 强制把来源改写成 `ai`，没有给本地自绘留出处。
+- 规则：必做项只认 `image_scope=topic` + 图注「专题图：」开头 + 来源为 `self`（默认本地绘制，图注含「（自绘）」）或 `ai`（显式 `--provider ai` 文生图，图注不得含「自绘」）；`attach` 尊重 item 的 `origin`，缺「自绘」自动补；历史账本沿用同时认 `self` 与 `ai`；文生图路线保留但必须显式 `--provider ai`。
+- 已固化为检查：`tests/code/test_non_ai_illustration.py`（self/ai 两种专题图均过卡检、AI 旧三步回归、历史 self 沿用、防剧透与降级）、`tests/smoke/run_smoke.py`（默认非 AI topic 真实出图进包）。

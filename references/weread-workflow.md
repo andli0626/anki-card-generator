@@ -225,7 +225,7 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 
 **③ 按需补主题图（不是每卡必配）**
 
-每次专题必须先生成 1 张 AI 专题总结图（`scripts/card_illustration.py topic --cards ...` → 文生图 → `attach`，`image_origin=ai`、`image_scope=topic`）；书中裁图与自绘结构图未覆盖、但确实需要图解的卡，按需用 `scripts/card_illustration.py spec --point-id` 补齐（`references/topic-illustrations.md`）；不是每张卡都要有图：
+每次专题必须先生成 1 张 专题总结图（`scripts/card_illustration.py topic --atoms ...` 默认一条命令本地非 AI 直出并写回，`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才文生图）；书中裁图与自绘结构图未覆盖、但确实需要图解的卡，按需用 `scripts/card_illustration.py spec --point-id` 补齐（`references/topic-illustrations.md`）；不是每张卡都要有图：
 
 ```bash
 python3 $SKILL_DIR/scripts/card_illustration.py spec --cards "$OUT/gen/cards.json" --point-id 5
@@ -322,7 +322,7 @@ python3 $SKILL_DIR/scripts/weread_intro.py --check "$OUT/notes/书籍介绍.md"
 
 | 场景 | 默认要求 | 校验命令 |
 |---|---|---|
-| 所有专题 | 必做 1 条 AI 专题总结图（`image_origin=ai` + `image_scope=topic`，缺专题图 `topic_illustration_required`）；其余按需配图（不强制每卡有图），原文图优先，需要补单卡图的用 `card_illustration.py spec --point-id` | `check_cards.py --cards …` |
+| 所有专题 | 必做 1 条 专题总结图（`image_scope=topic` + `image_origin=self`（默认）或 `ai`，缺图报 `topic_illustration_required`）；其余按需配图（不强制每卡有图），原文图优先，需要补单卡图的用 `card_illustration.py spec --point-id` | `check_cards.py --cards …` |
 | 书籍解读（`--profile book`） | 同上；按 20%/50% 建议比例告警；旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名） | `check_cards.py --cards … --profile book --quote-source source/` |
 
 `--profile book` 同时启用引用逐字核对（`quote_not_verbatim` / `quote_too_long` / `quote_too_many`）、`layer` 必填检查（有「我认为/我觉得」等评价措辞却缺 layer 会报 `layer_missing`）、`image_origin` 与 `figs/figure-map.json` 交叉校验（`self` 图注必须以「自绘」开头，`ai` 图注以「主题图」开头）。按需主题配图完整规则见 `references/topic-illustrations.md`。

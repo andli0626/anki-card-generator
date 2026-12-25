@@ -72,7 +72,7 @@ python3 $SKILL_DIR/scripts/ui_component_docs.py extract \
 
 - 一个组件通常 4–11 个示例，**全挂会图册化**。每个组件选 2–3 张：基础示例（必选）+ 1–2 个最有辨识度的变体（多选、范围、拖拽、刻度、复选框树）。
 - 同一张图最多挂 3 张卡，且问法要不同；`check_cards.py` 会报 `image_overused`。
-- 每次专题必须生成 1 条 AI 专题总结图（`card_illustration.py topic` → 文生图 → `attach`，`image_origin=ai`、`image_scope=topic`，缺图报 `topic_illustration_required`）；其余配图按需，不是每张卡都必须有图；关键组件/状态卡优先用组件截图或结构图，确需补单卡图的用 `card_illustration.py spec --point-id`（见 `references/topic-illustrations.md`），配图比例按建议区间告警。
+- 每次专题必须生成 1 条 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才文生图），缺图报 `topic_illustration_required`）；其余配图按需，不是每张卡都必须有图；关键组件/状态卡优先用组件截图或结构图，确需补单卡图的用 `card_illustration.py spec --point-id`（见 `references/topic-illustrations.md`），配图比例按建议区间告警。
 - 挂图前先 Read 打开抽查：确认截到的是组件本身，不是空白、不是代码块、不是版本提示条。
 
 ---

@@ -82,7 +82,7 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ```
 - 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
-- `image`：专题总结图每次必做（AI 绘制）+ 其余配图按需。每次生成 Anki 笔记至少要有 1 条笔记带 AI 专题总结图：在本批 atoms 写完后跑 `card_illustration.py topic --atoms ...`（或 `--cards OUT/gen/cards.json`）生成 `figs/illustrations/topic-prompt.md`，用 AI 绘图工具按 prompt 生成图片保存到 `topic-spec.json` 的 out 路径，再 `card_illustration.py attach --spec figs/illustrations/topic-spec.json` 写回（自动写 `image_origin=ai`、`image_scope=topic`、图注「专题图：」开头），由 `check_cards.py` 的 `topic_illustration_required` 把关。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从下面的「本批可用配图」里挑真正解释主题的原文图（写路径 + `image_caption` + `image_origin`）；需要补单卡主题图的卡跑 `card_illustration.py`（`spec` → 文生图 → `attach`，或没有绘图工具时 `render` 作离线兜底）。画面只表现主题，不写答案要点，避免正面剧透。
+- `image`：专题总结图每次必做，**默认本地非 AI 绘制**（0 积分）：全部批次 atoms 写完后跑一条命令 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`，即自动 draw.io 优先、Pillow 兜底出图并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）——…」；只有显式加 `--provider ai` 才走旧 AI 文生图路线（出 `topic-prompt.md` → AI 绘图 → `attach --spec`，`image_origin=ai`）。由 `check_cards.py` 的 `topic_illustration_required` 把关。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从「本批可用配图」挑原文图（写路径 + `image_caption` + `image_origin`）；需补单卡图时：结构图/流程图用 `card_illustration.py diagram`（archify），纸感主题图用 `render --provider drawio`，兜底 `render`（Pillow）。画面只表现主题，不写答案要点，避免正面剧透。
 - 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。`check_cards.py` 默认按需校验：给出配图就查文件、来源和图注，并按 `--profile` 给比例建议告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`。
 
 ## 原文（带 chunk_id、章节、行号）
@@ -111,7 +111,7 @@ SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
 ```json
 {{"atoms":[{{"point_id":"build-mem","chunk_id":"DOC-0001","type":"qa","category":"构建","front":"构建内存溢出先调哪个参数？","back":"<ul><li>先调 NODE_OPTIONS</li><li>不够再调 JAVA_OPTS</li></ul>"}}]}}
 ```
-- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（命令见 SKILL.md），写单批 atoms 时不必为每张卡找图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
+- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（默认本地非 AI 一条命令直出，见 SKILL.md），写单批 atoms 时不必为每张卡找图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
 """
 
 PROFILE_RULES = {

@@ -25,21 +25,20 @@ Agent 先读 `plan/writing-rules.md`（一次）和当次批次的 `part-XX.md`�
 
 `point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
 
-默认口径：**每次生成一个专题至少 1 条笔记要带 AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注以「专题图：」开头），缺专题图会在卡检里报 `topic_illustration_required`；其余配图**按需**，不要求每张卡都有图。累计流程在 `prepare` 之前、atoms 写完后成对执行（`attach` 自动按 `topic-spec.json` 的 `target` 写回 atoms，无需重复传 `--atoms`）：
+默认口径：**每次生成一个专题至少 1 条笔记要带专题总结图**（`image_scope=topic` + `image_origin=self`（默认，本地非 AI 绘制、0 积分）或 `ai`（显式文生图）+ 图注以「专题图：」开头，自绘须含「（自绘）」），缺图会在卡检里报 `topic_illustration_required`；其余配图**按需**，不要求每张卡都有图。累计流程在 `prepare` 之前、atoms 写完后用一条命令直出并写回：
 
 ```bash
 python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
-# 用 AI 绘图工具按 figs/illustrations/topic-prompt.md 生成图，保存到 topic-spec.json 的 items[0].out
-python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json"
+# 如需手工定板块：追加 --outline outline.json；只有显式 --provider ai 才走旧 AI 文生图三步（出 topic-prompt.md → 出图 → attach --spec）
 ```
 
-若 `topic` 输出 `status=keep`（本批已有有效专题图）可直接进入 `prepare`；累计交付历史账本里已有 AI 专题总结图会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`（`topic` 和 `attach` 都传）。原文图/自绘结构图可直接挂在 atoms 上；单卡补图用 `card_illustration.py spec --point-id` → 生成 → `attach --spec`，离线 `render --point-id` 仅单卡兜底，详见 [AI 专题总结图与按需配图](topic-illustrations.md)。
+若 `topic` 输出 `status=keep`（该载体卡已有有效专题图）可直接进入 `prepare`；换一张无图卡或加 `--force` 可重画。累计交付历史账本里已有专题图（`self`/`ai`）会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`。原文图/自绘结构图可直接挂在 atoms 上；单卡补图优先 0 积分本地绘制：结构图用 `diagram --point-id <id> --type … --spec …`（archify），纸感主题图用 `render --point-id <id> --provider drawio`（兜底 Pillow），确需 AI 才用 `spec --point-id` → 出图 → `attach --spec`；详见 [专题总结图与按需配图](topic-illustrations.md)。
 
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认检查配图并强制至少 1 条 AI 专题总结图（缺专题图报 `topic_illustration_required`），其余按需并按 `--profile` 给比例告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image`。
+新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认检查配图并要求至少 1 条专题总结图（`image_scope=topic`，本地 `self` 或 AI `ai` 均可；缺图报 `topic_illustration_required`），其余按需并按 `--profile` 给比例告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image`。
 
 ## 逐条语义审核
 
@@ -73,7 +72,7 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 
 | 现象 / 退出码 | 原因与处理 |
 |---|---|
-| stderr `error` 含 `topic_illustration_required`（`prepare` 退出码 1） | 缺 AI 专题总结图。按错误内提示对本批 `plan/atoms/part-*.json` 跑 `topic --atoms` → AI 出图 → `attach --spec figs/illustrations/topic-spec.json` 后再 `prepare`（不要指向尚未生成的 `gen/cards.json`） |
+| stderr `error` 含 `topic_illustration_required`（`prepare` 退出码 1） | 缺专题总结图。对本批 `plan/atoms/part-*.json` 跑一条 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`（默认本地非 AI 直出并写回，0 积分）后再 `prepare`（不要指向尚未生成的 `gen/cards.json`）；只有显式 `--provider ai` 才需要再走 `attach --spec` |
 | `publish` 输出 `published:false` | 仍有 pending/待审核，或无新增通过项；看 `review/brief.md` 补 `decisions.json` 或修 atoms。只有 `published:true` 才替换包 |
 | 卡片进入 `pending.json` 但历史卡仍在 | 正常保护：新稿未过审不会覆盖上一版合格卡；同题改答案/缺依据/指纹过期会单列原因 |
 | `anki_import.py` 退出码 6 | 导入校验已通过但 AnkiWeb 同步失败或 `usn=-1` 未归零；联网后用 `--sync-only` 重试，勿重复导入生成额外副本 |

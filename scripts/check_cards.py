@@ -266,9 +266,9 @@ def check(argv=None, media_base=None):
                     help="旧命令兼容参数：默认已按需配图、允许部分卡没有配图，此参数保留但无额外作用")
     ap.add_argument("--allow-no-topic-image", "--allow-no-self-image",
                     dest="allow_no_topic_image", action="store_true",
-                    help="旧专题兼容：允许没有 AI 专题总结图（默认每个专题至少需要一条带 AI "
-                         "专题总结图的笔记：image_origin=ai + image_scope=topic + 图注「专题图：」开头）；"
-                         "--allow-no-self-image 为同义别名")
+                    help="旧专题兼容：允许没有专题总结图（默认每个专题至少需要一条带专题总结图的笔记："
+                         "image_scope=topic + image_origin=self(本地非 AI 绘制, 默认)或 ai(文生图) + "
+                         "图注「专题图：」开头）；--allow-no-self-image 为同义别名")
     ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
                     help="tech=技术/教材；book=书籍解读；article=文章解读（layer 必填、"
                          "查知识点类型与事实标注）。默认按需配图，按建议比例区间告警："
@@ -592,7 +592,7 @@ def check(argv=None, media_base=None):
             if origin and origin not in IMAGE_ORIGINS:
                 warn("image_origin_invalid", kid,
                      "image_origin=%s 不在 %s" % (origin, "/".join(sorted(IMAGE_ORIGINS))))
-            elif origin == "self":
+            elif origin == "self" and c.get("image_scope") != "topic":
                 if not str(c.get("image_caption") or "").startswith("自绘"):
                     warn("image_origin_mismatch", kid,
                          "自绘图图注要以「自绘：」开头，别让读者以为它来自原书")
@@ -622,12 +622,19 @@ def check(argv=None, media_base=None):
                      "image_scope=%s 不在 card/topic（普通配图可留空或写 card，专题总结图写 topic）" % scope)
             caption = str(c.get("image_caption") or "")
             if scope == "topic":
-                if origin != "ai":
+                if origin not in ("ai", "self"):
                     warn("topic_image_origin_mismatch", kid,
-                         "image_scope=topic 的专题总结图必须由 AI 绘制（image_origin=ai），当前为 %s" % (origin or "空"))
+                         "image_scope=topic 的专题总结图来源须为 ai（AI 绘制）或 self（本地非 AI 绘制），当前为 %s"
+                         % (origin or "空"))
                 if not caption.startswith("专题图"):
                     warn("topic_image_caption_mismatch", kid,
                          "专题总结图图注要以「专题图：」开头，便于一眼识别整套笔记的总览图")
+                elif origin == "self" and "自绘" not in caption:
+                    warn("topic_image_caption_mismatch", kid,
+                         "本地自绘的专题总结图图注须含「（自绘）」，避免读者误以为它是 AI 生成或原书插图")
+                elif origin == "ai" and "自绘" in caption:
+                    warn("topic_image_origin_mismatch", kid,
+                         "image_origin=ai 但图注标了「自绘」，来源标注冲突")
             elif origin == "ai" and not caption.startswith("主题图"):
                 warn("image_origin_mismatch", kid,
                      "AI 主题图图注要以「主题图：」开头（专题总结图请用 image_scope=topic 且图注以「专题图：」开头）")
@@ -847,25 +854,26 @@ def check(argv=None, media_base=None):
             warn("layer_ratio_low", "-",
                  "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
 
-    # 配图统计：其余按需，但每次生成 Anki 笔记至少有一条带 AI 专题总结图
-    # （image_origin=ai + image_scope=topic + 图注「专题图：」开头）
+    # 配图统计：其余按需，但每次生成 Anki 笔记至少有一条带专题总结图
+    # （image_scope=topic + image_origin=ai(文生图) 或 self(本地非 AI 绘制) + 图注「专题图：」开头；
+    #  默认本地非 AI 直出，不强制消耗 AI 绘图积分）
     def _has_image(c):
         return bool(c.get("image")) or bool(IMG_TAG_RE.search(
             "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
     img_cards = sum(1 for c in cards if _has_image(c))
     self_cards = sum(1 for c in cards if _has_image(c) and c.get("image_origin") == "self")
     topic_cards = sum(1 for c in cards if _has_image(c)
-                      and c.get("image_origin") == "ai" and c.get("image_scope") == "topic")
+                      and c.get("image_origin") in ("ai", "self") and c.get("image_scope") == "topic"
+                      and str(c.get("image_caption") or "").startswith("专题图"))
     topic_required = not args.allow_no_topic_image
     if cards and topic_required and topic_cards < 1:
         bad("topic_illustration_required", "-",
-            "每次生成 Anki 笔记至少要有一条笔记带 AI 绘制的专题总结图"
-            "（image_origin=ai、image_scope=topic、图注以「专题图：」开头）："
-            "累计交付 prepare 前先用 atoms 生成并回写："
-            "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`，"
-            "按 figs/illustrations/topic-prompt.md 用 AI 绘图工具生成图片保存到 topic-spec.json 的 out 路径，"
-            "再 `card_illustration.py attach --spec OUT/figs/illustrations/topic-spec.json` 写回；"
-            "已有 gen/cards.json 的旧式独立 merge 流程才用 --cards OUT/gen/cards.json；"
+            "每次生成 Anki 笔记至少要有一条笔记带专题总结图"
+            "（image_scope=topic、image_origin=self 或 ai、图注以「专题图：」开头）："
+            "累计交付 prepare 前用一条本地非 AI 命令直出并写回："
+            "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`（draw.io 优先、Pillow 兜底，0 积分）；"
+            "只有显式加 `--provider ai` 才走旧文生图路线（出 topic-prompt.md → AI 绘图 → attach --spec）；"
+            "已有 gen/cards.json 的旧式独立 merge 流程用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
     result = {"cards": total, "types": types,

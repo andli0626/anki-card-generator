@@ -1,7 +1,7 @@
 # anki-card-generator
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
-问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带 AI 专题总结图，其余按需配图**（原文图优先，文生图/自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
+问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带专题总结图（默认本地非 AI 绘制、0 积分，`--provider ai` 才走文生图），其余按需配图**（原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
 工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
 五条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、**E 技能工程解读（skills 仓库/技能平台 → 包清单/安装链/技能质量 → 分层与生命周期笔记）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
@@ -12,7 +12,7 @@
 ln -s "$PWD" ~/.agents/skills/anki-card-generator
 ```
 
-技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。省 Token 主流程：plan 一次写出 `plan/brief.md` + `writing-rules.md` + 紧凑 `part-XX.md`，prepare 生成去重审核包 `review/review-packet.json` 与 `review/brief.md`（支持 16 位短指纹复核），无需重复读大 JSON。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头；缺专题图 `topic_illustration_required`）；其余配图按需，不要求每张卡都有图。规则与命令见 [AI 专题总结图与按需配图](references/topic-illustrations.md)。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image` 仅旧专题兼容。doctor 只读检查运行副本差异。
+技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。省 Token 主流程：plan 一次写出 `plan/brief.md` + `writing-rules.md` + 紧凑 `part-XX.md`，prepare 生成去重审核包 `review/review-packet.json` 与 `review/brief.md`（支持 16 位短指纹复核），无需重复读大 JSON。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **专题总结图**（默认本地非 AI 一条命令直出：`image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）」；显式 `--provider ai` 才文生图、`image_origin=ai`；缺图报 `topic_illustration_required`）；单卡按需图优先原文图与 archify/draw.io 本地绘制。规则与命令见 [专题总结图与按需配图](references/topic-illustrations.md)。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image` 仅旧专题兼容。doctor 只读检查运行副本差异。
 
 五套样式的 [独立补丁](references/anki-themes.patch) 需要人工维护。运行 `python3 scripts/style_matrix.py --patch` 可在临时副本验收，默认主题仍为 paper。
 
@@ -32,17 +32,15 @@ python3 scripts/plan_cards.py split --chunks $OUT/ingest/chunks.json --out $OUT/
 python3 scripts/plan_cards.py merge --chunks $OUT/ingest/chunks.json --atoms $OUT/plan/atoms/part-*.json \
   --out $OUT --deck "<父牌组名>" --deck-id <稳定id> [--subdeck chapter]
 # 不传 --style：默认取本机全局 config.json（当前 paper 纸张），也可 --style classic 临时覆盖
-# AI 专题总结图（每次必做）：topic → 文生图 → attach
-python3 scripts/card_illustration.py topic --cards $OUT/gen/cards.json
-# 用 AI 绘图工具按 figs/illustrations/topic-prompt.md 生成图，保存到 topic-spec.json 的 out 路径
-python3 scripts/card_illustration.py attach --cards $OUT/gen/cards.json \
-  --spec $OUT/figs/illustrations/topic-spec.json
-# 其余按需配图：只给需要图解的卡补单卡主题图（原文图优先；spec → 文生图 → attach，离线 render 仅单卡兜底）
-python3 scripts/card_illustration.py spec --cards $OUT/gen/cards.json --point-id <point_id>  # 只选需要图的卡
-python3 scripts/card_illustration.py attach --cards $OUT/gen/cards.json \
-  --spec $OUT/figs/illustrations/spec.json                                  # 默认只写回已生成的图
-python3 scripts/card_illustration.py render --cards $OUT/gen/cards.json --point-id <point_id>  # 可选：单卡离线自绘兜底
-python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json   # 默认要求 AI 专题总结图 + 其余按需
+# 专题总结图（每次必做，默认本地非 AI 绘制、0 积分）：一条命令直出并写回（draw.io 优先、Pillow 兜底）
+python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
+# （旧式独立 merge 已有 cards.json 时用 --cards $OUT/gen/cards.json；只有显式 --provider ai 才走文生图三步）
+# 其余按需配图：只给需要图解的卡补图（原文图优先；结构图 diagram=archify，纸感主题图 render --provider drawio）
+python3 scripts/card_illustration.py diagram --cards $OUT/gen/cards.json --point-id <point_id> \
+  --type workflow --spec wf.json                                            # 流程/时序/树/架构/生命周期（archify）
+python3 scripts/card_illustration.py render --cards $OUT/gen/cards.json --point-id <point_id> --provider drawio  # 纸感单卡主题图
+# 确需 AI 文生图才用：spec --point-id <id> → 出图到 items[].out → attach --spec figs/illustrations/spec.json
+python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json   # 默认要求专题总结图（self 或 ai）+ 其余按需
 # 技术类：盘点示例代码覆盖/注释/输出，长行、缺注释、旧结果框都会报警
 python3 scripts/inline_code.py --cards $OUT/gen/cards.json --stats
 python3 scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg
@@ -116,7 +114,7 @@ python3 scripts/weread_figures.py --spec $OUT/figures.json --apply      # 挂图
 python3 scripts/concept_diagram.py --spec $OUT/figs/rag-flow.json --out $OUT/figs/自绘-rag四段.png \
   --attach $OUT/gen/cards.json --cards 3,7 --caption "自绘：四段流程"
 
-# 出卡校验（默认要求至少 1 条 AI 专题总结图、其余按需；书籍解读加 --profile book；明确要每卡有图才加 --require-all-images）
+# 出卡校验（默认要求至少 1 条专题总结图（本地 self 或 AI ai）、其余按需；书籍解读加 --profile book；明确要每卡有图才加 --require-all-images）
 python3 scripts/check_cards.py --cards $OUT/gen/cards.json --profile book --quote-source $OUT/source
 ```
 
