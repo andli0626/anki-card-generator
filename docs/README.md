@@ -26,5 +26,6 @@
 - [评估方案-2026-12-25-非AI绘图替代AI配图](评估方案-2026-12-25-非AI绘图替代AI配图.md)：评估用 draw.io / archify / 内置 Graphviz / Pillow 替代 AI 配图的可行性：本机实测耗时与 5 个踩坑点、代码卡点定位、混合路由设计、省 Token 封装、兼容性方案与待拍板决策项（已于 v1.16.0 实施）。
 - [技能升级说明-2026-12-25-v1.16.0-非AI绘图配图](技能升级说明-2026-12-25-v1.16.0-非AI绘图配图.md)：v1.16.0 发布说明：配图默认改为 0 积分本地确定性绘图（`topic` 一条命令 draw.io 直出、Pillow 兜底；`diagram`=archify 结构图；`render --provider drawio`），AI 文生图降级为显式 `--provider ai`；卡检认 `self`/`ai` 专题图、防剧透与历史沿用。
 - [技能升级说明-2026-12-25-配图AI配额收敛](技能升级说明-2026-12-25-配图AI配额收敛.md)：AI 绘图收紧为每专题最多 1 张专题总结图（`topic --provider ai`），单卡禁 AI（`spec` 停用、`attach --origin ai` 拒绝）；卡检新增 `ai_image_non_topic` / `ai_image_over_budget` / `ai_image_disabled` 与 `--allow-legacy-ai`，brief/交付说明展示 AI 用量。
+- [技能升级说明-2026-12-25-v1.16.1-paper样式紧凑化](技能升级说明-2026-12-25-v1.16.1-paper样式紧凑化.md)：v1.16.1 样式补丁：paper-sheet 全面收紧留白与间距（同卡渲染高度约 -29%），合并旧包兼容规则，`PAPER_SHA` 更新为 `8457a414`。
 
 - [制卡质量、累计交付与五套主题验收](../references/delivery.md)（2026-12-18）　审核格式、旧包迁移、异常处理、人工样式补丁与离线矩阵。
