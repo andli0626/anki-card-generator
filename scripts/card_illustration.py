@@ -1190,7 +1190,30 @@ def cmd_render(args):
         pass
 
 
+def infer_attach_target(args):
+    """attach 未显式传 --cards/--atoms 时，从 spec.target 恢复写回目标。"""
+    if args.cards or args.atoms:
+        return
+    if not args.spec:
+        raise SystemExit("attach 未传 --cards/--atoms 时必须同时传 --spec（从 spec.target 推断写回目标）")
+    spec_file = Path(args.spec)
+    if not spec_file.is_file():
+        raise SystemExit("找不到 spec：%s" % spec_file)
+    try:
+        target = (json.loads(spec_file.read_text(encoding="utf-8")).get("target") or {})
+    except ValueError:
+        raise SystemExit("spec JSON 无法解析：%s" % spec_file)
+    kind, files = target.get("kind"), target.get("files") or []
+    if kind == "cards" and files:
+        args.cards = files[0]
+    elif kind == "atoms" and files:
+        args.atoms = list(files)
+    else:
+        raise SystemExit("spec.target 缺少有效的 kind/files，请显式传 --cards 或 --atoms")
+
+
 def cmd_attach(args):
+    infer_attach_target(args)
     ctx = build_context(args)
     spec_path = args.spec or str(resolve_out_dir(args, ctx) / "spec.json")
     if not Path(spec_path).is_file():
@@ -1296,8 +1319,8 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def add_target(p):
-        g = p.add_mutually_exclusive_group(required=True)
+    def add_target(p, required=True):
+        g = p.add_mutually_exclusive_group(required=required)
         g.add_argument("--cards", help="cards.json 路径")
         g.add_argument("--atoms", nargs="+", help="atoms JSON 文件或 glob（可多个）")
         p.add_argument("--root", default=None,
@@ -1332,10 +1355,10 @@ def main(argv=None):
     rp.add_argument("--height", type=int, default=900)
     rp.set_defaults(func=cmd_render)
 
-    at = sub.add_parser("attach", help="把已生成的专题总结图 / 主题图写回 cards.json / atoms")
-    add_target(at)
+    at = sub.add_parser("attach", help="把已生成的专题总结图 / 主题图写回 cards.json / atoms（默认按 --spec 的 target 推断目标）")
+    add_target(at, required=False)
     at.add_argument("--spec", default=None,
-                    help="spec.json 路径，默认 <out-dir>/spec.json")
+                    help="spec.json 路径；未传 --cards/--atoms 时必填，用于推断写回目标")
     at.add_argument("--origin", choices=["ai", "self"], default="ai",
                     help="写回的 image_origin，默认 ai（文生图）；--origin self 时图注补「自绘：」；"
                          "专题总结图（spec item 的 scope=topic）强制 ai 并写 image_scope=topic")

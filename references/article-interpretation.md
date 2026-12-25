@@ -115,7 +115,7 @@ source/  →  ingest/  →  plan/part-XX.md  →  ① article_init.py（骨架 +
 - 默认口径：**每次专题至少 1 条笔记带 AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头，缺专题图 `topic_illustration_required`）；**其余配图按需**，不是每张卡都要图。完整规则见 `references/topic-illustrations.md`。
 - **原文图**：`image_origin: "web"`，图只能来自 `source/media/`（或 `ingest/media/`），`check_cards --web-media-root` 会校验。装饰图（头像、二维码、尾部 banner）不挂；图注写「看什么」，不写「示意图」。
 - **自绘图**：文中没有、但「看图才懂」的机制 / 层级 / 对比 / 论证链，用 `concept_diagram.py`（`flow` / `tree` / `compare` / `chain` / `timeline`），图注以「自绘：」开头，`image_origin: "self"`。
-- **按需补主题图**：只给真正需要图解的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach`（`image_origin: "ai"`，图注以「主题图：」开头）；至少选 1 张适合图解的卡用 `render --point-id` 离线自绘（`self`，图注「自绘：」开头）或 `concept_diagram.py`。画面只表现主题与概念关系，**正面不剧透答案**；AI 图不伪造原文截图或真实照片。
+- **按需补主题图**：只给真正需要图解的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach --spec`（`image_origin: "ai"`，图注以「主题图：」开头）；无需为凑自绘数量离线自绘，`render --point-id` 只在指定卡需要且文生图不可用时作单卡兜底（`self`，图注「自绘：」开头），结构/机制关系也可用 `concept_diagram.py`。画面只表现主题与概念关系，**正面不剧透答案**；AI 图不伪造原文截图或真实照片。
 - **一图流 / 长图文章**：先跑 `article_ocr.py` 把图里的文字补成 `source/<标题>-OCR补充.md`（标「待人工校对」），
   再走 ingest。OCR 文本进卡时，事实条目标 `status: "ocr"`，引用不得当作逐字原文。
 - 一图最多挂 3 张卡且问法不同；配图比例按 `--profile` 给建议告警（tech 15–45% / book 20–50% / article 20–45%），只为需要的卡配图。

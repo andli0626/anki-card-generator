@@ -1,7 +1,7 @@
 # anki-card-generator
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
-问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每张卡默认至少一张说明当前主题的配图**（原文图/自绘/文生图，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
+问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带 AI 专题总结图，其余按需配图**（原文图优先，文生图/自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
 工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
 五条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、**E 技能工程解读（skills 仓库/技能平台 → 包清单/安装链/技能质量 → 分层与生命周期笔记）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
@@ -12,7 +12,7 @@
 ln -s "$PWD" ~/.agents/skills/anki-card-generator
 ```
 
-技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头；缺专题图 `topic_illustration_required`）；其余配图按需，不要求每张卡都有图。规则与三条命令见 [AI 专题总结图与按需配图](references/topic-illustrations.md)。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image` 仅旧专题兼容。doctor 只读检查运行副本差异。
+技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。省 Token 主流程：plan 一次写出 `plan/brief.md` + `writing-rules.md` + 紧凑 `part-XX.md`，prepare 生成去重审核包 `review/review-packet.json` 与 `review/brief.md`（支持 16 位短指纹复核），无需重复读大 JSON。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注「专题图：」开头；缺专题图 `topic_illustration_required`）；其余配图按需，不要求每张卡都有图。规则与命令见 [AI 专题总结图与按需配图](references/topic-illustrations.md)。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image` 仅旧专题兼容。doctor 只读检查运行副本差异。
 
 五套样式的 [独立补丁](references/anki-themes.patch) 需要人工维护。运行 `python3 scripts/style_matrix.py --patch` 可在临时副本验收，默认主题仍为 paper。
 

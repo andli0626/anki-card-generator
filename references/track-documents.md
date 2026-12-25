@@ -86,9 +86,9 @@ python3 $SKILL_DIR/scripts/plan_cards.py split \
 
 **一页一批 vs 按字数切**：一次抓了多页教程，页面本身就是写作单元；按 `--budget-chars` 切会把「循环结构」这类页拆到不同 part，写卡时还得回去翻 `chunks.json`。页面数 ≤20、单页 ≤60 块时用 `--by-page`，part 编号与页序一一对应，`plan/part-XX.md` 直接当一页的写作包。
 
-产出 `plan/part-01.md`（可直接照做的任务包：方法论摘要、本批题型配比、密度上限、输出 JSON 骨架、带 chunk_id 的原文、**本批可用配图清单**）、`part-01.json`（机器可读，含 `media` 列表）、`split-index.json`。
+默认产出 `plan/brief.md`（摄取状态/失败跳过原因/章节建议/当次有效批次）、`plan/writing-rules.md`（共享写卡规则，只读一次）与紧凑 `plan/part-XX.md`（批次头 + 原文 + 按需精简图片清单），机器清单 `part-XX.json`、`split-index.json` 保留。`--inline-rules` 可恢复旧式每批内嵌完整规则、锚点与最多 60 条图片清单的自包含包。
 
-`part-XX.md` 就是你写卡的唯一依据：**只许用里面给出的原文**，不得引入外部知识。
+`part-XX.md` 就是你写卡的唯一原文依据：**只许用里面给出的原文**，不得引入外部知识；未列入 `brief.md` 的旧批次忽略。
 
 ### A2.5 解读层（文章 / 公众号要「解读」时必跑；纯拆点可跳过）
 
@@ -118,15 +118,13 @@ python3 $SKILL_DIR/scripts/article_init.py \
 
 ### A3. 写 atoms（你来做，按批）
 
-把 `atoms/part-01.json` 写回同目录，遵守 `references/note-methods.md` 的三条支柱：
+把 `atoms/part-01.json` 写回同目录。主流程默认只读 `plan/writing-rules.md`（已含原子化、线索化、判据化与四类题型/schema 规则），只有需要七类问法或康奈尔映射等扩展细节时才按标题查 `references/note-methods.md` 对应小节：
 
 - **原子化**：一张卡一个命题，20 秒能答完；禁止一卡三问。
 - **线索化**：正面是能回答的问句（不是话题名）；背面 2–4 条可勾选判据。
 - **可判据化**：数字、术语、命令必须能在原文找到；禁止「注意规范」「详见原文」。
 - 一张卡综合了两个小节时，atoms 里写 `"chunks": ["…-0004","…-0005"]`，让 grounding 同时查这两块；只写 `chunk_id` 会把另一块的数字误判为「原文找不到」。
-- **文章解读层的四个字段**（A2.5 跑过就写）：`"layer": "source|read|mine"`（原文 / 我的转述 / 我的判断）、`"kpoint"`（`claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码）、`"claim": "C01"`（指向 `plan/claims.json`）、`"image_origin": "web|self|ai"`。`merge` 会原样透传进 `cards.json`；不写这些字段的旧 atoms 产出与改动前逐字段一致。
-
-七类知识点与对应问法、康奈尔三栏映射、正反例，全在 `references/note-methods.md`，写卡前读一遍。
+- **文章解读层的四个字段**（A2.5 跑过或 `--profile article` 时写）：`"layer": "source|read|mine"`（原文 / 我的转述 / 我的判断）、`"kpoint"`（`claim` 主张 / `chain` 论证链 / `concept` 概念 / `case` 案例 / `premise` 前提假设 / `bound` 边界 / `def` 定义 / `mech` 机制 / `cmp` 对比 / `flow` 流程 / `num` 数值 / `pit` 易错 / `code` 代码）、`"claim": "C01"`（指向 `plan/claims.json`）、`"image_origin": "web|self|ai"`。`merge` 会原样透传进 `cards.json`；不写这些字段的旧 atoms 产出与改动前逐字段一致。
 
 **AI 专题总结图（每次必做）+ 按需主题配图（其余不是每张卡都要图，详见 `references/topic-illustrations.md`）**：
 
@@ -134,7 +132,7 @@ python3 $SKILL_DIR/scripts/article_init.py \
 - 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余真正需要图解的卡用 `card_illustration.py --point-id` 补图：`spec` → 文生图 → `attach`（`ai`，图注「主题图：」），或 `render --point-id` 离线自绘（`self`，图注「自绘：」）；简单事实卡可不配图。
 - 配图只说明主题，**正面不剧透**：问答/判断/选择/代码卡的图显示在正面，画面与图注不写背面答案、结论或判据；填空卡图在答案面，可强化答案。
 - atoms 写 `"image": "<路径>"` + `"image_caption": "看这张图先看什么"` + `"image_origin"`；图注别写「图片」「示意图」这类空话。字段内嵌 `<img>` 也算有图，但优先用结构化 `image` 字段。
-- 配图清单每行都带 **像素 / 体积 / 出现在哪些块 / 挂卡提示**（`800KB` 以上是大图、`1080×61` 这种超宽条幅多半是表头分割、`388×174` 多半是按钮截图），先按提示筛，再按「出现在哪个 chunk」对上原文上下文；清单上限 60 张，超过才折叠。
+- 紧凑模式默认只列本批正文引用到的图片（每行 `路径` + 像素 + 块号，异常图附短提示），上限 20 张（`plan_cards split --media-list-limit` 可调，0 为不列）；完整图片列表始终在 `part-XX.json` 的 `media` 字段，`--inline-rules` 模式恢复最多 60 行带体积/提示的列表。先按块号对上原文上下文，再选真正解释主题的图。
 - 一图最多挂 **3 张卡** 且问法必须不同；超过报 `image_overused`。
 - **章节配图用 `scripts/weread_figures.py`**（C3.5）：`--detect` 先找候选图区 → 人工复核 → `--apply` 按卡号写回 `image`/`image_caption`/`image_origin` → 输出 `figure-map.json`；知识点自绘图用 `concept_diagram.py`，其余按需主题图用 `card_illustration.py --point-id`。
 - **敏感图先筛**：儿童/学生正脸、身份证件、聊天记录里的手机号、家庭住址、成绩单，一律不挂卡；要用就裁到只剩界面/流程部分，或改用不含个人信息的架构图、示意图。
@@ -160,7 +158,7 @@ python3 scripts/tree_diagram.py --attach "$OUT/cards.json" --image img/02-war-tr
 - `tree.json` 结构：`{"title","theme","root":{"label","note","rows"},"nodes":[{"id","parent","label","note","rows"}]}`；`rows` 是「名称 + 弱化注释」两列，适合列关键文件。
 - 参数：`--theme paper|classic|code`、`--rankdir LR|TB`、`--font`（中文方框时指定）、`--dpi`、`--mermaid`（另出 `.mmd` 贴文档）。
 - **画完必须看图复核**：Read 打开 PNG（大图先 `sips -Z 900`），确认中文无方框、文字没被裁、父子关系一眼懂；节点数超 ~25 或高 > 3000 就拆图或降 `--depth`。
-- 一张结构图最多挂 3 张卡，问法要不同（分几组 / 这层放什么 / 改动落在哪）；工程类笔记建议 2–3 张（总览 / 内部 / 包结构），其余卡的主题图用 `card_illustration.py` 补齐。
+- 一张结构图最多挂 3 张卡，问法要不同（分几组 / 这层放什么 / 改动落在哪）；工程类笔记按需用 2–3 张（总览 / 内部 / 包结构），其余卡不强求配图（详见 `topic-illustrations.md`）。
 - 完整规则、schema、坑表见 `references/diagram-trees.md`。
 
 ### A3.7 示例代码卡（技术类精读必配）

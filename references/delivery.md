@@ -8,9 +8,9 @@
 python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK" --per-1k 3-6 --max-cards 60
 ```
 
-`--in` 可重复，`--by-page` 按来源页分批。可用 `--budget-chars` 调节批次大小。检查 `ingest/manifest.json` 中失败、跳过及重复文件，按 `plan/split-index.json` 当次清单工作。不要把过期批次混入新稿。多次摄取不删除既有 atoms。
+`--in` 可重复，`--by-page` 按来源页分批，`--budget-chars` 调节批次大小，`--profile tech|book|article` 透传给分批并决定 `writing-rules.md` 的场景补充规则（文章解读在 `plan` 就要加 `--profile article`）。`plan` 产出 `plan/brief.md`、`plan/writing-rules.md` 与紧凑 `plan/part-XX.md`（原 `part-XX.json`、`split-index.json` 照旧保留供机器读取）。默认只读 `brief.md` 处置失败、跳过与重复文件，并按其中当次有效批次清单工作，不把过期批次混入新稿；多次摄取不删除既有 atoms。外部自包含流程可用 `plan_cards.py split --inline-rules` 恢复旧式每批内嵌规则包。
 
-先由 Agent 通读 `plan/source-inventory.json` 和原文，在 `plan/points.json` 写出预期考点，再按批次写题。知识点清单和卡片分开维护，否则只能发现未覆盖的块，无法发现同一块里漏写的第二个考点。下面是两个文件的示例，示例 ID 需替换成真实来源。
+Agent 先读 `plan/writing-rules.md`（一次）和当次批次的 `part-XX.md`，把预期考点写进 `plan/points.json`（无需为此通读 `source-inventory.json`；它在 `plan` 下作为机器清单保留，排查覆盖时再定点查），再按批次写题。知识点清单和卡片分开维护，否则只能发现未覆盖的块，无法发现同一块里漏写的第二个考点。下面是两个文件的示例，示例 ID 需替换成真实来源。
 
 ```json
 [
@@ -25,7 +25,15 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK" --pe
 
 `point_id` 标识一条可复习的知识点，跨批次保持不变。`kid` 是展示编号。`guid` 只用于复用已核实的旧身份，新卡无需填写。输入支持 `{"atoms":[...]}` 及历史顶层数组。普通图片路径相对 `OUT/gen` 或 `OUT`，注意大小写和文件扩展名。
 
-默认口径：**每次生成一个专题至少 1 条笔记要带 AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注以「专题图：」开头），缺专题图会在卡检里报 `topic_illustration_required`；其余配图**按需**，不要求每张卡都有图。专题总结图用 `scripts/card_illustration.py topic` 出任务 → AI 绘图工具出图 → `attach --spec figs/illustrations/topic-spec.json` 写回；原文图/自绘结构图可直接挂在 atoms 上，需要补单卡主题图的卡用 `card_illustration.py spec --point-id` → 生成 → `attach`（离线 `render --point-id` 仅单卡兜底），详见 [AI 专题总结图与按需配图](topic-illustrations.md)。累计交付/重导时历史账本里已有 AI 专题总结图会自动沿用（`image_scope` 随合并/冻结/恢复保留）。
+默认口径：**每次生成一个专题至少 1 条笔记要带 AI 专题总结图**（`image_origin=ai`、`image_scope=topic`、图注以「专题图：」开头），缺专题图会在卡检里报 `topic_illustration_required`；其余配图**按需**，不要求每张卡都有图。累计流程在 `prepare` 之前、atoms 写完后成对执行（`attach` 自动按 `topic-spec.json` 的 `target` 写回 atoms，无需重复传 `--atoms`）：
+
+```bash
+python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
+# 用 AI 绘图工具按 figs/illustrations/topic-prompt.md 生成图，保存到 topic-spec.json 的 items[0].out
+python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json"
+```
+
+若 `topic` 输出 `status=keep`（本批已有有效专题图）可直接进入 `prepare`；累计交付历史账本里已有 AI 专题总结图会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`（`topic` 和 `attach` 都传）。原文图/自绘结构图可直接挂在 atoms 上；单卡补图用 `card_illustration.py spec --point-id` → 生成 → `attach --spec`，离线 `render --point-id` 仅单卡兜底，详见 [AI 专题总结图与按需配图](topic-illustrations.md)。
 
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
@@ -35,14 +43,14 @@ python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK
 
 ## 逐条语义审核
 
-`review/merge.json` 记录格式问题、合并来源和冲突，`review/quality.json` 记录确定性卡检。读取 `review/tasks.json`，对照 evidence、candidate、previous 和 warnings 逐项审查。是否同一知识点、错误选项为什么错、提取的数字属于哪个对象等需要语义判断。脚本不调用在线模型。不要用统一的通过理由代替复核。
+`review/merge.json` 记录格式问题、合并来源和冲突，`review/quality.json` 记录确定性卡检。默认只读 **`review/review-packet.json`** 做语义复核：顶层 `evidence` 对共享原文只存一份精简 chunk（`text`/`heading`/`rel`/`loc`），每条任务含 `point_id`、16 位 `fingerprint`、`evidence_ids`、精简 `candidate`（去掉 `kid`/`guid`/`generated_at`/`media_snapshot`/`chunk_id`/`chunks`，填空去掉派生的 `front`/`back` 以 `text`/`extra` 为准）、精简 `warnings` 以及有改动时的 `previous`。`review/tasks.json` 与指纹完整字段保持原格式供脚本与旧测试兼容，正常 Agent 复核不用同时打开。是否同一知识点、错误选项为什么错、提取的数字属于哪个对象等需要语义判断。脚本不调用在线模型。不要用统一的通过理由代替复核。
 
-将逐条结论写到 `review/decisions.json`。以下 fingerprint 是占位值，必须从对应任务原样复制。通过必须附理由，其他决定、缺记录和过期指纹均留待处理。
+将逐条结论写到 `review/decisions.json`。`fingerprint` 可填 `review-packet.json` 中的 16 位短指纹或 `tasks.json` 的完整指纹（短指纹要求 ≥16 位十六进制且在本批完整指纹中唯一，否则视为待审核）。通过必须附理由，其他决定、缺记录和过期指纹均留待处理。
 
 ```json
 [
-  {"point_id":"cache-period","fingerprint":"从同一条审核任务复制","decision":"pass","reason":"原文明确为写入后30秒，挖空范围包含单位。"},
-  {"point_id":"cache-size","fingerprint":"从对应任务复制","decision":"pending","reason":"原文只说明了默认容量，缺少最大容量的依据。"}
+  {"point_id":"cache-period","fingerprint":"3f9a1c2e8b4d6071","decision":"pass","reason":"原文明确为写入后30秒，挖空范围包含单位。"},
+  {"point_id":"cache-size","fingerprint":"8a4d6e0f19b2c3d4","decision":"pending","reason":"原文只说明了默认容量，缺少最大容量的依据。"}
 ]
 ```
 
@@ -59,7 +67,17 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 | 无新增通过项 | 原包保持不变，`published=false`。查看本次 review 文件，旧交付说明对应旧版本 |
 | 来源块 ID 冲突、牌组漂移、身份冲突或包体检失败 | 停止发布，核对原始资料和台账，保持旧成果。不要通过改 GUID 或删除旧卡解决 |
 
-`plan/knowledge-points.json` 列已覆盖和未覆盖来源、失败文件、待处理和跳过项。覆盖率按有效来源块去重，不能替代语义核对。`review/changes.json` 是本轮拟变更，`delivery/changes.json` 是已发布差异。
+`review/brief.md` 汇总语义审核任务数、待处理明细（point_id + 原因）、problems/warnings 按 code 计数、变更计数和来源块覆盖率/未覆盖块，**日常验收只看它即可**。`plan/knowledge-points.json` 列已覆盖和未覆盖来源、失败文件、待处理和跳过项（覆盖率按有效来源块去重，不能替代语义核对）。`review/changes.json` 是本轮拟变更，`delivery/changes.json` 是已发布差异；只有定点排查时才打开这些大 JSON。`delivery.py` 的 stdout 输出紧凑单行 JSON，命令行遇到 `ValueError` 时在 stderr 输出单行 `{"ok":false,"error":"..."}` 并以退出码 1 结束，不再倾倒整段 traceback。
+
+## 常见报错与退出码速查
+
+| 现象 / 退出码 | 原因与处理 |
+|---|---|
+| stderr `error` 含 `topic_illustration_required`（`prepare` 退出码 1） | 缺 AI 专题总结图。按错误内提示对本批 `plan/atoms/part-*.json` 跑 `topic --atoms` → AI 出图 → `attach --spec figs/illustrations/topic-spec.json` 后再 `prepare`（不要指向尚未生成的 `gen/cards.json`） |
+| `publish` 输出 `published:false` | 仍有 pending/待审核，或无新增通过项；看 `review/brief.md` 补 `decisions.json` 或修 atoms。只有 `published:true` 才替换包 |
+| 卡片进入 `pending.json` 但历史卡仍在 | 正常保护：新稿未过审不会覆盖上一版合格卡；同题改答案/缺依据/指纹过期会单列原因 |
+| `anki_import.py` 退出码 6 | 导入校验已通过但 AnkiWeb 同步失败或 `usn=-1` 未归零；联网后用 `--sync-only` 重试，勿重复导入生成额外副本 |
+| `doctor` 退出码 1 | 运行副本与源仓库文件 sha256 有差异（只读报告）；备份后 rsync 同步再复查 |
 
 ## 历史迁移和恢复
 

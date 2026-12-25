@@ -7,43 +7,50 @@ description: 从文档、网页、微信读书、代码或技能工程制作 Ank
 
 以当前 `SKILL.md` 所在目录为技能根，每个专题独立使用一个 `OUT`。原文、原卡与已交付包都要保留。优先交付有证据且已审核的卡，问题卡说明缺口，修好后重发累计完整包。默认只生成文件。
 
-## 选择输入
+**省 Token 原则**：每个场景只读一个主参考；大参考文件先用 Grep `^#` 定位小节行号、按段 Read，不整读。命令参数以 `--help` 或脚本末尾 `argparse` 段为准，不为查参数通读千行源码。出包/审核默认只读自动生成的简报与审核包，不并列打开多份大 JSON。
 
-| 场景 | 按需读取 | 进入主流程前的工作 |
+## 选择输入（只读命中的主参考）
+
+| 场景 | 主参考（未说明则不读其它分轨文档） | 说明 |
 |---|---|---|
-| 文档、网页、公众号 | [文档轨道](references/track-documents.md)、[文章解读](references/article-interpretation.md) | 获取正文和图片，区分原话、转述和个人判断 |
-| 微信读书或书籍 | [书籍轨道](references/track-weread.md)、[书籍解读](references/weread-interpretation.md) | 先用导出文件，按需要做页码校准、章节地图、介绍和插图 |
-| AI 专题总结图（必做）+ 按需补主题配图 | [专题总结图与按需配图](references/topic-illustrations.md) | 每次生成 Anki 笔记至少 1 条笔记带 AI 专题总结图；其余配图按需，原文图优先 |
-| 代码或技能工程 | [项目轨道](references/track-projects.md)、[代码](references/code-interpretation.md)、[技能](references/skill-interpretation.md) | 先扫描源码并记录模块、路径、行号。排除输出目录和第三方库 |
-| 续写与维护 | [交付和迁移](references/delivery.md)、[仓库规范](references/repo-mode.md) | 先核对旧包、牌组全名、ID 和身份台账 |
-| 历史五字段代码精讲 | [旧格式](references/track-legacy.md)、[维护](references/track-maintenance.md) | 只在原有五字段工程使用 build_codewalk 和 validate_codewalk，独立维护 |
+| 本地文档/文件夹纯拆点 | 直接走下述主流程 | 只有抓取网页/公众号链接才读 `track-documents.md` 的 A0 节，长图 OCR 读 A0.5 节（Grep `^### A0` 定位行号） |
+| 文章/公众号「解读」 | [文章解读](references/article-interpretation.md) | 仅解读而非纯拆点时读；`plan`/`prepare`/`publish` 全程带 `--profile article` |
+| 微信读书或书籍 | 已导出正文直接主流程；需选入口/截图/OCR/页码/书籍介绍才读 `track-weread.md` 对应小节（C0/C0.5/C0.6/C1–C3） | 需要全书/章节解读稿时再按需读 `weread-interpretation.md` 对应小节 |
+| 代码工程 | [代码解读](references/code-interpretation.md) | 文件较大，先 Grep `^## D` 定位，只读当前 D0–D4 所需小节；不再叠读 `track-projects.md` |
+| 技能工程 | [技能解读](references/skill-interpretation.md) | 扫描排除输出目录与第三方库，记录路径与行号 |
+| 续写、累计交付、迁移、样式验收 | [交付说明](references/delivery.md) | 普通续写不读 `repo-mode.md`；新专题 ID 直接跑 `id_alloc.py` |
+| 历史五字段代码精讲 | [旧格式](references/track-legacy.md) + `references/repo-mode.md` | 仅限原有五字段工程，独立维护 |
 
-分轨说明用于取材和专项校验。两字段卡的出包、补交、审核始终按下列步骤。不要将示例中的个人路径或示例 ID 用作新专题默认值。
+专题配图标准命令已内嵌在第 2 步，无需先读配图参考；仅排查配图校验或定制细节时查 [专题配图](references/topic-illustrations.md) 对应小节。不要把示例中的个人路径或示例 ID 用作新专题默认值。
 
 ## 1. 核对环境并规划
 
-从技能根执行。离线工作时只检查依赖。若缺少依赖，说明受影响的步骤，不擅自安装。新建专题先按 [ID 分配](references/repo-mode.md) 核对可用号段。已有专题直接读取本专题台账，沿用原模型、牌组和字段。
+离线工作只检查依赖，缺依赖说明影响，不擅自安装。新专题用 `id_alloc.py`（只读）核对可用父 `deck_id`（模型 ID 全库共用 `1800000000200` / `1800000000202`）；已有专题沿用台账原 ID 与牌组全名。
 
 ```bash
 python3 scripts/ensure_genanki.py --check
+python3 scripts/id_alloc.py --root "<存放各专题的上级目录>"
 python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 ```
 
-检查 `ingest/manifest.json` 的失败、跳过和重复文件。对照 `plan/chapters.md`、`source-inventory.json` 和 `split-index.json` 检查章节完整性。多页教程可加 `--by-page`。按批次预算安排制卡，零预算块也记录处置理由。
+`plan` 一次生成精简计划包，默认只需读 `plan/brief.md`：
+- `plan/brief.md`：失败/跳过/重复来源、章节与子牌组建议、本次有效批次清单及预算。未列入简报的旧 `part-XX.md` 不属于本次计划；处置完失败/跳过文件再继续。
+- `plan/writing-rules.md`：本专题共享写卡规则与最小 JSON schema（按 `--profile` 生成）。
+- `plan/part-XX.md`：紧凑原文批次（含按需的精简图片清单），完整图片清单仍在同名 `.json`，**正常写卡不读 `part-XX.json`、`chunks.json`、`manifest.json`、`source-inventory.json` 或 `split-index.json`**。多页教程可在 `plan` 加 `--by-page`；文章解读在 `plan` 就加 `--profile article`。
+- 旧外部自包含流程需要每个 part 内嵌完整规则/锚点/60 图清单时，用 `plan_cards.py split --inline-rules`（该参数不影响写卡规则本身）。
 
-## 2. 拆点和写卡
+## 2. 拆点和写卡（只读规则一次 + 当批 part）
 
-读 [笔记写法](references/note-methods.md) 与各批 `plan/part-XX.md`。先在 `plan/points.json` 记每个知识点的稳定 `point_id`、来源块和考点，跳过项填写 `skip_reason`。再写 `plan/atoms/part-XX.json`，格式为 `{"atoms":[...]}`。一条原子对应一个独立可考的知识点。补交或改写复用原 point_id，避免按临时序号认卡。
+只读一次 `plan/writing-rules.md` 和各有效批次 `plan/part-XX.md`（不再默认整读 `note-methods.md`；只有需要七类问法/康奈尔映射等扩展写法时才按标题查其小节）。先在 `plan/points.json` 记预期考点（`point_id`/`chunk_id`/`goal`，跳过项写 `skip_reason`），再写 `plan/atoms/part-XX.json`（`{"atoms":[...]}`），补交或改写复用原 `point_id`。
 
-- 问答卡只问一个问题，背面列 2–4 条能核对的判据。数字、单位、命令、版本和限制条件均回查来源。多个依据用 `chunks` 列出，保留主 `chunk_id`。
-- 填空从原句挖一个 `{{c1::答案}}`，可带提示。题面不露答案，Extra 解释原因。判断题给结论和理由，错误命题写出正确表述。单选题 A–D 各一项并分行，背面写唯一答案和干扰项错因。
-- 代码卡附真实片段、`code_ref` 和逐行注释，只有已核对结果时才填 `code_result`。看图题使用本地图片和图注。`summary` 只填有原文依据的结论。保留分类、来源和解读分层。
-- **AI 专题总结图（每次必做）**：每次生成 Anki 笔记至少要有 **1 条笔记带一张由 AI 绘制的专题总结图**，让学习者一眼看懂整个专题是什么。它汇总全部卡片（专题名、板块/分类、概念、标题短句，不读 `back`/`extra` 答案），挂在一条已有笔记上，不新建总览卡；写回 `image_origin=ai`、`image_scope=topic`、图注以「专题图：」开头（缺专题图报 `topic_illustration_required`）。三条命令：
-  1. `python3 scripts/card_illustration.py topic --cards "$OUT/gen/cards.json"`（或 `--atoms "$OUT"/plan/atoms/part-*.json`）生成 `figs/illustrations/topic-prompt.md` + `topic-spec.json`；默认选第一条尚无配图的笔记作载体，可用 `--point-id`/`--kid` 指定。
-  2. 用 AI 绘图工具按 `topic-prompt.md` 生成专题总结图，保存到 `topic-spec.json` 里该任务的 `out` 路径。
-  3. `python3 scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" --spec "$OUT/figs/illustrations/topic-spec.json"` 写回 4 个字段。
-- **按需主题配图（其余按需，不强制每卡有图）**：只给结构、流程、对比、空间关系、原文有解释力的图等真正需要图解的卡配图；简单定义、单条命令/数值卡可不配。优先挂原文图（`book`/`web`/`code`）；需要补单卡主题图的卡用 `card_illustration.py spec --point-id` → 文生图 → `attach`（`ai`，图注「主题图：」开头），自绘/离线兜底用 `render --point-id`（`self`，图注「自绘：」开头，不计入专题必做项）或 `concept_diagram.py`，详见 [专题总结图与按需配图](references/topic-illustrations.md)。正面图不得剧透背面答案。
-- 新专题优先抽看三张不同题型。默认 paper（纸感双卡 paper-sheet：暖米底 + 题/答双白圆角卡，自带章节标签与答案分隔线；自包含，不追加 `_align.css`），另有 classic、cornell、code、dark。选择主题不会改变 GUID。题型配比服从材料，禁止为凑数造题。
+- 问答一卡一问、背面 2–4 条判据，数字/单位/命令回查原文；填空只挖 1 个 `{{c1::答案}}` 不重复抄原文；判断/选择给结论与错因；代码卡带真实片段、`code_ref` 与 `code_notes`。多来源加 `chunks` 数组并保留主 `chunk_id`。
+- **AI 专题总结图（每次新专题必做，`prepare` 前完成）**：必须 1 条笔记带 `image_origin=ai` + `image_scope=topic` + 图注「专题图：」开头，挂在已有笔记上，不新建总览卡（缺图 `prepare` 报 `topic_illustration_required`）：
+  1. `python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json` 生成 `$OUT/figs/illustrations/topic-spec.json` 和 `topic-prompt.md`；若 `status` 已是 `keep`（本批已有有效专题图）直接跳到最后一个命令或下一步。
+  2. 用 AI 绘图工具按 `topic-prompt.md` 生成图片，保存到 `topic-spec.json` 的 `items[0].out`。
+  3. `python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json"` 自动从 `spec.target` 推断并写回 atoms 4 个字段（无需再传 `--atoms`/`--cards`）。
+  - 累计交付若历史台账已有 AI 专题图会自动沿用，`prepare` 不重报缺图；想更新总览图重跑 `topic --force` 再走第 2–3 步。旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`（第 1、3 步都要带）。
+- **其余配图按需**：优先原文图（`book`/`web`/`code`，可直接在 atoms 写 `image`/`image_caption`/`image_origin`）；单卡补 AI 图用 `spec --point-id` → 出图 → `attach --spec`，离线 `render --point-id` 仅单卡兜底，均非专题必做。正面不剧透答案，一图最多挂 3 张不同问法的卡。只有用户明确要求每卡有图才加 `--require-all-images`。
+- 默认样式 paper（纸感双卡 paper-sheet，自包含），另有 classic/cornell/code/dark；样式不影响 GUID。写完全部批次可抽看三张不同题型。
 
 ## 3. 审核与累计交付
 
@@ -51,17 +58,21 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-逐条阅读 `review/tasks.json` 的原文、候选、警告和历史卡。核对答案、范围、单位、反例、图文对应、选项唯一性及近似题差异。改写时须确认考点未变。由 Agent 实际完成语义复核，按 [审核格式](references/delivery.md) 写 `review/decisions.json`。不得批量填 pass。冲突或依据不全的条目写明缺口。
+常规复核只读 `review/review-packet.json`（共享原文只在顶层 `evidence` 存一份，任务用 `evidence_ids` 引用，含精简 `candidate`/`previous`/`warnings` 和 16 位 `fingerprint`；`review/tasks.json` 供脚本兼容，不需与审核包重复读）。核对答案、范围、单位、反例、图文对应与选项唯一性，由 Agent 实际语义复核后写 `review/decisions.json`，禁止统一理由批量 pass。`fingerprint` 填审核包的 16 位短指纹（或原完整指纹）即可：
+
+```json
+[{"point_id":"cache-period","fingerprint":"3f9a1c2e8b4d6071","decision":"pass","reason":"原文明确写入后30秒，挖空含单位。"}]
+```
 
 ```bash
 python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"
 ```
 
-两次命令用相同的参数。文章加 `--profile article --claims ... --quote-source ...`，书籍加 `--profile book`，源码加 `--code-root ... --code-map ...`。按章节拆套时加 `--subdeck chapter`。默认要求至少 1 条笔记带 AI 专题总结图（缺专题图报 `topic_illustration_required`），其余配图按需并按 `--profile` 给比例告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 为同义别名）。只有 `published=true` 才表示新包已写入。旧包迁移先读 [迁移说明](references/delivery.md)。不要对台账目录直接执行 merge、append 或手改 gen。
+`prepare` 与 `publish` 使用完全相同的参数。文章解读全程加 `--profile article --claims ... --quote-source ...`（`plan` 阶段同样带 `--profile article`），书籍加 `--profile book`，源码加 `--code-root ... --code-map ...`；用户确认拆子牌组后两次都加 `--subdeck chapter`。只有 `published=true` 才表示新包已写入。旧包迁移或五字段排错再读 [delivery.md](references/delivery.md) 对应小节；不要对台账目录直接 merge、append 或手改 `gen/`。
 
 ## 4. 验收与交付
 
-- 对照 `plan/knowledge-points.json` 检查漏点、未覆盖块和跳过项。检查 `review/quality.json`、`review/待处理.md` 和 `delivery/changes.json`。整体结构错误时停止替换，保留上次合格成果。
-- 对本批卡运行 `python3 scripts/mobile_check.py --cards "$OUT/gen/cards.json"`。手机模拟与真实客户端验证分开记录。首次使用新样式或改模板时跑 [样式矩阵](references/delivery.md)。
-- 交付 `delivery/cards.apkg`、TSV、可搜索翻面的 HTML、Markdown 总表、康奈尔和 Obsidian 笔记。列明新增、更新、保留、待处理及各项缺口。只用 APKG 重导。没有合格新增时明确说明旧包未变。
-- 仅在用户明确要求且工作区允许时操作客户端。`anki_import.py --dry-run` 不导入，`--check-only` 只复核；导入校验全部通过后默认自动同步到 AnkiWeb/同步服务（AnkiConnect `sync`，含媒体），并只读核对未同步笔记（`usn=-1`）归零，失败退出码 6；离线导入可加 `--no-sync`，已导入未同步的存量用 `--sync-only [--deck "牌组"]` 补同步（`--dry-run` 只读查看）。不要直接编辑 collection。用户询问技能更新时参阅 [更新说明](references/update.md)，运行副本差异用 `delivery.py doctor` 只读检查。
+- 默认只读 `review/brief.md`：已汇总待处理明细（point_id + 原因）、problems/warnings 按 code 计数、变更数量与覆盖率/未覆盖块。只有定点排查具体错误码时才查 `quality.json` / `pending.json` 对应条目，或查 `delivery/changes.json`；不并列全读这 5 份文件。
+- 对本批卡运行 `python3 scripts/mobile_check.py --cards "$OUT/gen/cards.json"`（模拟检查与真机验证分开记录；首次改样式/模板才按 delivery.md 跑样式矩阵）。
+- 交付 `delivery/cards.apkg`、TSV、HTML 预览、Markdown 总表、康奈尔/Obsidian 笔记，列明新增、更新、保留、待处理与缺口；重导只用 APKG。
+- 仅在用户明确要求时操作 Anki 客户端。`anki_import.py` 默认导入校验后自动同步 AnkiWeb 并核对 `usn=-1` 归零，同步失败退出码 6；离线加 `--no-sync`，存量补同步 `--sync-only`。不直接编辑 collection。用户问更新或运行副本差异时，再查 `references/update.md` 与 `delivery.py doctor`。

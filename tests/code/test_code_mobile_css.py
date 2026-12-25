@@ -65,10 +65,16 @@ class CodeBlockCssTest(unittest.TestCase):
         # 没有 class=code 的 pre（旧卡/手写 <pre>）也可能带长行；
         # Anki 自带 CSS 是 pre-wrap，必须显式压回单行，否则永远滑不动。
         css = combined_css("paper")
-        m = re.search(r"\.card pre, \.a pre, \.back pre\s*\{[^}]*\}", css)
-        self.assertIsNotNone(m, "缺少通用 pre 规则")
-        self.assertIn("white-space: pre", m.group(0))
-        self.assertIn("overflow-x: auto", m.group(0))
+        # 选择器组可能扩展更多同类目标（如 .q pre、裸 pre），按单个选择器解析而非整条字符串精确匹配
+        blocks = []
+        for m in re.finditer(r"([^{}]+)\{([^}]*)\}", css):
+            sels = {s.strip() for s in m.group(1).split(",")}
+            if {".card pre", ".a pre", ".back pre"}.issubset(sels):
+                blocks.append(m.group(2))
+        self.assertTrue(blocks, "缺少同时覆盖 .card pre / .a pre / .back pre 的通用 pre 规则")
+        for block in blocks:
+            self.assertIn("white-space: pre", block)
+            self.assertIn("overflow-x: auto", block)
 
     def test_line_block_gets_intrinsic_width(self):
         # block 默认占满容器宽，长行只是溢出可见，scrollWidth 不增长 → 滑不动。

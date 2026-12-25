@@ -861,9 +861,11 @@ def check(argv=None, media_base=None):
         bad("topic_illustration_required", "-",
             "每次生成 Anki 笔记至少要有一条笔记带 AI 绘制的专题总结图"
             "（image_origin=ai、image_scope=topic、图注以「专题图：」开头）："
-            "先跑 `card_illustration.py topic --cards OUT/gen/cards.json`（或 --atoms ...），"
+            "累计交付 prepare 前先用 atoms 生成并回写："
+            "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`，"
             "按 figs/illustrations/topic-prompt.md 用 AI 绘图工具生成图片保存到 topic-spec.json 的 out 路径，"
-            "再 `card_illustration.py attach --cards ... --spec figs/illustrations/topic-spec.json` 写回；"
+            "再 `card_illustration.py attach --spec OUT/figs/illustrations/topic-spec.json` 写回；"
+            "已有 gen/cards.json 的旧式独立 merge 流程才用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
     result = {"cards": total, "types": types,

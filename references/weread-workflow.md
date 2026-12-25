@@ -232,7 +232,7 @@ python3 $SKILL_DIR/scripts/card_illustration.py spec --cards "$OUT/gen/cards.jso
 # 按 spec.json 的 items[].prompt 生成到 items[].out
 python3 $SKILL_DIR/scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" \
   --spec "$OUT/figs/illustrations/spec.json"
-# 无绘图工具时离线自绘兜底（至少选 1 张适合图解的卡）
+# 可选：仅指定需要图解的卡且文生图不可用时，离线单卡自绘兜底（非专题必做项）
 python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json" --point-id 5
 ```
 

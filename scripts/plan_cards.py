@@ -89,6 +89,105 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 
 """
 
+SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
+
+只使用各批 `part-XX.md` 给出的原文，不引入外部知识；未列入当次 `brief.md` 的旧批次忽略。
+
+## 硬规则
+- 原子化：一张卡只考一个命题（20 秒内可答）；正面是可回答问句（最多 1 个问号、≤60 字），不写话题名。
+- 判据化：背面用 `<ul><li>…</li></ul>` 列 2–4 条可勾选判据；数字、单位、命令、版本、限制条件必须回查原文，禁止「注意规范 / 详见原文」。
+- 密度：每千字 {per1k} 张（各批另给预算上限）；纯背景、客套话、目录导航不出卡，跳过项在 `plan/points.json` 写 `skip_reason`；同命题只出一张，绝不凑题。
+- 题型（目标配比 `{mix}`，上限指引而非硬凑）：
+  - `qa`：用 `front` / `back`。
+  - `cloze`：原句只挖 1 个 `{{{{c1::答案}}}}` 写进 `text`（题面不露答案），`extra` 写判断依据，不重复抄原文。
+  - `judge`：陈述须有原文依据，`back` 写 `答案：正确/错误` + 错在哪条 + 正确表述。
+  - `mcq`：`front` 题干下分行写 A–D 四项，`back` 写 `答案：X` + 各干扰项错因；凑不出 3 个真实干扰项就改 `qa`。
+- 代码卡：真实片段、`code_ref`（`file:start-end`）与简短 `code_notes`（2–5 条解释为什么），核实过才填 `code_result`；保留 5–15 行关键代码、单行 ≤72 字符。
+{profile_rules}
+## 原子 JSON（写回各批指定的 `atoms/part-XX.json`）
+- 外层 `{{"atoms":[...]}}`；每条必填 `point_id`（稳定短横线 ID，改写题干时保留）、`chunk_id`（只能用本批列出的 ID；综合多节时另加 `chunks` 数组）、`category`、`type`。
+- `point_id` 跨批次不可重复；`summary` 仅填原文支持的 ≤30 字结论（可空）；`concept` / `links` 按需填写，`links` 目标必须真实存在或本次新建。
+- 最小示例：
+```json
+{{"atoms":[{{"point_id":"build-mem","chunk_id":"DOC-0001","type":"qa","category":"构建","front":"构建内存溢出先调哪个参数？","back":"<ul><li>先调 NODE_OPTIONS</li><li>不够再调 JAVA_OPTS</li></ul>"}}]}}
+```
+- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（命令见 SKILL.md），写单批 atoms 时不必为每张卡找图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
+"""
+
+PROFILE_RULES = {
+    "tech": "- 技术文档：命令、配置、参数、版本和阈值保留准确单位、默认值与前置条件。",
+    "book": "- 书籍轨道：溯源以章名 + 小节为主，页码仅作辅助；书中原图用 `image_origin=book`。",
+    "article": "- 文章解读（`--profile article`）：每条 atom 必须写 `layer`（`source` 原文 / `read` 转述 / `mine` 我的判断）与 `kpoint`（`claim/chain/concept/case/premise/bound/def/mech/cmp/flow/num/pit/code`）；卡背数字对应 `plan/claims.json` 的 `claim` id（无 id 的原始数字不写）；原文图 `image_origin=web`。",
+}
+
+
+def render_writing_rules(args):
+    return SHARED_RULES_TEMPLATE.format(
+        mix=args.type_mix, per1k=args.per_1k,
+        profile_rules=PROFILE_RULES.get(args.profile, PROFILE_RULES["tech"]))
+
+
+def short_image_note(note):
+    for key in ("疑似图标/表情，通常不挂", "超宽条幅", "竖长图", "体积很小"):
+        if key in (note or ""):
+            return key.split("，")[0]
+    return ""
+
+
+def build_brief_md(chunks, data, args, total_chars, est, index, media_total):
+    manifest_path = Path(args.chunks).parent / "manifest.json"
+    manifest = {}
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+    files = manifest.get("files") or data.get("files") or []
+    stats = manifest.get("stats") or {}
+    ok_n = stats.get("files_ok", sum(1 for f in files if f.get("status") == "ok"))
+    fail_n = stats.get("files_failed", sum(1 for f in files if f.get("status") == "failed"))
+    skip_n = stats.get("files_skipped", sum(1 for f in files if f.get("status") == "skipped"))
+    dup = stats.get("duplicates", []) or []
+    bad_files = [f for f in files if f.get("status") in ("failed", "skipped")]
+    chap = analyze_chapters(chunks)
+
+    lines = [
+        "# 制卡计划简报", "",
+        "> 默认只需读本简报 + `writing-rules.md`（一次）+ 下方当次批次的 `part-XX.md`。",
+        "> 不要整读 `chunks.json`、`manifest.json`、`part-XX.json` 或旧批次文件；只有排查失败/冲突时再定点查对应字段。", "",
+        "## 摄取与规模",
+        "- 切块：%d 块 / %d 字符；预估总卡量参考 ~%d 张；可配图媒体共 %d 张" % (len(chunks), total_chars, est, media_total),
+        "- 文件：成功 %d / 跳过 %d / 失败 %d；重复跳过 %d" % (ok_n, skip_n, fail_n, len(dup)), "",
+    ]
+    if bad_files or dup:
+        lines += ["## 未成功与重复来源（先处置或记录理由）"]
+        for f in bad_files:
+            lines.append("- `%s`：%s — %s" % (f.get("rel", "?"), f.get("status"), f.get("reason") or "未给原因"))
+        for d in dup[:20]:
+            lines.append("- 重复：`%s` = `%s`" % (d.get("file"), d.get("same_as")))
+        lines.append("")
+
+    lines += ["## 章节与子牌组建议",
+              "- 建议按章拆子牌组：**%s**（一级章节 %d 个，实质章节 %d 个）" % (
+                  "是" if chap["recommend_subdeck"] else "否",
+                  chap["chapter_count"], chap["substantive_count"])]
+    if chap["reasons"]:
+        lines.append("- 理由：" + chap["reasons"][0])
+    deeper = chap.get("deeper")
+    if deeper:
+        lines.append("- 长文提示：当前第 1 级基本是文档总标题；如需按节拆子牌组，先看 `--heading-level %d`（可识别 %d 节，建议=%s）。" % (
+            deeper["level"], deeper["chapter_count"], "是" if deeper["recommend_subdeck"] else "否"))
+    lines += ["- 用户确认拆子牌组后，`prepare` / `publish` 同时加 `--subdeck chapter`（拆法未确认前不擅自拆）。", "",
+              "## 本次有效批次（共 %d 批）" % len(index),
+              "| 批次 | 任务包（均在 plan/ 下） | 块数 | 字数 | 预算卡量 |",
+              "|---|---|---:|---:|---:|"]
+    for row in index:
+        lines.append("| %s | `part-%s.md` | %d | %d | %d |" % (
+            row["part"], row["part"], row["chunks"], row["chars"], row["budget_cards"]))
+    lines += ["", "写完各批 `atoms/part-XX.json` 与 `plan/points.json` 后，按 SKILL.md 做一次专题总结图，再跑 `delivery.py prepare`。"]
+    return "\n".join(lines) + "\n"
+
+
 
 def norm(s):
     s = re.sub(r"<[^>]+>", "", s or "")
@@ -365,6 +464,8 @@ def cmd_split(args):
     if not chunks:
         raise SystemExit("chunks.json 为空，先跑 ingest_source.py")
 
+    if args.media_list_limit < 0:
+        raise SystemExit("--media-list-limit 不能为负数")
     total_chars = sum(c["chars"] for c in chunks)
     if not re.fullmatch(r"\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?", args.per_1k):
         raise SystemExit("--per-1k 应为正数或区间")
@@ -407,25 +508,39 @@ def cmd_split(args):
     budgets = list(map(int, shares))
     for i in sorted(range(len(parts)), key=lambda i: budgets[i] - shares[i])[:est - sum(budgets)]:
         budgets[i] += 1
+    Path(args.out, "writing-rules.md").write_text(
+        render_writing_rules(args), encoding="utf-8")
+
     for i, part in enumerate(parts, 1):
         pid = "%02d" % i
         budget_cards = budgets[i-1]
-        md = [PROMPT_RULES.format(part=pid, mix=args.type_mix, per1k=args.per_1k,
-                                  budget_cards=budget_cards,
-                                  atoms_out="atoms/part-%s.json" % pid)]
+        if args.inline_rules:
+            md = [PROMPT_RULES.format(part=pid, mix=args.type_mix, per1k=args.per_1k,
+                                      budget_cards=budget_cards,
+                                      atoms_out="atoms/part-%s.json" % pid)]
+        else:
+            md = ["# part-%s（%s）" % (pid, topic), "",
+                  "规则读 `writing-rules.md`（一次）；配比 `%s`，≤%d 张；写回 `atoms/part-%s.json`。" % (
+                      args.type_mix, budget_cards, pid), ""]
         for c in part:
-            head = " > ".join(c["heading"]) or "（无标题）"
-            loc = c["loc"]
+            loc = c.get("loc") or {}
             where = ""
             if loc.get("line_start"):
-                where = "行 %s–%s" % (loc["line_start"], loc.get("line_end", "?"))
+                where = "行%s–%s" % (loc["line_start"], loc.get("line_end", "?"))
             elif loc.get("page"):
-                where = "第 %s 页" % loc["page"]
-            md.append("### %s ｜ %s ｜ %s" % (c["id"], head, where or c["rel"]))
-            md.append("")
-            md.append("候选锚点：%s" % ("、".join(anchors_of(c["text"])) or "无"))
-            md.append("")
-            md.append("```text")
+                where = "p%s" % loc["page"]
+            if args.inline_rules:
+                head = " > ".join(c["heading"]) or "（无标题）"
+                md.append("### %s ｜ %s ｜ %s" % (c["id"], head, where or c["rel"]))
+                md.append("")
+                md.append("候选锚点：%s" % ("、".join(anchors_of(c["text"])) or "无"))
+                md.append("")
+                md.append("```text")
+            else:
+                leaf = (c.get("heading") or ["无标题"])[-1]
+                md.append("### %s%s%s" % (c["id"], "（" + leaf + "）" if leaf else "", " " + where if where else ""))
+                md.append("")
+                md.append("```")
             md.append(c["text"])
             md.append("```")
             md.append("")
@@ -442,10 +557,9 @@ def cmd_split(args):
                     media_chunks.setdefault(m, [])
                     if c["id"] not in media_chunks[m]:
                         media_chunks[m].append(c["id"])
-        if part_media:
+        if part_media and args.inline_rules:
             md += ["## 本批可用配图（按需选用；不要求每卡有图，但专题必须 1 条 AI 专题总结图）", "",
-                   "共 %d 张，全部来自本批原文；只挑真正解释主题的挂卡。专题总结图每次必做：用 card_illustration.py topic 生成任务 → AI 绘图工具出图 → attach 写回；确需补图的卡再用 card_illustration.py spec --point-id 按需生成（离线 render 仅作单卡兜底）。"
-                   % len(part_media),
+                   "共 %d 张，全部来自本批原文；只挑真正解释主题的挂卡。" % len(part_media),
                    "格式：`路径` ｜ 像素 ｜ 体积 ｜ 出现在哪些块 ｜ 提示", ""]
             for m in part_media[:60]:
                 meta = image_meta(m)
@@ -457,10 +571,24 @@ def cmd_split(args):
             if len(part_media) > 60:
                 md.append("- …其余 %d 张见 `ingest/media/`" % (len(part_media) - 60))
             md.append("")
-            json_media = [{"path": m,
-                           "dims": ("%d×%d" % (image_meta(m)[0], image_meta(m)[1])
-                                    if image_meta(m) and image_meta(m)[0] else ""),
-                           "chunks": media_chunks.get(m, [])} for m in part_media]
+        elif part_media and args.media_list_limit:
+            referenced = [m for m in part_media if media_chunks.get(m)]
+            shown = referenced[:args.media_list_limit]
+            if shown:
+                md += ["## 图片（目录 ingest/media/，按需选用；共 %d 张，完整见 part-%s.json）" % (len(part_media), pid), ""]
+                for m in shown:
+                    meta = image_meta(m)
+                    dims = "%d×%d" % (meta[0], meta[1]) if meta and meta[0] else "?"
+                    refs = media_chunks.get(m, [])
+                    cids = refs[0] + (" 等%d块" % len(refs) if len(refs) > 1 else "") if refs else "?"
+                    note = short_image_note(image_note(*meta)) if meta else ""
+                    extra = ("；" + note) if note else ""
+                    md.append("- `%s`（%s，%s%s）" % (os.path.basename(m), dims, cids, extra))
+                md.append("")
+        json_media = [{"path": m,
+                       "dims": ("%d×%d" % (image_meta(m)[0], image_meta(m)[1])
+                                if image_meta(m) and image_meta(m)[0] else ""),
+                       "chunks": media_chunks.get(m, [])} for m in part_media] if part_media else []
         Path(args.out, "part-%s.md" % pid).write_text("\n".join(md), encoding="utf-8")
         tmpl = {"part": pid, "topic": topic, "type_mix": args.type_mix,
                 "chunk_ids": [c["id"] for c in part], "budget_cards": budget_cards,
@@ -481,8 +609,15 @@ def cmd_split(args):
                    "est_cards": est, "parts": index, "per_1k": args.per_1k,
                    "type_mix": args.type_mix, "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M")},
                   stream, ensure_ascii=False, indent=2)
+    media_total = sum(len(f.get("media") or []) for f in data.get("files", []))
+    brief_path = Path(args.out, "brief.md")
+    brief_path.write_text(
+        build_brief_md(chunks, data, args, total_chars, est, index, media_total),
+        encoding="utf-8")
     print(json.dumps({"parts": index, "est_cards": est, "chars": total_chars,
-                      "out": args.out}, ensure_ascii=False, indent=2))
+                      "out": args.out, "brief": str(brief_path),
+                      "rules": str(Path(args.out, "writing-rules.md"))},
+                     ensure_ascii=False, separators=(",", ":")))
 
 
 # ---------------------------------------------------------------- merge
@@ -894,6 +1029,12 @@ def main(argv=None):
     sp.add_argument("--by-page", dest="by_page", action="store_true",
                     help="按原文件（网页/章节）分 part，一页一批；多页合抓时优先用")
     sp.add_argument("--type-mix", dest="type_mix", default="qa:65,cloze:25,judge:5,mcq:5")
+    sp.add_argument("--profile", choices=("tech", "book", "article"), default="tech",
+                    help="writing-rules.md 的场景补充规则；默认 tech")
+    sp.add_argument("--inline-rules", dest="inline_rules", action="store_true",
+                    help="旧式自包含模式：每个 part-XX.md 内嵌完整规则、锚点与最多 60 条图片说明")
+    sp.add_argument("--media-list-limit", dest="media_list_limit", type=int, default=20,
+                    help="紧凑模式下每个 part-XX.md 最多列出的正文引用图片数（0=不列，默认 20）")
 
     cp = sub.add_parser("chapters", help="检测目录/章节结构，给出是否拆子牌组的建议")
     cp.add_argument("--chunks", required=True)

@@ -7,8 +7,10 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import zipfile
 
@@ -169,6 +171,9 @@ def merge(args, root, stage, old, chunks):
         batches = [str(root / "plan/atoms" / ("part-%s.json" % p["part"]))
                    for p in read(index)["parts"] if p["budget_cards"] or
                    (root / "plan/atoms" / ("part-%s.json" % p["part"])).exists()]
+    if not batches:
+        batches = [str(p) for p in sorted((root / "plan/atoms").glob("*.json"))
+                   if not p.name.endswith(".before-illustration.json")]
     argv = ["merge", "--out", str(stage), "--chunks", str(chunks), "--deck", deck,
             "--notes", "none", "--atoms", *(batches or [str(root / "plan/atoms/*.json")]),
             "--subdeck", args.subdeck, "--category", args.category or old.get("category", "")]
@@ -215,13 +220,71 @@ def merge(args, root, stage, old, chunks):
     return cfg, check_cards.check(argv, media_base=root / "gen")
 
 
+PACKET_DROP_FIELDS = {"generated_at", "kid", "guid", "media_snapshot", "chunk_id", "chunks"}
+PACKET_FP_LEN = 16
+
+
+def compact_card_view(card):
+    """给 Agent 语义复核看的精简卡片视图（不改变指纹所用的原始 card）。"""
+    if not isinstance(card, dict):
+        return card
+    drop = set(PACKET_DROP_FIELDS)
+    if card.get("type") == "cloze":
+        drop.update(("front", "back"))
+    return {k: v for k, v in card.items()
+            if k not in drop and v is not None and v != "" and v != [] and v != {}}
+
+
+def compact_evidence(chunk):
+    out = {k: chunk[k] for k in ("rel", "heading", "loc") if chunk.get(k)}
+    out["text"] = chunk.get("text", "")
+    return out
+
+
+def build_review_packet(tasks):
+    """同一份原文证据只存一次；任务只带精简候选与短指纹。"""
+    evidence, rows = {}, []
+    for t in tasks:
+        c = t["candidate"]
+        ids = quality.references(c)
+        for cid, src in zip(ids, t["evidence"]):
+            if cid not in evidence:
+                evidence[cid] = compact_evidence(src)
+        row = {"point_id": t["point_id"], "fingerprint": t["fingerprint"][:PACKET_FP_LEN],
+               "evidence_ids": ids, "candidate": compact_card_view(c),
+               "warnings": [{k: v for k, v in w.items() if k != "card"}
+                            for w in t.get("warnings", [])]}
+        if t.get("previous"):
+            row["previous"] = compact_card_view(t["previous"])
+        rows.append(row)
+    return {"version": 1, "evidence": evidence, "tasks": rows}
+
+
+def fingerprint_ok(vote_fp, full_fp, all_full_fps):
+    if not isinstance(vote_fp, str):
+        return False
+    if vote_fp == full_fp:
+        return True
+    if len(vote_fp) < PACKET_FP_LEN or not re.fullmatch(r"[0-9a-fA-F]+", vote_fp):
+        return False
+    short = vote_fp.lower()
+    matches = [fp for fp in all_full_fps if fp.startswith(short)]
+    return len(matches) == 1 and matches[0] == full_fp
+
+
 def review(args, root, stage, old, history, cfg, report, sources):
     existing = unique(old.get("cards", []), "point_id")
     approved = dict(existing)
     errors = defaultdict(list)
     for problem in report["problems"]:
         if problem["card"] == "-":
-            raise ValueError(problem["msg"])
+            code = problem.get("code") or "check_error"
+            msg = "%s: %s" % (code, problem["msg"])
+            if code == "topic_illustration_required":
+                msg += ('。prepare 前先用本批 atoms 完成专题图：python3 scripts/card_illustration.py topic '
+                        '--atoms "$OUT"/plan/atoms/part-*.json；AI 出图到 topic-spec.json 的 out 后执行 '
+                        'python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json"')
+            raise ValueError(msg)
         errors[problem["card"]].append(problem["msg"])
     tasks, changes = [], {"added": [], "updated": [], "retained": []}
     pending = read(stage / "review/merge.json")["pending"]
@@ -240,9 +303,10 @@ def review(args, root, stage, old, history, cfg, report, sources):
     next_id = max(ids, default=0)
     previous_questions = {quality.question(c): k for k, c in existing.items()}
     revisions = dict(history.get("revisions", {}))
+    prepared_items = []
     for c in cards:
         key = c.get("point_id", "").strip()
-        why = errors[c["kid"]]
+        why = list(errors[c["kid"]])
         prev = existing.get(key)
         if not key or key != c.get("point_id") or counts[key] != 1:
             why.append("请提供唯一且稳定的 point_id")
@@ -266,13 +330,20 @@ def review(args, root, stage, old, history, cfg, report, sources):
         revision = digest([payload, evidence, cfg["deck"], args.profile])
         fingerprint = digest([revision, c.get("guid"), revisions.get(key), cfg.get("deck_id"),
                               cfg.get("model"), cfg.get("cloze_model")])
-        vote = votes.get(key, {})
         unchanged = prev and revisions.get(key) == revision
+        prepared_items.append({"c": c, "key": key, "prev": prev, "why": why,
+                               "evidence": evidence, "fingerprint": fingerprint,
+                               "revision": revision, "unchanged": unchanged})
+    all_fps = [it["fingerprint"] for it in prepared_items]
+    for it in prepared_items:
+        c, key, prev, why = it["c"], it["key"], it["prev"], it["why"]
+        fingerprint, revision, unchanged = it["fingerprint"], it["revision"], it["unchanged"]
+        vote = votes.get(key, {})
         if not why and not unchanged:
             tasks.append({"point_id": key, "fingerprint": fingerprint, "candidate": c,
-                          "evidence": evidence, "previous": prev,
+                          "evidence": it["evidence"], "previous": prev,
                           "warnings": warnings[c["kid"]]})
-            if vote.get("fingerprint") != fingerprint:
+            if not fingerprint_ok(vote.get("fingerprint"), fingerprint, all_fps):
                 why.append("待语义审核或依据已更新")
             elif vote.get("decision") != "pass" or not isinstance(vote.get("reason"), str) or not vote["reason"].strip():
                 why.append(str(vote.get("reason") or "缺少审核结论或理由"))
@@ -329,13 +400,45 @@ def plan(args, root):
     ingest_source.main([*inputs, "--out", str(ingest), "--quiet"])
     paths = ["--chunks", str(ingest / "chunks.json"), "--out", str(root / "plan")]
     split = ["split", *paths, "--topic", args.deck or root.name, "--per-1k", args.per_1k,
-             "--max-cards", str(args.max_cards), "--budget-chars", str(args.budget_chars)]
+             "--max-cards", str(args.max_cards), "--budget-chars", str(args.budget_chars),
+             "--profile", args.profile]
     if args.by_page:
         split.append("--by-page")
     with redirect_stdout(io.StringIO()):
         plan_cards.main(["chapters", *paths])
         plan_cards.main(split)
-    return {"manifest": str(ingest / "manifest.json"), "plan": read(root / "plan/split-index.json")}
+    return {"manifest": str(ingest / "manifest.json"), "plan": read(root / "plan/split-index.json"),
+            "brief": str(root / "plan/brief.md"), "rules": str(root / "plan/writing-rules.md")}
+
+
+def review_brief_md(report, tasks, pending, changes, kp):
+    pcodes = Counter(p.get("code") or "?" for p in report.get("problems", []))
+    wcodes = Counter(w.get("code") or "?" for w in report.get("warnings", []))
+    lines = [
+        "# 审核与交付简报", "",
+        "- 待语义审核：**%d** 条（读 `review/review-packet.json`，`decisions.json` 可填其中的 16 位 `fingerprint`）" % len(tasks),
+        "- 本次待处理：**%d** 条；卡检 problems=%d / warnings=%d" % (
+            len(pending), len(report.get("problems", [])), len(report.get("warnings", []))),
+        "- 变更统计：新增 %d / 更新 %d / 保留 %d" % (
+            len(changes["added"]), len(changes["updated"]), len(changes["retained"])),
+        "- 来源块覆盖：%d/%d（%s），未覆盖 %d 块" % (
+            kp.get("covered", 0), kp.get("total", 0), kp.get("rate", 0), len(kp.get("uncovered_chunks", []))),
+    ]
+    if pcodes:
+        lines.append("- problem 分布：" + "，".join("%s×%d" % kv for kv in pcodes.most_common(10)))
+    if wcodes:
+        lines.append("- warning 分布（非阻断，按需抽查）：" + "，".join("%s×%d" % kv for kv in wcodes.most_common(10)))
+    if changes["added"] or changes["updated"]:
+        lines.append("- 新增 ID（前 30）：" + "、".join(changes["added"][:30]))
+        lines.append("- 更新 ID（前 30）：" + "、".join(changes["updated"][:30]))
+    if kp.get("uncovered_chunks"):
+        lines.append("- 未覆盖块 ID（前 30）：" + "、".join(kp["uncovered_chunks"][:30]))
+    lines += ["", "## 待处理明细", ""]
+    for p in pending:
+        raw = p.get("card") or p.get("atom") or {}
+        key = raw.get("point_id") if isinstance(raw, dict) else None
+        lines.append("- %s — %s" % (key or p.get("ref") or p.get("point_id") or "缺少编号", p["reason"]))
+    return "\n".join(lines) + "\n"
 
 
 def notes(stage, cfg, sources, history, data, changes):
@@ -382,9 +485,14 @@ def run(args, root, stage):
     inventory(root, stage, sources, delivered, pending, data)
     review_dir = stage / "review"
     write(review_dir / "tasks.json", tasks)
+    (review_dir / "review-packet.json").write_text(
+        json.dumps(build_review_packet(tasks), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     write(review_dir / "pending.json", pending)
     write(review_dir / "quality.json", report)
     write(review_dir / "changes.json", changes)
+    kp = read(stage / "plan/knowledge-points.json")
+    (review_dir / "brief.md").write_text(
+        review_brief_md(report, tasks, pending, changes, kp), encoding="utf-8")
     rows = ["# 待处理卡片", "", "共 %d 条。完整候选与来源见 pending.json。" % len(pending), ""]
     for p in pending:
         raw = p.get("card") or p.get("atom") or {}
@@ -394,7 +502,9 @@ def run(args, root, stage):
     files = [(p, root / p.relative_to(stage)) for p in review_dir.iterdir()]
     files.append((stage / "plan/knowledge-points.json", root / "plan/knowledge-points.json"))
     result = {"published": False, "history": len(old.get("cards", [])), "pending": len(pending),
-              "semantic_tasks": len(tasks), "review": str(root / "review")}
+              "semantic_tasks": len(tasks), "review": str(root / "review"),
+              "brief": str(root / "review/brief.md"),
+              "review_packet": str(root / "review/review-packet.json")}
     update = changes["added"] or changes["updated"] or (args.style and args.style != old.get("style"))
     if args.action == "prepare" or not approved or not cfg["cards"] or not (update or (old and not history)):
         publish(files)
@@ -486,7 +596,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
         return int(not report["same"])
     if not args.out:
         parser.error("需要 --out 专题根目录")
@@ -502,9 +612,15 @@ def main(argv=None):
             report = plan(args, root) if args.action == "plan" else run(args, root, Path(tmp))
     finally:
         lock.rmdir()
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except ValueError as exc:
+        # 命令行入口只输出一行可读错误，避免整段 traceback 进入 Agent 上下文
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False,
+                         separators=(",", ":")), file=sys.stderr)
+        raise SystemExit(1)

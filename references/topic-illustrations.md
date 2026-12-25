@@ -17,8 +17,8 @@
 
 ### 何时生成
 
-- 写完全部 `plan/atoms/part-*.json` 并 `plan_cards.py merge` 出 `gen/cards.json` 之后、`check_cards.py` / `delivery.py prepare` 之前。
-- 每次新专题、补交批次都必须有；累计交付时历史账本里已有 AI 专题总结图（`image_scope=topic` + `image_origin=ai`）可沿用，本批只新增其它卡不会重报缺专题图；若本批新增了核心板块、想让总览图更新，可重跑 `topic --force`。
+- 主流程（`delivery.py` 累计交付）在**全部 `plan/atoms/part-*.json` 写完后、`delivery.py prepare` 之前**生成专题总结图并写回 atoms（首次 prepare 成功前 `gen/cards.json` 尚未发布到目标目录）。只有旧式独立 `plan_cards.py merge` 已产出 `gen/cards.json` 的直出流程才走 `--cards` 路线。
+- 每次新专题必须有；累计交付时历史账本里已有 AI 专题总结图（`image_scope=topic` + `image_origin=ai`）可沿用，本批只新增其它卡不会重报缺专题图；若本批新增了核心板块、想让总览图更新，可重跑 `topic --force`。
 - 旧专题兼容：`check_cards.py` / `delivery.py` 可加 `--allow-no-topic-image`（`--allow-no-self-image` 为同义别名）临时放行，但新专题不要依赖。
 
 ### 挂在哪条笔记
@@ -33,17 +33,15 @@
 脚本本身不联网、不调用绘图模型，只出任务；由 Agent 用 AI 绘图工具（文生图）出图，再用 `attach` 写回。
 
 ```bash
-# 1) 生成专题总结图任务：figs/illustrations/topic-spec.json + topic-prompt.md
-#    所有卡片都会参与汇总（即使 --point-id 只指定载体卡）
-python3 scripts/card_illustration.py topic --cards "$OUT/gen/cards.json"
-#   atoms 阶段也可以：python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
+# 主流程（prepare 前写回 atoms）：1) 生成任务
+python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
+# 2) 用 AI 绘图工具按 topic-prompt.md（或 topic-spec.json 的 items[0].prompt）出图，保存到 items[0].out
+# 3) 写回 image / image_caption / image_origin=ai / image_scope=topic（按 spec.target 自动定位 atoms）
+python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json"
 
-# 2) 用 AI 绘图工具按 topic-prompt.md（或 topic-spec.json 的 items[0].prompt）生成图片，
-#    保存到 items[0].out（默认 OUT/figs/illustrations/topic-<专题slug>-<指纹8位>.png）
-
-# 3) 写回 image / image_caption / image_origin=ai / image_scope=topic
-python3 scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" \
-  --spec "$OUT/figs/illustrations/topic-spec.json"
+# 旧式独立 merge 已有 gen/cards.json 时（topic 与 attach 都显式带 --cards）：
+# python3 scripts/card_illustration.py topic --cards "$OUT/gen/cards.json"
+# python3 scripts/card_illustration.py attach --cards "$OUT/gen/cards.json" --spec "$OUT/figs/illustrations/topic-spec.json"
 ```
 
 - 专题名默认取 `cards.json` 的 `deck` 或 `plan/part-*.json` 的 `topic`；也可 `--topic "..."` 显式指定。

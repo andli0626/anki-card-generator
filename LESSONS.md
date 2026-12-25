@@ -91,3 +91,31 @@
 - 根因：把 `importPackage` 成功当成交付完成，缺少「同步」步骤和「服务端已收到」的判定口径。
 - 规则：客户端导入校验通过后默认调用 AnkiConnect `sync`（含媒体），并用本地只读状态确认本牌组 `notes.usn = -1` 归零；同步失败退出码 6 并给出处置提示；离线导入用 `--no-sync`，存量未同步用 `--sync-only`。
 - 已固化为检查：`tests/anki_sync/test_anki_import_sync.py`（mock AnkiConnect + 临时 SQLite，覆盖同步归零成功、返回成功但仍余留判失败、认证/超限/检查数据库/全量同步/超时提示、导入默认同步与 `--no-sync` 跳过）。
+
+## 2026-12-25 · 把共享写卡规则按批内嵌导致拆点 Token 随批数线性膨胀
+
+- 现象：切 10 批时 `PROMPT_RULES`（约 40 行规则与配图说教）在 10 个 `part-XX.md` 各写一遍，另附 `候选锚点` 和每来源最多 60 条图片清单，同一来源多批还重复列同一批图；实测非原文开销 23,490 估算 token。
+- 根因：把「每次会话都要给 Agent 的提示词」当成「每个分片文件都必须内嵌的自包含文本」，忽略了同一 Agent 在同一专题内可共享一次规则文件。
+- 规则：默认每次 split 只写一次 `plan/writing-rules.md` 与 `plan/brief.md`，批次 `part-XX.md` 只放精简批次头 + 原文 + 按需精简图片清单；外部自包含流程需旧格式时显式加 `--inline-rules`。
+- 已固化为检查：`tests/code/test_token_budget.py`（10 批对比非原文开销节省 ≥60%、含原文总输入 ≥30%，并验证 `--inline-rules` 回退与 `brief.md` 排除过期批次）。
+
+## 2026-12-25 · 审核包为每张卡重复附原文与 Agent 报错整段 traceback
+
+- 现象：`review/tasks.json` 在多卡共享长 chunk 时反复嵌入完整 `evidence`；缺专题图等全局错误通过未捕获 ValueError 输出几十行 traceback，提示还让 Agent 去对尚不存在的 `gen/cards.json` 跑 `attach --cards`，引发失败重试循环。
+- 根因：把机器归档格式（完整证据快照）直接当作 Agent 阅读界面；命令行入口未把业务异常格式化为短文本；文档没区分「首次 prepare 前 atoms」与「旧式独立 merge 后 gen/cards.json」两个阶段。
+- 规则：Agent 默认读去重后的 `review/review-packet.json`（共享原文一份、`evidence_ids` 引用、16 位唯一前缀指纹）与 `review/brief.md`；`tasks.json` 保留兼容；专题图在 prepare 前用 `topic --atoms` + `attach --spec` 写回 atoms，已传 `--spec` 的 attach 自动从 `spec.target` 推断目标；命令行 `ValueError` 只输出单行 JSON 到 stderr。
+- 已固化为检查：`tests/code/test_token_budget.py`（审核包节省 ≥50%、短指纹唯一性/<16 位拒绝/原文改动失效、attach 只传 `--spec` 对 atoms/cards 写回、子进程 stderr 无 Traceback、退出码 1 与 16 位指纹发布全闭环）；原 `DeliveryTests` 验证完整指纹兼容。
+
+## 2026-12-25 · atoms 目录内的配图备份被默认 glob 当正式卡片合并
+
+- 现象：`card_illustration attach` 在 `plan/atoms/` 旁生成 `*.before-illustration.json`，在无 `split-index.json` 且未显式传 `--atoms` 时，delivery 默认 `*.json` 会把备份一起 merge，造成同 `point_id` 重复、卡片进 pending。
+- 根因：备份命名以 `.json` 结尾且与正式 atoms 同目录，默认通配没排除备份后缀。
+- 规则：`delivery.merge()` 自己展开 `plan/atoms/*.json` 时排除 `.before-illustration.json`；有备份文件存在也绝不能混入合并。
+- 已固化为检查：`tests/code/test_token_budget.py` 的端到端测试在 `plan/atoms` 放置备份文件后执行 prepare/publish，断言合并结果只含 2 个真实 `point_id`。
+
+## 2026-12-25 · CSS 选择器扩展导致精确字符串匹配测试误判
+
+- 现象：基线单测 `test_generic_pre_keeps_single_line` 失败，但 paper 样式里的通用 `pre` 规则确实保留了 `white-space: pre` 与 `overflow-x: auto`。
+- 根因：测试用 `\.card pre, \.a pre, \.back pre\s*\{` 精确匹配三个选择器组成的串，样式后续扩展为 `.card pre, .a pre, .back pre, .q pre, .front pre, pre` 后匹配不到。
+- 规则：校验 CSS 属性时按规则块解析选择器集合（逗号拆分后包含目标选择器即可），不绑定选择器的书写顺序与完整列表；不要为了过测试去删有效样式或放宽属性断言。
+- 已固化为检查：`tests/code/test_code_mobile_css.py` 的 `test_generic_pre_keeps_single_line` 改为选择器集合匹配并逐个断言属性。
