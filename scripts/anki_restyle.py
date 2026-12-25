@@ -43,7 +43,7 @@ PAPER_CSS_PATH = os.path.join(SKILL, "styles", "paper", "style.css")
 MN_CSS_PATH = os.path.join(SKILL, "styles", "margin-note", "style.css")
 ZOOM_SCRIPT = card_render.ZOOM_SCRIPT
 PAPER_MARK = "/* paper-sheet"
-PAPER_SHA = "e2fd4309"  # 现库 156 个类型的 canonical paper-sheet CSS sha1[:8]（自检用）
+PAPER_SHA = "8457a414"  # 现库 paper-sheet 紧凑版 canonical CSS sha1[:8]（自检用）
 CHROME = os.path.expanduser(
     "~/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/"
     "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
