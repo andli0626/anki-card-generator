@@ -168,3 +168,11 @@
 - 根因：SVG 生成与浏览器截图是两个不同的后端阶段，旧实现只走 CLI；本机已有可用的 Playwright 离线浏览器驱动却未被复用。
 - 规则：有 Playwright 时优先驱动已安装的本机 Chrome，阻断 HTTP/HTTPS、等待字体和图片后只截 `.wrap` 画布，失败保持硬错误并关闭浏览器。没有 Playwright 时保持 CLI，使用临时 profile，不碰日用浏览器配置，不联网安装依赖。
 - 已固化为检查：`tests/code/test_non_ai_illustration.py` 新增 3 项离线截图回归（本机浏览器与网络阻断、异常关闭、无依赖 CLI 与临时 profile 清理）；真实 archify workflow 回归及全量 191 项测试全部通过。
+
+## 2026-12-26 · 页面跑不起来就退回结构图，页面卡缺「样子」证据
+
+- 现象：`nqt-study` 这类全栈多端工程（Web/H5/微信小程序/Android/iOS）依赖私服 Nexus/npm/Pod 或原生宿主，本机起不来；按旧 D2.2 规则只能画结构图/流程图，讲具体页面的卡片没有页面图，读者对不上「他说的那个页面」。
+- 根因：截图能力只覆盖「单文件 HTML + 全局 S + go() 路由」的 `page_shots.py`；`code_scan` 只把 `.vue/.wxml` 记为页面，识别不到 Android layout / iOS XIB 与所属 Activity/VC；配图来源也没有区分「真实运行截图」与「按源码画的静态复刻」，容易来源误导。
+- 规则：两条路径分工固定——页面能在本机真实运行就 `page_shots.py` 实拍（`page_live`，图注「页面实拍：」开头）；缺私服依赖/后端/设备宿主就用 `page_replica.py` 按源码证据做**静态复刻**（`page_mock`，图注「页面复刻（静态）：」开头，图顶部固定「页面静态复刻（非真机）· 依据源码绘制」标识条）。**不能把静态复刻冒充真实运行截图**（图注/正文/`image_origin` 三处一致，禁写实拍/真机截图/运行截图）；**前端页面卡片不能只给结构图**，流程固定为：侦察页面 → 填 `plan/pages.json` → 能跑实拍/不能跑静态复刻 → 看 `_contact-sheet.jpg` 逐张核对 → 写页面卡。
+- 静态复刻红线：HTML 自包含离线（无脚本/CDN/外链字体/远程图，浏览器层阻断 HTTP(S)）；每页填源码文件+行号，画面文案必须能在这些行区间找到，示例数据只能走 `sample_texts` 并进报告单列；空白页/文件缺失/文案对不上/截图失败硬报错，不产图也不写回卡片（落盘与挂卡原子）；报告记录平台、视口、来源哈希、图片哈希、`capture_kind`、示例文案与挂卡，`check_cards.py` 对比清单与报告，缺图/改哈希/来源不一致/静态复刻标成实拍都拦。
+- 已固化为检查：`tests/code/test_page_replica.py`（五端渲染尺寸/非空白/无外链/网络阻断、来源文案校验与 sample_texts、截图失败不写卡、静态复刻标实拍/缺图/改哈希/清单报告不一致拦截、旧专题 `--allow-missing-page-shots`、Vue/WXML/Android/iOS 页面扫描与第三方排除）；`nqt-study` 五端 6 图回归产物在 `nqt-study/anki/page-shot-regression-20261226/`。

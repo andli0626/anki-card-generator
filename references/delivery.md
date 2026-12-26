@@ -40,6 +40,8 @@ python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK
 
 新专题 ID 应先用 `python3 scripts/id_alloc.py --root "$REPO"` 核对。未提供时沿用旧 merge 默认值，多个独立专题不可复用一组默认 ID。`--chunks` 和 `--atoms` 可指定非默认输入。`--subdeck chapter` 按章节分套，补交延用同一设置。`--style` 取 paper、classic、cornell、code 或 dark，未指定时优先采用历史主题，首次取全局默认。`--profile` 与 `--claims`、`--code-root`、`--code-map`、`--quote-source`、`--figure-map`、`--web-media-root` 传给卡检。默认检查配图并要求至少 1 条专题总结图（`image_scope=topic`，本地 `self` 或 AI `ai` 均可；缺图报 `topic_illustration_required`），其余按需并按 `--profile` 给比例告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`，旧专题兼容可用 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）与 `--allow-missing-image`。
 
+**页面配图（`page_live` 实拍 / `page_mock` 静态复刻）**：`prepare`/`publish` 会自动校验 `plan/pages.json`（存在即校验；带 `--code-root`/`--code-map` 的代码解读交付**必须**有 `plan/pages.json`，确实没有前端页面时写空清单加 `reason`）：清单里每个 `selected=true` 的页面必须在 `gen/figs/pages/_report.json` 有成功截图、图片/HTML 哈希与文件一致、报告来源与清单一致，并且至少被一张卡引用；卡片引用静态复刻却标成 `page_live`（或反之）、图注与来源类型不一致都会硬拦。审核简报 `review/brief.md` 的「配图来源」行新增 page_live / page_mock 计数与清单校验行（选中/命中/已挂卡），`交付说明.md` 也写明两类页面图张数；累计交付冻结媒体时原样保留来源标记。旧专题放宽显式加 `--allow-missing-page-shots`（缺图/缺报告降为告警，冒充类仍拦）。
+
 ## 逐条语义审核
 
 `review/merge.json` 记录格式问题、合并来源和冲突，`review/quality.json` 记录确定性卡检。默认只读 **`review/review-packet.json`** 做语义复核：顶层 `evidence` 对共享原文只存一份精简 chunk（`text`/`heading`/`rel`/`loc`），每条任务含 `point_id`、16 位 `fingerprint`、`evidence_ids`、精简 `candidate`（去掉 `kid`/`guid`/`generated_at`/`media_snapshot`/`chunk_id`/`chunks`，填空去掉派生的 `front`/`back` 以 `text`/`extra` 为准）、精简 `warnings` 以及有改动时的 `previous`。`review/tasks.json` 与指纹完整字段保持原格式供脚本与旧测试兼容，正常 Agent 复核不用同时打开。是否同一知识点、错误选项为什么错、提取的数字属于哪个对象等需要语义判断。脚本不调用在线模型。不要用统一的通过理由代替复核。

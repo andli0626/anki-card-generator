@@ -197,6 +197,19 @@ def merge(args, root, stage, old, chunks):
     for opt in ("claims", "code_root", "quote_source", "figure_map", "code_map", "web_media_root"):
         if getattr(args, opt):
             argv.extend(["--" + opt.replace('_', '-'), getattr(args, opt)])
+    # 页面清单：存在就校验（覆盖/哈希/来源/图注一致）；代码解读交付必须写 plan/pages.json
+    # （有前端页面就渲染静态复刻或实拍并挂卡；确实无前端页面就写空清单 + reason）
+    plan_path = root / "plan/pages.json"
+    is_code = bool(getattr(args, "code_root", None) or getattr(args, "code_map", None))
+    if plan_path.exists():
+        argv.extend(["--pages-plan", str(plan_path), "--page-report", str(root / "gen/figs/pages")])
+    elif is_code:
+        raise ValueError(
+            "代码解读交付缺少 plan/pages.json：先跑 `page_replica.py plan --root <工程> --out plan/pages.json` 侦察页面，"
+            "选核心页面后能运行就 page_shots.py 实拍、不能运行就 page_replica.py render 静态复刻并挂卡；"
+            "工程确实没有前端页面时写 pages=[] 并加顶层 reason 说明")
+    if getattr(args, "allow_missing_page_shots", False):
+        argv.append("--allow-missing-page-shots")
     if getattr(args, "require_all_images", False):
         argv.append("--require-all-images")
     if getattr(args, "ai_policy", None):
@@ -443,6 +456,13 @@ def review_brief_md(report, tasks, pending, changes, kp):
         lines.append("- 配图来源：ai %d（专题 %d / 普通卡 %d，配额 %d/专题），self %d，book %d，code %d，web %d" % (
             ai.get("total", 0), ai.get("topic", 0), ai.get("card", 0), ai.get("max_per_topic", 1),
             origins.get("self", 0), origins.get("book", 0), origins.get("code", 0), origins.get("web", 0)))
+        lines.append("- 页面图：page_live 实拍 %d 张，page_mock 静态复刻 %d 张（静态复刻非真机/非运行截图，图注以「页面复刻（静态）：」开头）" % (
+            origins.get("page_live", 0), origins.get("page_mock", 0)))
+        ps = report.get("page_shots") or {}
+        if ps.get("plan"):
+            lines.append("- 页面清单校验：选中 %d 页，报告命中 %d，已挂卡 %d%s" % (
+                ps.get("selected", 0), ps.get("ok", 0), ps.get("referenced", 0),
+                "（旧专题放宽 --allow-missing-page-shots）" if ps.get("relaxed") else ""))
     if changes["added"] or changes["updated"]:
         lines.append("- 新增 ID（前 30）：" + "、".join(changes["added"][:30]))
         lines.append("- 更新 ID（前 30）：" + "、".join(changes["updated"][:30]))
@@ -555,13 +575,16 @@ def run(args, root, stage):
     files.extend((p, root / p.relative_to(stage)) for p in (gen / "history").iterdir())
     write(out / "changes.json", changes)
     ai = report.get("ai_images") or {}
+    porig = report.get("image_origins") or {}
     (out / "交付说明.md").write_text(
         "# %s\n\n第 %d 次累计交付，共 %d 张。新增 %d 张，更新 %d 张，保留 %d 张。\n\n"
         "本次待处理 %d 条，详情见 ../review/待处理.md。请只导入 cards.apkg，TSV 仅供查阅。\n\n"
-        "本专题配图：AI %d/%d 张（仅专题总结图可用 AI），其余为原文图/本地绘制（0 AI 积分）。\n" %
+        "本专题配图：AI %d/%d 张（仅专题总结图可用 AI），其余为原文图/本地绘制（0 AI 积分）。\n"
+        "页面图：page_live 实拍 %d 张，page_mock 静态复刻 %d 张（静态复刻按源码绘制，非真机/非运行截图）。\n" %
         (cfg["deck"], ledger["generation"], len(approved), len(changes["added"]), len(changes["updated"]),
          len(changes["retained"]), len(pending),
-         ai.get("total", 0), ai.get("max_per_topic", 1)), encoding="utf-8")
+         ai.get("total", 0), ai.get("max_per_topic", 1),
+         porig.get("page_live", 0), porig.get("page_mock", 0)), encoding="utf-8")
     assets = {gen / path for c in cfg["cards"] for path in c.get("media_snapshot", {}).values()}
     for p in [*assets, gen / "cards.json", gen / "deck.json", *out.iterdir(), gen / "identity.json"]:
         files.append((p, root / p.relative_to(stage)))
@@ -616,6 +639,9 @@ def main(argv=None):
                         help="透传 check_cards --ai-policy：默认取 config.json illustration.ai_policy（topic-only）")
     parser.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                         help="旧专题兼容：把历史单卡 AI 图/超配额 AI 图从硬错误降为告警（新专题不要加）")
+    parser.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
+                        help="旧专题兼容：存在 plan/pages.json 但缺页面图/缺报告/图没被引用时降为告警；"
+                             "把静态复刻标成实拍等来源冒充仍拦")
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)

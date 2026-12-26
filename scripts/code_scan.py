@@ -476,6 +476,273 @@ def parse_sql(text, relp, entities):
                          "line": line_of(text, m.start())})
 
 
+def scan_pages(root, exclude=None, only=None):
+    """多端页面候选侦察（page_replica.py plan 的数据来源，只读）。
+
+    覆盖五端：Web/H5（Vue/React 页面）、微信小程序（WXML + app.json 路由）、
+    Android（res/layout/*.xml + 引用它的 Activity/Fragment + strings.xml）、
+    iOS（XIB/Storyboard + 所属 ViewController；以及可识别的 SwiftUI View）。
+    第三方库/示例/测试/构建产物目录不参与候选；结果只是启发式候选，需人工核对后再写进 pages.json。
+    返回 {"candidates": [...], "counts": {platform: n}}。
+    """
+    root = os.path.abspath(root)
+    only_tops = {x.strip("/").split("/")[0] for x in (only or []) if x and x.strip()}
+    vue_pages, react_pages, wxmls, layouts, xibs, boards, swift_files = [], [], [], [], [], [], []
+    java_like, appjsons, strings_xml, objc_files = [], [], [], []
+    for rp, fn in _page_walk(root, exclude):
+        if only_tops and rp.split("/")[0] not in only_tops:
+            continue
+        ext = os.path.splitext(fn)[1].lower()
+        low = rp.lower()
+        if ext == ".wxml":
+            wxmls.append(rp)
+        elif ext == ".vue":
+            vue_pages.append(rp)
+        elif ext in (".jsx", ".tsx") and _react_page_like(rp):
+            react_pages.append(rp)
+        elif ext == ".xib":
+            xibs.append(rp)
+        elif ext == ".storyboard":
+            boards.append(rp)
+        elif ext == ".swift":
+            swift_files.append(rp)
+        elif ext in (".m", ".mm"):
+            objc_files.append(rp)
+        elif ext == ".java" or ext == ".kt":
+            java_like.append(rp)
+        elif ext == ".xml" and ("/res/layout" in "/" + rp or low.startswith("res/layout")):
+            layouts.append(rp)
+        elif ext == ".xml" and ("/res/values" in "/" + rp) and fn == "strings.xml":
+            strings_xml.append(rp)
+        elif fn == "app.json":
+            appjsons.append(rp)
+
+    # 小程序 app.json：pages 列表 → 路由
+    mp_routes = {}
+    for aj in appjsons:
+        txt = _read_text_limited(os.path.join(root, aj))
+        for m in re.finditer(r"[\"'](pages/[^\"']+)[\"']", txt):
+            mp_routes.setdefault(m.group(1).split("/")[-1], "/" + m.group(1))
+    # Vue 路由：router 文件里 path ↔ import(...) 的后缀映射
+    vue_routes = _vue_route_map(root, exclude)
+    # Android：R.layout.<stem> → 引用它的 Activity/Fragment
+    layout_users = {}
+    stem_re = re.compile(r"R\.layout\.(\w+)")
+    for jf in java_like:
+        txt = _read_text_limited(os.path.join(root, jf))
+        if "R.layout." not in txt:
+            continue
+        for m in stem_re.finditer(txt):
+            layout_users.setdefault(m.group(1), []).append(jf)
+    # iOS：ViewController 文件与 SwiftUI View
+    vc_by_stem = {}
+    for f in swift_files + objc_files:
+        vc_by_stem.setdefault(os.path.splitext(os.path.basename(f))[0], []).append(f)
+    swiftui = []
+    for f in swift_files:
+        txt = _read_text_limited(os.path.join(root, f))
+        m = re.search(r"struct\s+(\w+)\s*:\s*(?:some\s+)?View\b", txt) or re.search(r"var\s+body\s*:\s*some\s+View", txt)
+        if m and not re.search(r"\bPreviewProvider\b", txt[:200]):
+            swiftui.append((f, m.group(1) if m.lastindex else os.path.splitext(os.path.basename(f))[0]))
+
+    cands = []
+
+    def add(platform, page_file, kind, related=None, title="", route="", score=0):
+        cands.append({"platform": platform, "page_file": page_file, "kind": kind,
+                      "related_files": [r for r in dict.fromkeys(related or []) if r and r != page_file],
+                      "title": title or os.path.splitext(os.path.basename(page_file))[0],
+                      "route": route or "",
+                      "score": int(score) + _page_score(platform, page_file)})
+
+    for rp in vue_pages + react_pages:
+        kind = _vue_page_kind(rp)
+        if not kind:
+            continue
+        platform = "h5" if kind == "h5" else "web"
+        route = ""
+        for suf, rt in vue_routes.items():
+            if rp.endswith(suf):
+                route = rt
+                break
+        if not route:
+            m = re.search(r"/pages/(.+?)(?:\.[a-z0-9]+)?$", rp)
+            if m and kind == "h5":
+                route = "/" + m.group(1)
+        add(platform, rp, "react" if rp.endswith((".jsx", ".tsx")) else "vue",
+            title=_vue_title(rp), route=route)
+
+    for rp in wxmls:
+        if any(seg.lower() in ("components", "component", "custom-tab-bar", "template", "templates")
+               for seg in rp.split("/")[:-1]):
+            continue
+        stem = os.path.splitext(rp)[0]
+        related = [stem + e for e in (".js", ".json", ".wxss") if os.path.isfile(os.path.join(root, stem + e))]
+        parent = rp.split("/")[-2] if "/" in rp else ""
+        add("miniprogram", rp, "wxml", related=related, title=parent or "index",
+            route=mp_routes.get(parent, ""))
+
+    for rp in layouts:
+        stem = os.path.splitext(os.path.basename(rp))[0]
+        related = list(layout_users.get(stem, []))[:3]
+        prefix = rp.split("/res/layout")[0]
+        sxml = [s for s in strings_xml if s.startswith(prefix + "/res/values")][:1]
+        related += sxml
+        route = os.path.splitext(os.path.basename(related[0]))[0] if layout_users.get(stem) else ""
+        add("android", rp, "android-layout", related=related, title=stem, route=route)
+
+    for rp in xibs + boards:
+        stem = os.path.splitext(os.path.basename(rp))[0]
+        related = sorted(vc_by_stem.get(stem, []), key=lambda f: (-_common_prefix_len(f, rp), f))[:2]
+        if not related:
+            txt = _read_text_limited(os.path.join(root, rp))
+            for m in re.finditer(r"customClass=\"(\w+)\"", txt):
+                related += vc_by_stem.get(m.group(1), [])[:1]
+        title = stem if not stem.endswith("ViewController") else stem[:-len("ViewController")] + "ViewController"
+        add("ios", rp, "ios-xib" if rp.endswith(".xib") else "ios-storyboard",
+            related=related[:3], title=title, route=(related[0].split("/")[-1].rsplit(".", 1)[0] if related else ""))
+
+    for rp, name in swiftui:
+        # 已有 XIB/Storyboard 同名 VC 的不重复算
+        if rp in sum((vc_by_stem.get(os.path.splitext(os.path.basename(x))[0], []) for x in xibs + boards), []):
+            continue
+        add("ios", rp, "swiftui", title=name, route=name, score=-5)
+
+    cands.sort(key=lambda c: (c["platform"], -c["score"], c["page_file"]))
+    counts = {}
+    for c in cands:
+        counts[c["platform"]] = counts.get(c["platform"], 0) + 1
+    return {"candidates": cands, "counts": counts}
+
+
+PAGE_SKIP_DIRS = SKIP_DIRS | {
+    "Pods", "Carthage", "DerivedData", "miniprogram_npm", "bower_components",
+    "third_party", "thirdparty", "ThirdParty", "__tests__", "__mocks__", "mocks",
+    "WeexFramework", "fastclick",
+}
+# 示例/演示目录只在靠顶层时排除（避免误伤 src/main/java/com/xxx/demo 这类包路径）
+PAGE_TOP_SKIP = {"example", "examples", "Example", "Examples", "sample", "samples", "Sample", "Samples",
+                 "demo", "demos", "Demo", "Demos"}
+PAGE_SKIP_SEG_RE = re.compile(r"(^|/)(third[-_]?party|external|vendor/bundle)(/|$)", re.I)
+VUE_IMPORT_ROUTE_RE = re.compile(
+    r"path\s*:\s*[\"']([^\"']+)[\"'][^{}]*?component\s*:\s*\(?\)?\s*=>\s*import\(\s*[\"']([^\"']+)[\"']")
+
+
+def _page_walk(root, exclude=None):
+    extra = {x.strip("/") for x in (exclude or []) if x and x.strip()}
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = rel(dirpath, root)
+        depth = 0 if rel_dir == "." else rel_dir.count("/") + 1
+        keep = []
+        for d in dirnames:
+            if d.startswith(".") or d in PAGE_SKIP_DIRS or d in extra:
+                continue
+            if d in PAGE_TOP_SKIP and depth <= 1:
+                continue
+            if PAGE_SKIP_SEG_RE.search((rel_dir if rel_dir != "." else "") + "/" + d):
+                continue
+            keep.append(d)
+        dirnames[:] = sorted(keep)
+        for fn in sorted(filenames):
+            yield (fn if rel_dir == "." else rel_dir + "/" + fn), fn
+
+
+def _react_page_like(rp):
+    low = rp.lower()
+    if low.endswith((".test.jsx", ".test.tsx", ".spec.jsx", ".spec.tsx", ".d.ts")):
+        return False
+    return _vue_page_kind(rp) is not None
+
+
+VUE_SKIP_SEGMENTS = {"components", "component", "libs", "lib", "plugins", "element-ui", "assets",
+                     "static", "vendor", "common", "utils", "utils", "mixins", "directives", "webapp",
+                     "customize", "partials", "layout-components"}
+VUE_PAGE_SEGMENTS = {"views", "view", "pages", "page", "screens", "screen"}
+
+
+def _vue_page_kind(rp):
+    """判断一个 .vue/.jsx/.tsx 是不是页面：必须落在 pages/views/screens 目录下，且不在组件/第三方/静态目录里。
+
+    返回 'h5'（uni-app 等 pages 结构）、'web'（views 结构）或 None（不是页面候选）。
+    """
+    segs = [s.lower() for s in rp.split("/")[:-1]]
+    if any(s in VUE_SKIP_SEGMENTS for s in segs):
+        return None
+    if not any(s in VUE_PAGE_SEGMENTS for s in segs):
+        return None
+    low = rp.lower()
+    if "pages" in segs and "views" not in segs:
+        return "h5"
+    if "/h5" in low or low.startswith("h5/"):
+        return "h5"
+    return "web"
+
+
+def _vue_title(rp):
+    parts = rp.split("/")
+    stem = os.path.splitext(parts[-1])[0]
+    par = parts[-2] if len(parts) >= 2 else ""
+    if stem.lower() not in ("index", "main"):
+        return stem
+    if par.lower() in ("pages", "views", "page", "view"):
+        for seg in reversed(parts[:-2]):
+            if seg.lower() not in ("src", "pages", "views", "page", "view"):
+                return seg
+    return par or stem
+
+
+def _read_text_limited(path, limit=512 * 1024):
+    try:
+        with open(path, "rb") as f:
+            return f.read(limit).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _common_prefix_len(a, b):
+    n = 0
+    for x, y in zip(a.split("/"), b.split("/")):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _vue_route_map(root, exclude=None):
+    """从 router 文件里抽 path ↔ 组件 import 的对应关系，key 为组件路径后缀（去 @/ 前缀与扩展名）。"""
+    out = {}
+    for rp, fn in _page_walk(root, exclude):
+        low = rp.lower()
+        if "router" not in low or os.path.splitext(fn)[1].lower() not in (".js", ".ts"):
+            continue
+        txt = _read_text_limited(os.path.join(root, rp), 256 * 1024)
+        for m in VUE_IMPORT_ROUTE_RE.finditer(txt):
+            path, imp = m.group(1), m.group(2)
+            key = re.sub(r"^@/", "", imp.split("?")[0])
+            key = re.sub(r"\.(vue|jsx?|tsx?)$", "", key)
+            if key:
+                out.setdefault(key, path)
+    return out
+
+
+def _page_score(platform, rp):
+    low = rp.lower()
+    base = os.path.splitext(os.path.basename(rp))[0].lower()
+    score = 0
+    if base in ("index", "home", "main", "welcome"):
+        score += 30
+    if base in ("login", "mine", "personal", "user", "center", "profile"):
+        score += 20
+    if any(h in low for h in ("welcome", "home", "login", "main", "mine", "personal", "index")):
+        score += 10
+    if "历史记录" in rp or "备份" in rp or "backup" in low:
+        score -= 25
+    if "/branch/" in low or low.startswith("branch/"):
+        score -= 20
+    if "launchscreen" in base:
+        score -= 60
+    return score - rp.count("/")
+
+
 def parse_frontend(text, relp, pages, routes):
     if relp.endswith(".vue") or relp.endswith(".wxml"):
         pages.append({"file": relp})
@@ -968,6 +1235,11 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
             seen_state.add(key)
             uniq_state.append(h)
 
+    try:
+        page_scan = scan_pages(root, only=only)
+    except Exception:  # noqa: BLE001 —— 页面候选只是辅助线索，不能拖垮主导航扫描
+        page_scan = {"candidates": [], "counts": {}}
+
     return {
         "root": root, "theme": theme,
         "scanned_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -990,6 +1262,8 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
         "mapper_xml": mapper_xml[:200],
         "docs": sorted(docs)[:200],
         "deck_plan": suggestion,
+        "page_candidates": page_scan["candidates"][:200],
+        "page_candidate_counts": page_scan["counts"],
         "heuristic": True,
         "note": "正则/约定式扫描结果，接口路径、表名、继承实现关系需结合源码复核；未做编译级解析。",
     }

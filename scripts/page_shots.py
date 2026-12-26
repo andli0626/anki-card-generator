@@ -33,6 +33,7 @@ spec（list 或 {"base": ..., "shots": [...]}）：
 }
 """
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -91,6 +92,14 @@ def compress(src, dst, fmt, quality, max_width):
     return im.size, os.path.getsize(dst)
 
 
+def live_caption(shot):
+    """实拍图注统一以「页面实拍：」开头（page_live 只认这个前缀，避免和静态复刻混淆）。"""
+    cap = str(shot.get("caption") or "").strip()
+    if cap and not cap.startswith("页面实拍："):
+        return "页面实拍：" + cap
+    return cap
+
+
 def capture(page, name, role, shot, out_dir, ext, raw_dir, fmt, quality, max_width):
     """截一张并落盘压缩，返回报告条目。"""
     raw = os.path.join(raw_dir, name + ".png")
@@ -99,7 +108,9 @@ def capture(page, name, role, shot, out_dir, ext, raw_dir, fmt, quality, max_wid
     size, kb = compress(raw, final, fmt, quality, max_width)
     route = page.evaluate("() => (typeof S !== 'undefined' ? S.route : '')")
     item = {"name": name, "route": route, "role": role, "file": os.path.relpath(final, out_dir),
-            "size": list(size), "kb": round(kb / 1024, 1), "caption": shot.get("caption", ""), "raw": raw}
+            "size": list(size), "kb": round(kb / 1024, 1), "caption": live_caption(shot), "raw": raw,
+            "capture_kind": "page_live", "status": "ok",
+            "png_sha256": hashlib.sha256(open(final, "rb").read()).hexdigest()}
     print("  %-18s route=%-16s %sx%s  %sKB" % (name, route, size[0], size[1], item["kb"]))
     if shot.get("expect_route") is not None and route != shot["expect_route"]:
         print("  ! %s 期望停在 %s，实际 %s（多半被权限回落或 go 未生效）"
@@ -156,8 +167,17 @@ def run(args):
     fmt = args.format
     ext = ".jpg" if fmt == "jpeg" else ".png"
 
-    report = {"html": args.html, "spec": args.spec, "viewport": [args.width, args.height],
-              "browser": exe, "generated_at": time.strftime("%Y-%m-%d %H:%M"), "shots": []}
+    html_sha = ""
+    try:
+        html_sha = hashlib.sha256(open(args.html, "rb").read()).hexdigest()
+    except OSError:
+        pass
+    report = {"schema": "page_report/v2", "generator": "page_shots.py", "capture_kind": "page_live",
+              "html": args.html, "spec": args.spec, "viewport": [args.width, args.height],
+              "browser": exe, "generated_at": time.strftime("%Y-%m-%d %H:%M"),
+              "html_sha256": html_sha,
+              "sources": [{"file": args.html, "sha256": html_sha}] if html_sha else [],
+              "status": "ok", "shots": []}
     raw_dir = os.path.join(out_dir, "_raw")
     os.makedirs(raw_dir, exist_ok=True)
 
@@ -264,12 +284,18 @@ def run(args):
                     continue
                 c = data["cards"][n - 1]
                 c["image"] = rel
-                c["image_caption"] = shot.get("caption") or c.get("image_caption") or shot["name"]
+                c["image_caption"] = live_caption(shot) or c.get("image_caption") or shot["name"]
+                c["image_origin"] = "page_live"
+                c["image_scope"] = "card"
                 attached.append((n, c.get("front", "")[:20], rel))
-        json.dump(data, open(cards_path, "w"), ensure_ascii=False, indent=1)
+        tmp_cards = cards_path + ".tmp"
+        with open(tmp_cards, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp_cards, cards_path)
 
     json.dump(report, open(os.path.join(out_dir, "_report.json"), "w"), ensure_ascii=False, indent=1)
-    lines = ["# 页面截图报告", "",
+    lines = ["# 页面截图报告（page_live 实拍）", "",
+             "- 类型：**page_live 运行实拍**（真实运行页面截图；图注以「页面实拍：」开头）",
              "- html：`%s`" % args.html, "- 视口：%dx%d dpr=%s" % (args.width, args.height, args.dpr),
              "- 浏览器：`%s`" % exe, "- 生成：%s" % report["generated_at"], "",
              "| 截图 | 落点路由 | 角色 | 尺寸 | 体积 | 图注 |", "|---|---|---|---|---|---|"]

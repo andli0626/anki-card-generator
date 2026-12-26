@@ -203,6 +203,15 @@ atoms 写法：
 
 有可运行界面的工程（单文件原型、H5、小程序、鸿蒙/客户端），**默认配页面截图**：只讲代码不给样子，接手的人得自己跑起来才能对上「他说的那个页面」。截图不是装饰，是证据链的一半：图回答「长什么样」，`file:line` 回答「怎么做的」，两者必须成对出现。
 
+**两条截图路径，先判能不能跑，再选路径**（页面跑不起来也**不再**只画结构图了事）：
+
+| 路径 | 适用 | image_origin | 图注前缀 | 脚本 |
+|---|---|---|---|---|
+| 运行实拍 | 页面能在本机真实启动 | `page_live` | `页面实拍：` | `page_shots.py` |
+| 静态复刻 | 缺私服依赖 / 后端 / 设备宿主，跑不起来 | `page_mock` | `页面复刻（静态）：` | `page_replica.py` |
+
+结构图/流程图继续用于架构、调用链、时序，**不替代页面外观**。
+
 **拍摄用脚本，不手写 Playwright**：
 
 ```bash
@@ -249,19 +258,40 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 
 规模与配图：页面 12–18 张（核心链路 + 有状态差异的页），单卡不超 2 图；配图口径：每次专题至少 1 条笔记带 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出；显式 `--provider ai` 才用 AI 生成 1 张/专题）；其余按需且禁止单卡 AI，不是每张卡都有图。关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制。
 
-**跑不起来的工程，不要硬拍截图**。以下四种情况先判定「能不能起服务」，别把时间花在 `npm install` 上：
+**跑不起来的工程：不走实拍，改走静态复刻（page_mock），别硬拍也别退回结构图**。先判定「能不能起服务」，别把时间花在 `npm install` 上：
 
 | 症状 | 判定 | 处理 |
 |---|---|---|
-| `vue.config.js` 里 `require('./build')` 但仓库无 `build/` | 构建链缺件 | 判断为不可跑，只讲调用链 |
-| 配置全在 `node_modules/<cli 包>` 里、仓库无 `node_modules` | 需私服装依赖 | 可跑但成本高，需用户明确授权再装 |
-| `devServerProxy` 指向 `localhost:8070`、`180.101.x.x:8080` | 后端不在本机 | 起了也是全 401/404 |
-| 需要 APP 容器（`ejs.os.ejs` 为真才出内容） | 无宿主 | H5 端只会看到降级占位 |
+| `vue.config.js` 里 `require('./build')` 但仓库无 `build/` | 构建链缺件 | 不可跑 → 静态复刻 |
+| 配置全在 `node_modules/<cli 包>` 里、仓库无 `node_modules` | 需私服装依赖 | 不装依赖 → 静态复刻（用户明确授权再试实拍） |
+| `devServerProxy` 指向 `localhost:8070`、`180.101.x.x:8080` | 后端不在本机 | 不启后端 → 静态复刻 |
+| 需要 APP 容器（`ejs.os.ejs` 为真才出内容） | 无宿主 | 静态复刻 |
+| Android layout / iOS XIB、Storyboard 需要原生宿主 | 无设备宿主 | 静态复刻 |
 
-这时改用**结构图/流程图**承担「图回答长什么样」的角色，替代关系写进交付物：结构图回答「它由哪几层组成、走哪条链」，`file:line` 回答「怎么写的」。并在 `使用说明.md` 的「已知限制」里明写一句「N 张图均为结构与流程自绘，不含真实运行截图」+ 原因（缺 `node_modules` / 后端在 localhost），别让读者以为是漏拍。
+**固定动作（五步，顺序别跳）：侦察页面 → 填 `plan/pages.json` → 能跑实拍 / 不能跑静态复刻 → 看总览图逐张核对 → 再写页面卡**。
 
-容器类工程的图，优先选这五张（一套 8 章 / 130 张卡的量级刚好）：
-架构分层（谁调谁）、启动装配（入口几条分支）、协议/契约（宿主与页面的约定）、加密或鉴权链路（一条数据从进入到落地）、卡片/页面全景（在册 vs 历史、启用 vs 废弃）。
+```bash
+# 1) 侦察多端页面候选（code_scan 结果里的 page_candidates 也可直接看）
+python3 "$SKILL_DIR/scripts/page_replica.py" plan --root "<工程根>" --out plan/pages.json
+# 2) 按源码补全 plan/pages.json 的 selected / sources / blocks / sample_texts / caption / cards 后渲染并挂卡
+python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
+  --out gen/figs/pages --attach gen/cards.json --image-prefix figs/pages/
+```
+
+`plan` 每端预选得分最高的一页（`selected=true`），其余标 `selected=false` 写原因；人工挑核心业务链页面后改 `selected`。选页口径：**每端至少一页，主链路有状态差异的页补一张状态图**（如同一 H5 页「有数据 / 空态」各一张），不追求逐页覆盖。每页在清单里填：`platform`（web/h5/miniprogram/android/ios）、`viewport`、`sources`（源码文件 + 行号区间）、声明式 `blocks`（navbar/tabs/search/filters/cards/list/grid/form/buttons/profile/empty/tabbar/html 片段等）、`sample_texts`（示例数据）、`caption`、`cards`（挂卡卡号）。
+
+静态复刻的硬约束（违反即硬错误，不产图、不写回卡片）：
+
+- **自包含离线**：HTML 内联 CSS、系统字体；禁止 `<script>`、CDN、外链字体、远程图片、`@import`、iframe；截图时浏览器层阻断 HTTP(S)（Playwright 路由拦截，无 Playwright 时 Chrome CLI 用死端口代理 + DNS 黑洞）。
+- **源码证据**：每页必须填存在的源码文件与行号；渲染出的可见文案必须能在这些行区间里找到。确需示例数据（脱敏号码、示例企业名）只能写进 `sample_texts`，报告单独列出，不能夹带自编业务规则或结论。
+- **身份标记**：图顶部固定标识条「页面静态复刻（非真机）· 依据源码绘制」（不覆盖页面内容）；图注、HTML、报告三处一致。`image_origin=page_mock` 只认「页面复刻（静态）：」图注，**严禁出现「实拍 / 真机截图 / 运行截图 / 真机」**。
+- **可复核产物**：`figs/pages/*.png` + 同名 `.html`、`_report.json`、`_report.md`、`_contact-sheet.jpg`；报告记录平台、视口、来源文件与行号、源码哈希、图片哈希、`capture_kind=page_mock`、示例文案、挂卡卡号。
+- **失败即停**：空白页、文件缺失、文案对不上源码、截图失败都报错退出，不留下半成品；先看 `_contact-sheet.jpg` 再逐张 Read 原图核对（没截错页、文字不溢出、元素不重叠、没有把未证实状态画进去）。
+- **检查闭环**：`check_cards.py` 在存在 `plan/pages.json` 时校验选中页缺图、图不存在、报告哈希不符、图没被卡片引用、来源与清单不一致、把静态复刻标成实拍；旧专题放宽加 `--allow-missing-page-shots`。代码解读交付（带 `--code-root/--code-map`）缺 `plan/pages.json` 会被 `delivery.py` 拒绝；确实没有前端页面的工程写空清单并加顶层 `reason`。
+
+实拍路径同样统一口径：`page_shots.py` 报告写 `capture_kind=page_live`、图注自动补「页面实拍：」前缀、挂卡写 `image_origin=page_live`。容器/架构类图仍优先选这五张：架构分层（谁调谁）、启动装配（入口几条分支）、协议/契约（宿主与页面的约定）、加密或鉴权链路（一条数据从进入到落地）、卡片/页面全景（在册 vs 历史、启用 vs 废弃）。
+
+确实存在无法静态复刻的外观（相机/相册纹理、真实地图、第三方 WebView 内容）时，在 `使用说明.md` 的「已知限制」写明「N 张图为页面静态复刻（非真机），M 张为运行实拍」+ 原因，别让读者以为是漏拍。
 
 ## D3 拆套与子牌组（建议 + 用户确认，不自动改结构）
 
@@ -416,11 +446,11 @@ python3 "$SKILL_DIR/scripts/deck_align.py" --cards "$OUT/gen/cards.json" --deck 
 
 ## D7 交付与后续维护
 
-交付物：`<牌组>.apkg`、`卡片总表*.html`、`解读笔记/`、`figs/`（含 `figs/pages/` 页面实拍）、`gen/code-map.*`、`plan/`（含 `pages.json` 截图 spec）、`使用说明.md`。
+交付物：`<牌组>.apkg`、`卡片总表*.html`、`解读笔记/`、`figs/`（含 `figs/pages/` 页面图：实拍 `page_live` 或静态复刻 `page_mock`，按报告 `capture_kind` 区分）、`gen/code-map.*`、`plan/`（含页面清单 `pages.json` 与实拍 spec）、`使用说明.md`。
 
 `使用说明.md` 至少写清：牌组结构与子牌组对应模块、内容口径（哪些是代码事实/哪些待确认）、建议学习顺序、
 **六段生命周期里哪些章节已经写过、哪些仍是待补**、代码更新后的维护命令（重新 `code_scan` 对比、改解读笔记、增量补 atoms、同 deck+front 更新卡片），
-以及**截图怎么复现**（`plan/pages.json` 的基线路由与各页前置状态、`page_shots.py` 一条命令）、**追加章节走 `append_chapter.py`**、**导入前 `deck_align.py` 对账**。
+以及**截图怎么复现**（实拍：`plan/pages.json` 的基线路由与各页前置状态 + `page_shots.py` 一条命令；静态复刻：同一份页面清单的 `sources`/`blocks` + `page_replica.py render` 一条命令，并注明哪些图是 `page_mock` 非真机）、**追加章节走 `append_chapter.py`**、**导入前 `deck_align.py` 对账**。
 
 目录结构、环境、构建部署这类内容会随环境漂移，写卡时优先写「判断方法」而不是「此刻的端口号」；
 确需写具体值，标清「以 `application.yml:12` 为准，换环境要改」。

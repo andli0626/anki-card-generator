@@ -395,6 +395,8 @@ class OfflineScreenshotTests(unittest.TestCase):
         pw = manager.__enter__.return_value
         browser = pw.chromium.launch.return_value
         page = browser.new_page.return_value
+        page.locator.return_value.screenshot.side_effect = (
+            lambda path, **kw: Path(path).write_bytes(b"png" * 40))
         fake = SimpleNamespace(sync_playwright=lambda: manager, Error=RuntimeError)
         with mock.patch.dict(sys.modules, {"playwright.sync_api": fake}):
             dr._screenshot_local_html("/local/chrome", "/tmp/diagram.html", "/tmp/out.png", 800, 320, 1.5)
@@ -424,6 +426,7 @@ class OfflineScreenshotTests(unittest.TestCase):
         browser.close.assert_called_once_with()
 
     def test_missing_playwright_preserves_cli_with_temporary_profile(self):
+        import browser_shot
         profiles = []
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out.png"
@@ -438,7 +441,7 @@ class OfflineScreenshotTests(unittest.TestCase):
                 return mock.Mock(returncode=0, stderr="", stdout="")
 
             with mock.patch.dict(sys.modules, {"playwright.sync_api": None}), \
-                    mock.patch.object(dr.subprocess, "run", side_effect=screenshot) as run:
+                    mock.patch.object(browser_shot.subprocess, "run", side_effect=screenshot) as run:
                 dr._screenshot_local_html("/local/chrome", "/tmp/diagram.html", output, 800, 320, 1)
             self.assertTrue(output.is_file())
             run.assert_called_once()

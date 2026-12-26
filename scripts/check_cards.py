@@ -9,6 +9,7 @@
 """
 
 import argparse
+import hashlib
 from pathlib import Path
 import card_format as cf
 import card_quality as quality
@@ -22,8 +23,233 @@ from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 LAYERS = {"source", "read", "mine"}
-IMAGE_ORIGINS = {"book", "self", "code", "web", "ai"}
+IMAGE_ORIGINS = {"book", "self", "code", "web", "ai", "page_live", "page_mock"}
 IMAGE_SCOPES = {"card", "topic"}
+# 页面配图两类来源（集中口径，别处一律引用这里）：
+#   page_live = 页面在本机真实运行后截的图（page_shots.py），图注必须以「页面实拍：」开头；
+#   page_mock = 页面跑不起来时按源码证据绘制的静态复刻（page_replica.py），图注必须以「页面复刻（静态）：」开头，
+#               且图注里不得出现「实拍/真机截图/运行截图/真机」等字样冒充真实运行截图。
+PAGE_LIVE_PREFIX = "页面实拍："
+PAGE_MOCK_PREFIX = "页面复刻（静态）："
+PAGE_MOCK_FORBIDDEN = ("实拍", "真机截图", "运行截图", "真机")
+PAGE_ORIGINS = {"page_live", "page_mock"}
+
+
+def page_origin_caption_problem(origin, caption):
+    """页面配图的图注与来源类型一致性检查；返回问题描述（None=通过）。"""
+    cap = str(caption or "")
+    if origin == "page_live":
+        if not cap.startswith(PAGE_LIVE_PREFIX):
+            return ("image_origin=page_live（运行实拍）的图注必须以「%s」开头，当前：%s"
+                    % (PAGE_LIVE_PREFIX, cap[:40] or "空"))
+    elif origin == "page_mock":
+        if not cap.startswith(PAGE_MOCK_PREFIX):
+            return ("image_origin=page_mock（静态复刻）的图注必须以「%s」开头，当前：%s"
+                    % (PAGE_MOCK_PREFIX, cap[:40] or "空"))
+        for w in PAGE_MOCK_FORBIDDEN:
+            if w in cap:
+                return ("静态复刻图注不得出现「%s」：静态复刻不是真机/真实运行截图，标成实拍会误导读者（%s）"
+                        % (w, cap[:40]))
+    return None
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1048576), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _find_page_report(cards, cards_dir, args):
+    """定位页面截图报告 _report.json：显式 --page-report 优先，其次卡片图片所在目录，再看 gen/figs/pages。"""
+    explicit = getattr(args, "page_report", None)
+    if explicit:
+        p = os.path.abspath(os.path.expanduser(explicit))
+        cand = os.path.join(p, "_report.json") if os.path.isdir(p) else p
+        return cand if os.path.isfile(cand) else None
+    cands = []
+    for c in cards:
+        if c.get("image_origin") in PAGE_ORIGINS and c.get("image"):
+            img = c["image"]
+            if not os.path.isabs(img):
+                for base in (cards_dir, os.path.dirname(cards_dir)):
+                    cands.append(os.path.join(os.path.dirname(os.path.join(base, img)), "_report.json"))
+    cands += [os.path.join(cards_dir, "figs", "pages", "_report.json"),
+              os.path.join(os.path.dirname(cards_dir), "figs", "pages", "_report.json")]
+    for cand in cands:
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _norm_line_spec(spec):
+    """'94' 与 '94-94' 视为同一区间（page_replica 报告会把单行规整成 a-b）。"""
+    m = re.match(r"^\s*(\d+)\s*(?:[-–~]\s*(\d+))?\s*$", str(spec or ""))
+    if not m:
+        return str(spec or "").strip()
+    return "%d-%d" % (int(m.group(1)), int(m.group(2) or m.group(1)))
+
+
+def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None):
+    """页面清单 plan/pages.json 与页面截图报告的一致性校验（page_live / page_mock 防混）。
+
+    存在 plan/pages.json 时检查：
+      - 选中页面缺图 / 图片不存在 / 报告哈希不符 / 卡片没引用 / 卡片引用的图不属于清单里的选中页；
+      - 把静态复刻标成实拍（来源与报告类型冲突）、图注与来源类型不一致；
+      - 页面卡关联的源码文件不存在、报告来源与清单不一致、源码复刻后又被改过（告警）。
+    旧专题放宽可显式加 --allow-missing-page-shots（上述缺失类降为告警，冒充类仍拦）。
+    """
+    relaxed = bool(getattr(args, "allow_missing_page_shots", False))
+    stats = {"plan": None, "report": None, "selected": 0, "ok": 0, "referenced": 0,
+             "by_origin": {"page_live": 0, "page_mock": 0}, "missing": [], "unreferenced": [],
+             "relaxed": relaxed}
+    for c in cards:
+        if c.get("image") and c.get("image_origin") in PAGE_ORIGINS:
+            stats["by_origin"][c["image_origin"]] += 1
+
+    def missing(code, card, msg):
+        (warn if relaxed else bad)(code, card, msg + ("（旧专题兼容 --allow-missing-page-shots，已降为告警）" if relaxed else ""))
+
+    plan_path, explicit = None, bool(getattr(args, "pages_plan", None))
+    if explicit:
+        plan_path = os.path.abspath(os.path.expanduser(args.pages_plan))
+    else:
+        for cand in (os.path.join(cards_dir, "plan", "pages.json"),
+                     os.path.join(os.path.dirname(cards_dir), "plan", "pages.json")):
+            if os.path.isfile(cand):
+                plan_path = cand
+                break
+    if not plan_path:
+        return stats
+    stats["plan"] = plan_path
+    if not os.path.isfile(plan_path):
+        bad("page_plan_missing", "-", "页面清单不存在：%s" % plan_path)
+        return stats
+    try:
+        plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
+    except ValueError as e:
+        bad("page_plan_invalid", "-", "页面清单不是合法 JSON：%s（%s）" % (plan_path, e))
+        return stats
+    pages = [p for p in (plan.get("pages") or []) if isinstance(p, dict)]
+    selected = [p for p in pages if p.get("selected")]
+    stats["selected"] = len(selected)
+    root = None
+    if plan.get("root"):
+        rp = Path(os.path.expanduser(str(plan["root"])))
+        root = rp if rp.is_absolute() else (Path(plan_path).parent / rp)
+        root = Path(os.path.normpath(str(root)))
+    if root is None and code_root:
+        root = Path(code_root)
+    if not selected:
+        if not (plan.get("reason") or plan.get("empty_reason")):
+            bad("page_plan_empty_no_reason", "-",
+                "页面清单没有 selected 页面，也没写 reason：代码工程确实没有前端页面时，写空清单并在顶层 reason 说明")
+        return stats
+
+    report_path = _find_page_report(cards, cards_dir, args)
+    if not report_path:
+        missing("page_report_missing", "-",
+                "找不到页面复刻/实拍报告 _report.json（应有 <gen>/figs/pages/_report.json）："
+                "选中页面须先跑 page_replica.py render（静态复刻）或 page_shots.py（实拍）")
+        return stats
+    stats["report"] = report_path
+    report_dir = os.path.dirname(report_path)
+    try:
+        rep = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    except ValueError as e:
+        bad("page_report_invalid", "-", "页面报告不是合法 JSON：%s（%s）" % (report_path, e))
+        return stats
+    if rep.get("capture_kind") not in PAGE_ORIGINS:
+        bad("page_report_invalid", "-",
+            "页面报告缺 capture_kind（应为 page_live / page_mock）：%s" % report_path)
+    rep_shots = [s for s in (rep.get("shots") or []) if isinstance(s, dict) and s.get("status", "ok") == "ok"]
+    shot_by_name = {s.get("name"): s for s in rep_shots}
+    selected_names = {p.get("name") for p in selected}
+    shot_by_file = {os.path.basename(s.get("file") or ""): s for s in rep_shots if s.get("name") in selected_names}
+
+    for p in selected:
+        name = p.get("name") or "?"
+        want_kind = p.get("capture_kind") or "page_mock"
+        plan_sources = [(str(s.get("file") or ""), _norm_line_spec(s.get("lines")))
+                        for s in (p.get("sources") or []) if isinstance(s, dict)]
+        if not plan_sources:
+            bad("page_source_missing", name, "页面清单里选中页 %s 没写 sources（源码文件与行号）" % name)
+        for f, _ln in plan_sources:
+            if f and root and not (Path(root) / f).is_file() and not Path(f).is_file():
+                bad("page_source_missing", name, "页面卡关联的源码文件不存在：%s（root=%s）" % (f, root))
+        shot = shot_by_name.get(name)
+        if not shot:
+            missing("page_shot_missing", name,
+                    "选中页面 %s 在报告 %s 里没有成功截图（跑 page_replica.py render 或 page_shots.py）" % (name, report_path))
+            stats["missing"].append(name)
+            continue
+        stats["ok"] += 1
+        if shot.get("capture_kind") != want_kind:
+            bad("page_kind_mismatch", name,
+                "页面 %s 清单要求 capture_kind=%s，报告记录的是 %s：静态复刻与实拍不能互冒"
+                % (name, want_kind, shot.get("capture_kind")))
+        fname = shot.get("file") or ""
+        img = os.path.join(report_dir, fname)
+        if not fname or not os.path.isfile(img):
+            missing("page_shot_file_missing", name, "选中页面 %s 的图片文件不存在：%s" % (name, img))
+            continue
+        h = shot.get("png_sha256") or shot.get("file_sha256")
+        if not h:
+            missing("page_hash_missing", name, "报告缺图片哈希（png_sha256）：%s" % name)
+        elif h != _sha256_file(img):
+            missing("page_hash_mismatch", name,
+                    "图片哈希与报告不符（图被改过或换过）：%s；请重跑 page_replica.py render" % img)
+        if want_kind == "page_mock":
+            if not shot.get("html"):
+                missing("page_html_missing", name, "静态复刻报告缺同名 HTML：%s" % name)
+            else:
+                html = os.path.join(report_dir, shot["html"])
+                if not os.path.isfile(html):
+                    missing("page_html_missing", name, "静态复刻的 HTML 不存在：%s" % html)
+                elif shot.get("html_sha256") and shot["html_sha256"] != _sha256_file(html):
+                    missing("page_html_hash_mismatch", name, "复刻 HTML 哈希与报告不符：%s" % html)
+            if (shot.get("label_bar") or rep.get("label_bar")) and shot.get("label_bar") != rep.get("label_bar") \
+                    and shot.get("label_bar"):
+                warn("page_label_mismatch", name, "报告里该页的标识条与报告头不一致：%s" % shot.get("label_bar"))
+        rep_sources = [(str(s.get("file") or ""), _norm_line_spec(s.get("lines")))
+                       for s in (shot.get("sources") or []) if isinstance(s, dict)]
+        if plan_sources and rep_sources and sorted(plan_sources) != sorted(rep_sources):
+            bad("page_source_mismatch", name,
+                "报告里的来源 %s 与清单 %s 不一致：清单改过或报告是旧的，请重跑 render"
+                % (rep_sources, plan_sources))
+        for s in shot.get("sources") or []:
+            f, h0 = s.get("file"), s.get("sha256")
+            if f and h0 and root:
+                fp = Path(f) if os.path.isabs(f) else Path(root) / f
+                if fp.is_file() and _sha256_file(str(fp)) != h0:
+                    warn("page_source_changed", name,
+                         "源码在复刻之后改过（sha256 变了）：%s；请重跑 page_replica.py render" % f)
+        users = [c for c in cards if c.get("image") and os.path.basename(str(c["image"])) == os.path.basename(fname)
+                 and c.get("image_origin") in PAGE_ORIGINS]
+        if not users:
+            missing("page_shot_unreferenced", name,
+                    "选中页面 %s 的图没有被任何卡片引用（应先渲染再挂卡 image=figs/pages/%s）" % (name, fname))
+            stats["unreferenced"].append(name)
+        else:
+            stats["referenced"] += 1
+
+    # 卡片侧的页面图：必须属于清单里的选中页面，且卡片标注的来源与报告记录的类型一致
+    for kid, c in enumerate(cards, 1):
+        origin = c.get("image_origin")
+        if origin not in PAGE_ORIGINS or not c.get("image"):
+            continue
+        base = os.path.basename(str(c["image"]))
+        shot = shot_by_file.get(base)
+        if not shot:
+            bad("page_image_not_in_plan", kid,
+                "卡片引用的图 %s 不属于页面清单里任何选中页面的报告截图（清单与报告对不上，或图挂错了页）" % base)
+            continue
+        if shot.get("capture_kind") != origin:
+            bad("page_origin_conflict", kid,
+                "卡片把 %s 标成 image_origin=%s，但报告记录的类型是 %s：静态复刻不得冒充实拍（反之亦然）"
+                % (base, origin, shot.get("capture_kind")))
+    return stats
 IMG_TAG_RE = re.compile(r"(?is)<img\b|!\[[^\]]*\]\(")
 QUOTE_MAX = 80
 EVAL_WORDS = ["我认为", "我觉得", "我看", "其实", "应该", "更好", "显然", "我判断"]
@@ -297,6 +523,14 @@ def check(argv=None, media_base=None):
                     help="每专题允许的 AI 图张数（默认取 config.json illustration.ai_max_per_topic=1）")
     ap.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                     help="旧专题兼容：把 AI 配图超配额/非专题 AI 图从硬错误降为告警（新专题不要加）")
+    ap.add_argument("--pages-plan", dest="pages_plan", default=None,
+                    help="plan/pages.json：校验页面配图（page_live/page_mock）与清单、报告一致；"
+                         "缺省自动在 cards 的 gen/plan 或专题根 plan/ 下查找，存在即校验")
+    ap.add_argument("--page-report", dest="page_report", default=None,
+                    help="页面截图报告 _report.json（或其所在目录）；缺省按卡片图片目录/ gen/figs/pages 自动查找")
+    ap.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
+                    help="旧专题兼容：页面清单存在但缺图/缺报告/图没被引用时降为告警；"
+                         "把静态复刻标成实拍等来源冒充仍拦")
     args = ap.parse_args(argv)
     illustration_policy = cf.illustration_policy()
     ai_policy = args.ai_policy or illustration_policy["ai_policy"]
@@ -604,6 +838,11 @@ def check(argv=None, media_base=None):
             if origin and origin not in IMAGE_ORIGINS:
                 warn("image_origin_invalid", kid,
                      "image_origin=%s 不在 %s" % (origin, "/".join(sorted(IMAGE_ORIGINS))))
+            elif origin == "page_live" or origin == "page_mock":
+                cap_now = str(c.get("image_caption") or "")
+                prob = page_origin_caption_problem(origin, cap_now)
+                if prob:
+                    bad("page_caption_mismatch", kid, prob)
             elif origin == "self" and c.get("image_scope") != "topic":
                 if not str(c.get("image_caption") or "").startswith("自绘"):
                     warn("image_origin_mismatch", kid,
@@ -627,7 +866,7 @@ def check(argv=None, media_base=None):
                          % (img, web_media_root))
             elif not origin:
                 warn("image_origin_missing", kid,
-                     "配图建议标 image_origin（ai/self/book/code/web），避免来源混淆")
+                         "配图建议标 image_origin（ai/self/book/code/web/page_live/page_mock），避免来源混淆")
             scope = c.get("image_scope")
             if scope and scope not in IMAGE_SCOPES:
                 warn("image_scope_invalid", kid,
@@ -940,6 +1179,10 @@ def check(argv=None, media_base=None):
     result["kpoints"] = kpoints
     result["layers"] = layer_counts
     result["claims"] = claims_result
+    # 页面配图（page_live / page_mock）：存在 plan/pages.json 时校验覆盖、哈希、来源与图注一致
+    result["page_shots"] = check_page_shots(
+        cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn, code_root=code_root)
+    result["ok"] = not problems
     # 配图比例：默认按需配图，按 profile 建议区间告警；只有显式 --require-all-images 才逐卡必配
     img_ratio = round(img_cards / max(1, len(cards)), 3)
     result["image"] = {"cards": img_cards, "total": len(cards), "ratio": img_ratio,
