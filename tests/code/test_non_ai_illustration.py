@@ -388,5 +388,62 @@ class ArchifyDiagramTests(unittest.TestCase):
         self.assertIn("恰好一张卡", str(cm.exception))
 
 
+class OfflineScreenshotTests(unittest.TestCase):
+    def test_playwright_uses_local_browser_and_blocks_network(self):
+        from types import SimpleNamespace
+        manager = mock.MagicMock()
+        pw = manager.__enter__.return_value
+        browser = pw.chromium.launch.return_value
+        page = browser.new_page.return_value
+        fake = SimpleNamespace(sync_playwright=lambda: manager, Error=RuntimeError)
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": fake}):
+            dr._screenshot_local_html("/local/chrome", "/tmp/diagram.html", "/tmp/out.png", 800, 320, 1.5)
+        pw.chromium.launch.assert_called_once_with(
+            executable_path="/local/chrome", headless=True, timeout=dr.CHROME_TIMEOUT * 1000)
+        browser.new_page.assert_called_once_with(
+            viewport={"width": 800, "height": 320}, device_scale_factor=1.5)
+        self.assertEqual([call.args[0] for call in page.route.call_args_list],
+                         ["http://**/*", "https://**/*"])
+        route = mock.Mock()
+        page.route.call_args_list[0].args[1](route)
+        route.abort.assert_called_once_with()
+        page.goto.assert_called_once_with(Path("/tmp/diagram.html").resolve().as_uri(), wait_until="load")
+        page.locator.assert_called_once_with(".wrap")
+        page.locator.return_value.screenshot.assert_called_once_with(path="/tmp/out.png", animations="disabled")
+        browser.close.assert_called_once_with()
+
+    def test_playwright_failure_closes_browser_and_stays_an_error(self):
+        from types import SimpleNamespace
+        manager = mock.MagicMock()
+        browser = manager.__enter__.return_value.chromium.launch.return_value
+        browser.new_page.return_value.goto.side_effect = RuntimeError("mock screenshot failure")
+        fake = SimpleNamespace(sync_playwright=lambda: manager, Error=RuntimeError)
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": fake}):
+            with self.assertRaisesRegex(RuntimeError, "chrome_screenshot_failed"):
+                dr._screenshot_local_html("/local/chrome", "/tmp/diagram.html", "/tmp/out.png", 800, 320, 1)
+        browser.close.assert_called_once_with()
+
+    def test_missing_playwright_preserves_cli_with_temporary_profile(self):
+        profiles = []
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out.png"
+
+            def screenshot(command, **kwargs):
+                profiles.append(Path(next(arg.split("=", 1)[1] for arg in command
+                                          if arg.startswith("--user-data-dir="))))
+                self.assertTrue(profiles[0].is_dir())
+                self.assertNotIn("--no-sandbox", command)
+                self.assertIn("--disable-background-networking", command)
+                output.write_bytes(b"png" * 100)
+                return mock.Mock(returncode=0, stderr="", stdout="")
+
+            with mock.patch.dict(sys.modules, {"playwright.sync_api": None}), \
+                    mock.patch.object(dr.subprocess, "run", side_effect=screenshot) as run:
+                dr._screenshot_local_html("/local/chrome", "/tmp/diagram.html", output, 800, 320, 1)
+            self.assertTrue(output.is_file())
+            run.assert_called_once()
+            self.assertFalse(profiles[0].exists())
+
+
 if __name__ == "__main__":
     unittest.main()

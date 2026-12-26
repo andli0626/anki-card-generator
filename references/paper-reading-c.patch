@@ -1,0 +1,87 @@
+--- a/styles/paper/style.css
++++ b/styles/paper/style.css
+@@ -324,3 +324,73 @@
+   pre.code { font-size: 11px; padding: 7px 9px; }
+   .codenote { font-size: 11.5px; }
+ }
++
++/* paper-reading-c: serif questions, sans-serif answers, compact mobile spacing. */
++.card { padding: 8px; }
++.sheet { padding: 10px 14px 9px; box-shadow: none; }
++.sheet ~ .sheet { margin-top: 6px; }
++.q, .front, .question, .stem {
++  font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
++  font-weight: 500;
++  line-height: 1.48;
++}
++.a, .back, .answer { line-height: 1.5; }
++.q p, .front p, .a p, .back p, .answer p, .extra p, .summary p { margin: 0 0 6px; }
++.q p:last-child, .front p:last-child, .a p:last-child, .back p:last-child,
++.answer p:last-child, .extra p:last-child, .summary p:last-child { margin-bottom: 0; }
++.tags, .typetag, .t, .tag, .type, .tagline, .chapter, .kicker, .front-title,
++.back-title, .s-title, .deck-tag, .qtype, .hd, .cat, .chaptag {
++  font-size: 12px; line-height: 1.4; letter-spacing: .02em;
++}
++.typetag, .t, .tag, .cat, .chaptag { margin-bottom: 4px; }
++hr, #answer, .divider, .hr { margin: 6px 0 5px; }
++li { margin-bottom: 3px; }
++.enum-list { margin: 5px 0; }
++.enum-item { position: relative; margin: 3px 0; line-height: 1.5; padding-left: 1.7em; }
++.enum-mark { position: absolute; left: 0; top: 0; }
++.enum-tail, .footer, .meta, .b { color: #6e6458; }
++.footer, .meta, .b { font-size: 12px; line-height: 1.45; margin-top: 8px; padding-top: 5px; }
++.meta .cat, .meta .date {
++  display: inline-block; margin: 0 8px 0 0; font-size: inherit;
++  line-height: inherit; letter-spacing: normal; color: inherit;
++}
++.meta .src {
++  display: block; font-size: inherit; line-height: inherit; color: inherit;
++  word-break: normal; overflow-wrap: anywhere;
++}
++.meta .layer { font-size: 12px; line-height: 1.45; color: #596678; }
++.extra, .note, .tip, .summary, .expl, .exp, .analysis, .explanation,
++.keybox, .key, .sit { margin-top: 6px; padding: 5px 9px; }
++.figure .hint, .f .g, .hint, .g { font-size: 12px; color: #66717e; margin-top: 3px; }
++.small { color: #66717e; }
++.codebar, .codenotes-h { font-size: 12px; color: #675f55; opacity: 1; }
++.codebar .cb-hint { opacity: 1; }
++.codenote { font-size: 14px; line-height: 1.45; }
++.codenote-ln { font-size: 12px; opacity: 1; color: #675f55; }
++pre.code { font-size: 14px; line-height: 1.5; margin: 6px 0; }
++pre.code > code {
++  display: block; width: max-content; min-width: 100%;
++  font-size: inherit; line-height: inherit;
++}
++pre.code .ln { opacity: 1; color: #706354; background: #fbf7ec; }
++.card th, .card td { min-width: 96px; }
++.nightMode .enum-mark, .nightMode .enum-lead { color: #d6b16b; }
++.nightMode .enum-tail, .nightMode .footer, .nightMode .meta, .nightMode .b { color: #b9b0a2; }
++.nightMode .meta .cat, .nightMode .meta .date, .nightMode .meta .src { color: inherit; }
++.nightMode .figure .hint, .nightMode .f .g, .nightMode .hint, .nightMode .g,
++.nightMode .small, .nightMode .codebar, .nightMode .codenotes-h,
++.nightMode .codenote-ln, .nightMode .meta .layer { color: #b9c2cd; }
++.nightMode pre.code .ln { background: #1c2127; color: #c1b8ab; }
++@media (max-width: 480px) {
++  .card {
++    padding: 7px max(6px, env(safe-area-inset-right)) 7px max(6px, env(safe-area-inset-left));
++    font-size: 16px;
++  }
++  .sheet { padding: 9px 11px 8px; border-radius: 9px; }
++  .sheet ~ .sheet { margin-top: 5px; }
++  .q, .front, .question, .stem { font-size: 18px; }
++  .a, .back, .answer { font-size: 16px; }
++  .figure .hint, .hint, .g { font-size: 12px; }
++  pre.code { font-size: 13px; padding: 7px 9px; }
++  .codenote { font-size: 14px; }
++}
+--- a/scripts/anki_restyle.py
++++ b/scripts/anki_restyle.py
+@@ -43,7 +43,7 @@
+ MN_CSS_PATH = os.path.join(SKILL, "styles", "margin-note", "style.css")
+ ZOOM_SCRIPT = card_render.ZOOM_SCRIPT
+ PAPER_MARK = "/* paper-sheet"
+-PAPER_SHA = "8457a414"  # 现库 paper-sheet 紧凑版 canonical CSS sha1[:8]（2026-12-25 含旧包 details 兼容与箭头隐藏）
++PAPER_SHA = "c8fad066"  # paper-sheet 书卷阅读 C，含手机间距、代码可读性及夜间对比度修正。
+ CHROME = os.path.expanduser(
+     "~/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/"
+     "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")

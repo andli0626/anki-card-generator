@@ -1,6 +1,7 @@
 ---
 name: anki-card-generator
 description: 从文档、网页、微信读书、代码或技能工程制作 Anki 问答、填空、判断、选择、代码与看图卡。用于生成或续写牌组、核对原文、审查待处理卡、输出累计 APKG 和康奈尔或 Obsidian 笔记、预览手机卡面及检查重导重复。
+agent_created: true
 ---
 
 # Anki 制卡
@@ -50,7 +51,7 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
   3. **AI 配额**：每专题最多 1 张 AI 图，且只允许用于这张专题总结图。默认本地优先（`config.json` 的 `illustration.topic_provider=auto`）；确需 AI 时显式加 `--provider ai`（消耗 1 次积分）：按 `topic-spec.json` 的 `items[0].prompt` 出图存到 `items[0].out`，再 `attach --spec "$OUT/figs/illustrations/topic-spec.json"`（写回 `image_origin=ai`）。已有 AI 专题图未 `--force` 时返回 `status=keep`，不重复扣积分。
   - 累计交付历史账本已有专题图（`self` 或 `ai`）会自动沿用，`prepare` 不重报缺图；旧式独立 `merge` 已产出 `gen/cards.json` 时改用 `--cards "$OUT/gen/cards.json"`。旧专题若历史上有多张单卡 AI 图，续写时显式加 `--allow-legacy-ai`（或 `delivery.py` 同名参数）把 AI 规则降为告警。
 - **其余配图按需（一律 0 积分本地/原文图，禁止单卡 AI 绘图）**：原文图（`book`/`web`/`code`）直接在 atoms 写 `image`/`image_caption`/`image_origin`；结构/流程/层级/时序/架构图用 `card_illustration.py diagram --point-id <id> --type workflow|sequence|tree|architecture|lifecycle --spec <紧凑JSON>`（archify 渲染，写回 `image_origin=self`，图注「自绘：」）；纸感主题图用 `render --point-id <id> --provider drawio`（失败/缺工具降级 Pillow）。`spec` 子命令与 `attach --origin ai` 写回单卡已停用/被拒绝；`check_cards.py` 对非专题 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`。正面不剧透答案，一图最多挂 3 张不同问法的卡；只有用户明确要求每卡有图才加 `--require-all-images`。
-- 默认样式 paper（纸感双卡 paper-sheet，自包含），另有 classic/cornell/code/dark；样式不影响 GUID。写完全部批次可抽看三张不同题型。
+- 默认样式 paper（书卷阅读 C：暖纸底＋题答双卡，宋体风格题干、系统黑体正文，自包含）；手机端题干 18px／500 字重、正文 16px／1.5 行高，代码块 13px 并保留横滑。字体用本机字体回退，不下载字体；另有 classic/cornell/code/dark。样式不影响 GUID，升级技能不会自动改 Anki 现有笔记。写完全部批次可抽看三张不同题型。
 
 ## 3. 审核与累计交付
 

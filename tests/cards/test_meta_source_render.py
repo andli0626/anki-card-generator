@@ -77,5 +77,105 @@ class TestPaperCssCompat(unittest.TestCase):
         self.assertEqual(anki_restyle.PAPER_SHA, hashlib.sha1(css.encode("utf-8")).hexdigest()[:8])
 
 
+# C 方案补丁只在临时副本应用；回归并入已有受版本控制的测试。
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from unittest.mock import patch
+
+import card_format
+import style_matrix
+
+ROOT = Path(__file__).resolve().parents[2]
+PATCH = ROOT / "references/paper-reading-c.patch"
+
+
+class PaperReadingPatchTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="paper-reading-test-")
+        cls.root = Path(cls.temp.name)
+        cls.original = (ROOT / "styles/paper/style.css").read_bytes()
+        cls.baseline = cls.original.decode().partition("\n/* paper-reading-c:")[0]
+        shutil.copytree(ROOT / "styles", cls.root / "styles")
+        (cls.root / "scripts").mkdir()
+        shutil.copy2(ROOT / "scripts/anki_restyle.py", cls.root / "scripts/anki_restyle.py")
+        if "paper-reading-c:" not in cls.original.decode():
+            subprocess.run(["patch", "--batch", "-p1", "-s", "-i", str(PATCH)],
+                           cwd=cls.root, check=True, capture_output=True)
+        cls.css = (cls.root / "styles/paper/style.css").read_text()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_original_protected_files_are_unchanged(self):
+        self.assertEqual((ROOT / "styles/paper/style.css").read_bytes(), self.original)
+        for name in ("qfmt.html", "afmt.html"):
+            self.assertEqual((ROOT / "styles/paper" / name).read_bytes(),
+                             (self.root / "styles/paper" / name).read_bytes())
+
+    def test_patch_is_additive_and_stays_self_contained(self):
+        self.assertTrue(self.css.startswith(self.baseline))
+        self.assertTrue(card_format.is_self_contained(self.css))
+        self.assertEqual(card_format.with_align_css(self.css), self.css)
+        self.assertEqual(self.css.count("paper-reading-c:"), 1)
+
+    def test_patch_updates_canonical_fingerprint(self):
+        script = (self.root / "scripts/anki_restyle.py").read_text()
+        expected = re.search(r'PAPER_SHA = "([0-9a-f]{8})"', script).group(1)
+        self.assertEqual(hashlib.sha1(self.css.encode()).hexdigest()[:8], expected)
+
+    def test_serif_questions_and_readable_mobile_sizes(self):
+        addition = self.css[len(self.baseline):]
+        self.assertIn('font-family: "Songti SC", "STSong", "Noto Serif CJK SC"', addition)
+        self.assertIn("font-weight: 500", addition)
+        self.assertIn(".q, .front, .question, .stem { font-size: 18px; }", addition)
+        self.assertIn(".a, .back, .answer { font-size: 16px; }", addition)
+        self.assertNotIn("@import", addition)
+        self.assertNotIn("@font-face", addition)
+
+    def test_code_geometry_sources_and_night_mode_are_preserved(self):
+        self.assertIn("display: block; width: max-content; min-width: 100%", self.css)
+        self.assertIn("font-size: inherit; line-height: inherit", self.css)
+        self.assertIn("white-space: pre !important", self.css)
+        self.assertIn("position: sticky", self.css)
+        self.assertIn(".nightMode pre.code .ln", self.css)
+        self.assertIn(".nightMode .enum-mark, .nightMode .enum-lead", self.css)
+        self.assertIn(".meta .cat, .meta .date", self.css)
+        self.assertIn("word-break: normal; overflow-wrap: anywhere", self.css)
+        self.assertNotIn("line-clamp", self.css)
+
+
+class MatrixPatchArgumentsTest(unittest.TestCase):
+    def test_custom_patch_and_theme_are_forwarded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "preview"
+            argv = ["style_matrix.py", "--patch-file", str(PATCH), "--themes", "paper", "--out", str(out)]
+            with patch.object(sys, "argv", argv), patch.object(style_matrix, "run_patch", return_value=0) as run:
+                self.assertEqual(style_matrix.main(), 0)
+            run.assert_called_once_with(PATCH.resolve(), out.resolve(), "chrome", ["paper"])
+
+    def test_unpatched_matrix_remains_supported(self):
+        with patch.object(sys, "argv", ["style_matrix.py", "--themes", "paper"]), \
+             patch.object(style_matrix, "run", return_value=0) as run:
+            self.assertEqual(style_matrix.main(), 0)
+        run.assert_called_once_with(None, "chrome", ["paper"])
+
+    def test_legacy_patch_flag_remains_supported(self):
+        with patch.object(sys, "argv", ["style_matrix.py", "--patch"]), \
+             patch.object(style_matrix, "run_patch", return_value=0) as run:
+            self.assertEqual(style_matrix.main(), 0)
+        self.assertEqual(run.call_args.args[0], (ROOT / "references/anki-themes.patch").resolve())
+
+    def test_source_validation_accepts_plain_source_spans(self):
+        self.assertIn("root.querySelectorAll('.meta .src')", style_matrix.DIAG)
+        self.assertNotIn("querySelectorAll('details.source').length!==6", style_matrix.DIAG)
+        self.assertIn("card.classList.toggle('nightMode',night)", style_matrix.DIAG)
+
+
 if __name__ == "__main__":
     unittest.main()

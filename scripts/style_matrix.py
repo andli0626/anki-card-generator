@@ -72,6 +72,7 @@ def extract(package, tmp):
 DIAG = r"""async ([night, source]) => {
   const root = document.body;
   root.classList.toggle('nightMode',night);
+  root.querySelectorAll('.card').forEach(card=>card.classList.toggle('nightMode',night));
   await document.fonts.ready;
   await Promise.all(Array.from(document.images, i=>i.decode()));
   const errors=[], width=innerWidth;
@@ -128,7 +129,8 @@ DIAG = r"""async ([night, source]) => {
     item.open=false;
   }
   const faces=[...root.querySelectorAll('.card')];
-  if(root.querySelectorAll('details.source').length!==6)errors.push('来源缺失');
+  const sources=[...root.querySelectorAll('.meta .src')];
+  if(sources.length!==6||sources.some(el=>!el.innerText.includes(source)))errors.push('来源缺失');
   if(faces[2].innerText.includes('主动回忆')||faces[2].querySelector('img')||!faces[2].innerText.includes('[学习方法]')||
      !faces[3].querySelector('.cloze')||faces[3].querySelector('.cloze').innerText!=='主动回忆'||!faces[3].querySelector('img'))errors.push('填空显隐');
   if(!faces[1].querySelector('.summary')||faces[1].querySelectorAll('.enum-item').length!==3)errors.push('编号或总结缺失');
@@ -137,11 +139,15 @@ DIAG = r"""async ([night, source]) => {
     const cols=getComputedStyle(faces[0].querySelector('.cue')).gridTemplateColumns.split(' ').length;
     if(cols!==(width>600?2:1))errors.push('康奈尔分栏');
   }
-  return {errors,codeSize,minContrast:Number(minContrast.toFixed(3))};
+  const question=root.querySelector('.q'),answer=root.querySelector('.a');
+  return {errors,codeSize,minContrast:Number(minContrast.toFixed(3)),
+    questionFont:question?getComputedStyle(question).fontFamily:null,
+    questionSize:question?parseFloat(getComputedStyle(question).fontSize):null,
+    answerSize:answer?parseFloat(getComputedStyle(answer).fontSize):null};
 }"""
 
 
-def run(out, channel):
+def run(out, channel, themes=THEMES):
     from playwright.sync_api import sync_playwright
     results, baseline = [], None
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -152,7 +158,7 @@ def run(out, channel):
         page.route("https://**/*", lambda r: r.abort())
         (base / "demo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 100">'
             '<rect width="360" height="100" fill="#eff5fe"/><path d="M40 25H275Q340 25 320 65Q310 80 280 80H90L110 66M90 80L110 94" fill="none" stroke="#215688" stroke-width="4"/></svg>')
-        for theme in THEMES:
+        for theme in themes:
             cfg = dict(fixture(), style=theme)
             cards = base / "cards.json"
             cards.write_text(json.dumps(cfg), encoding="utf-8")
@@ -165,6 +171,7 @@ def run(out, channel):
             with redirect_stdout(io.StringIO()):
                 build_preview.main(["--cards", str(cards), "--out", str(base / "preview")])
             if out:
+                (out / (theme + '.css')).write_text(css, encoding='utf-8')
                 shutil.copy2(base / "preview.html", out / (theme + ".html"))
                 for asset in base.glob("*-demo.svg"):
                     shutil.copy2(asset, out / asset.name)
@@ -197,9 +204,10 @@ def run(out, channel):
                 for night in (False, True):
                     stats = page.evaluate(DIAG, [night, SOURCE])
                     results.append(dict(theme=theme, width=width, night=night, **stats))
-                    if out and width == 390 and not night:
-                        for i, kind in ((1, 'qa'), (9, 'code'), (2, 'blank'), (3, 'revealed')):
-                            page.locator('.card').nth(i).screenshot(path=str(out / (theme+'-'+kind+'.png')))
+                    if out and width == 390:
+                        for i, kind in ((1, 'qa'), (8, 'code'), (2, 'blank'), (3, 'revealed')):
+                            suffix = '-night' if night else ''
+                            page.locator('.card').nth(i).screenshot(path=str(out / (theme+'-'+kind+suffix+'.png')))
             pic = page.locator('.card').nth(10).locator('img')
             pic.click()
             if not pic.evaluate("i=>i.classList.contains('zoomed')"):
@@ -207,18 +215,20 @@ def run(out, channel):
             page.keyboard.press('Escape')
         browser.close()
     failures = [x for x in results if x['errors']]
-    summary = {"ok": not failures, "channel": channel, "combinations": len(THEMES)*6*len(WIDTHS),
+    summary = {"ok": not failures, "channel": channel, "themes": list(themes),
+               "combinations": len(themes)*6*len(WIDTHS),
                "faces_including_night": len(results)*12, "failed_groups": len(failures),
                "min_normal_contrast": min(row['minContrast'] for row in results), "samples": failures[:2]}
     if out:
-        links = "".join('<a href="%s.html" target="sample">%s</a>' % (theme, label)
-                        for theme, label in zip(THEMES, ("纸张笔记", "清爽学术", "康奈尔", "代码精讲", "夜间聚焦")))
+        labels = dict(zip(THEMES, ("纸张笔记", "清爽学术", "康奈尔", "代码精讲", "夜间聚焦")))
+        links = "".join('<a href="%s.html" target="sample">%s</a>' % (theme, labels[theme])
+                        for theme in themes)
         (out / 'index.html').write_text('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><title>五主题复习预览</title>'
             '<style>body{margin:0;background:#e7ecf2;font:15px system-ui;color:#1a3651}nav{display:flex;'
             'gap:16px;overflow:auto;padding:16px;white-space:nowrap}a{color:#174b7b;text-underline-offset:4px}'
             'iframe{width:100%;height:calc(100vh - 58px);border:none}</style><nav><b>复习预览</b>' + links +
-            '</nav><iframe title="交互卡面" name="sample" src="paper.html"></iframe></html>', encoding='utf-8')
+            '</nav><iframe title="交互卡面" name="sample" src="%s.html"></iframe></html>' % themes[0], encoding='utf-8')
         (out / 'matrix.json').write_text(json.dumps(dict(summary, results=results), ensure_ascii=False, indent=2))
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return int(bool(failures))
@@ -226,24 +236,37 @@ def run(out, channel):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--patch', action='store_true', help='在临时副本应用 references/anki-themes.patch')
+    patches = parser.add_mutually_exclusive_group()
+    patches.add_argument('--patch', action='store_true', help='在临时副本应用 references/anki-themes.patch')
+    patches.add_argument('--patch-file', type=Path, help='只在临时副本应用指定补丁，不改原仓库')
+    parser.add_argument('--themes', nargs='+', choices=THEMES, default=list(THEMES))
     parser.add_argument('--out', type=Path, help='可选，保存样图与验收数据')
     parser.add_argument('--channel', default='chrome', choices=('chrome', 'msedge'))
     args = parser.parse_args()
     if args.out:
+        args.out = args.out.resolve()
         args.out.mkdir(exist_ok=True, parents=True)
-    if not args.patch:
-        return run(args.out, args.channel)
+    patch = args.patch_file or (ROOT / 'references/anki-themes.patch' if args.patch else None)
+    if patch is None:
+        return run(args.out, args.channel, args.themes)
+    return run_patch(patch.resolve(), args.out, args.channel, args.themes)
+
+
+def run_patch(patch, out, channel, themes):
+    """只在可丢弃的工程副本中应用补丁，再运行样式回归与浏览器矩阵。"""
     with tempfile.TemporaryDirectory(prefix='anki-style-') as tmp:
         root = Path(tmp)
         for folder in ('scripts', 'styles', 'tests'):
             shutil.copytree(ROOT / folder, root / folder, ignore=shutil.ignore_patterns('__pycache__', '*.apkg'))
         shutil.copy2(ROOT / 'config.json', root)
-        subprocess.run(['patch', '-p1', '-s', '-i', str(ROOT / 'references/anki-themes.patch')], cwd=root, check=True)
+        subprocess.run(['patch', '-p1', '-s', '-i', str(patch)], cwd=root, check=True)
         subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests/code',
                         '-p', 'test_*code*.py'], cwd=root, check=True)
-        return subprocess.run([sys.executable, str(root / 'scripts/style_matrix.py'),
-                               *[a for a in sys.argv[1:] if a != '--patch']]).returncode
+        command = [sys.executable, str(root / 'scripts/style_matrix.py'), '--channel', channel,
+                   '--themes', *themes]
+        if out:
+            command += ['--out', str(out)]
+        return subprocess.run(command).returncode
 
 
 if __name__ == '__main__':

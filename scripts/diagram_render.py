@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -540,6 +541,51 @@ def _svg_size(svg_text):
     return 1080.0, 600.0
 
 
+def _screenshot_local_html(chrome_bin, html_path, out_png, width, height, scale):
+    """优先复用可选 Playwright 驱动本机浏览器；无依赖时沿用 CLI，不联网安装。"""
+    try:
+        from playwright.sync_api import sync_playwright, Error as PlaywrightError
+    except ImportError:
+        sync_playwright = None
+    if sync_playwright is not None:
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=chrome_bin, headless=True,
+                                             timeout=CHROME_TIMEOUT * 1000)
+                try:
+                    page = browser.new_page(viewport={"width": width, "height": height},
+                                            device_scale_factor=scale)
+                    page.set_default_timeout(CHROME_TIMEOUT * 1000)
+                    page.route("http://**/*", lambda route: route.abort())
+                    page.route("https://**/*", lambda route: route.abort())
+                    page.goto(Path(html_path).resolve().as_uri(), wait_until="load")
+                    page.evaluate("async () => { await document.fonts.ready; "
+                                  "await Promise.all(Array.from(document.images, i => i.decode())); }")
+                    page.locator(".wrap").screenshot(path=str(out_png), animations="disabled")
+                finally:
+                    browser.close()
+        except PlaywrightError as exc:
+            raise RuntimeError("chrome_screenshot_failed: " + str(exc)) from exc
+        return
+    cmd = [chrome_bin, "--headless=new", "--disable-gpu", "--no-first-run",
+           "--no-default-browser-check", "--disable-background-networking",
+           "--hide-scrollbars", "--disable-extensions",
+           "--force-device-scale-factor=%s" % scale,
+           "--window-size=%d,%d" % (width, height),
+           "--screenshot=%s" % out_png, Path(html_path).resolve().as_uri()]
+    try:
+        with tempfile.TemporaryDirectory(prefix="anki-diagram-chrome-") as profile:
+            cmd.insert(1, "--user-data-dir=" + profile)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CHROME_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("chrome_timeout: 无头截图超过 %ss" % CHROME_TIMEOUT) from exc
+    except OSError as exc:
+        raise RuntimeError("chrome_exec_failed: %s" % exc) from exc
+    if not os.path.isfile(out_png) or os.path.getsize(out_png) < 100:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
+        raise RuntimeError("chrome_screenshot_failed: rc=%s %s" % (proc.returncode, " | ".join(detail)))
+
+
 def render_archify(dtype, spec, out_png, work_dir, theme="light", archify_home=None,
                    node_bin=None, chrome_bin=None):
     """archify candidate → 纯 SVG → 极简直筒 HTML → 无头 Chrome 截图（只截画布）。
@@ -594,20 +640,9 @@ def render_archify(dtype, spec, out_png, work_dir, theme="light", archify_home=N
     if os.path.exists(tmp_png):
         os.remove(tmp_png)
     os.makedirs(os.path.dirname(os.path.abspath(str(out_png))) or ".", exist_ok=True)
-    cmd = [chrome_bin, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-           "--disable-background-networking", "--hide-scrollbars", "--disable-extensions",
-           "--force-device-scale-factor=%s" % scale,
-           "--window-size=%d,%d" % (wrap_w, wrap_h),
-           "--screenshot=%s" % tmp_png, Path(html_path).resolve().as_uri()]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CHROME_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("chrome_timeout: 无头截图超过 %ss" % CHROME_TIMEOUT)
-    except OSError as e:
-        raise RuntimeError("chrome_exec_failed: %s" % e)
+    _screenshot_local_html(chrome_bin, html_path, tmp_png, wrap_w, wrap_h, scale)
     if not os.path.isfile(tmp_png) or os.path.getsize(tmp_png) < 100:
-        detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
-        raise RuntimeError("chrome_screenshot_failed: rc=%s %s" % (proc.returncode, " | ".join(detail)))
+        raise RuntimeError("chrome_screenshot_failed: 截图文件缺失或为空")
     os.replace(tmp_png, str(out_png))
     trimmed = _trim_whitespace(str(out_png))
     if trimmed:

@@ -154,3 +154,17 @@
 - 根因：AI 只有「显式可选」入口而没有配额与作用域硬约束；`attach --origin` 默认值仍是 `ai`；卡检只统计 `image_origins`，不区分专题/单卡、不检查专题 AI 数量。
 - 规则：AI 绘图每专题最多 1 张，且只允许 `image_scope=topic` 的专题总结图；唯一出口是显式 `topic --provider ai`（已有专题图未 `--force` 不重复消耗）；单卡配图一律 0 积分本地/原文图（`diagram`/`render --provider drawio/Pillow`/`book`/`web`/`code`）；`spec` 停用，`attach` 拒绝写回单卡 AI；`config.json` 的 `illustration` 段声明策略；卡检对非专题 AI 图、超配额、`ai_policy=off` 禁用三类硬错，旧专题用 `--allow-legacy-ai` 显式降级。
 - 已固化为检查：`tests/cards/test_ai_image_policy.py`（非专题 AI 报 `ai_image_non_topic`、2 张专题 AI 报 `ai_image_over_budget`、1 张专题 AI + 本地图通过、`--allow-legacy-ai` 降 warning、`attach` 拒绝单卡 AI/允许专题 AI、`spec` 报错、brief 含配图来源行、delivery 透传策略）。
+
+## 2026-12-25 · 样式矩阵沿用旧来源结构，夜间遗漏编号与徽标
+
+- 现象：新来源已输出完整 `.meta .src`，矩阵仍要求 6 个 `details.source`；paper 夜间编号/导语沿用浅色棕色，分层徽标对比度不足；直接全主题验收不便单独试选定的样式。
+- 根因：验收断言绑定旧折叠 DOM；夜间只给根节点加类，未覆盖 `.card.nightMode`；新增文本角色没有进入深浅色检查。
+- 规则：来源按 `.meta .src` 的数量与完整文本验收，同时兼容旧 details；根与卡面同步切换夜间类；编号、导语、徽标与代码行号必须一起测对比度。受保护样式只在临时副本应用补丁，允许指定补丁文件及主题，不改原仓库。
+- 已固化为检查：`tests/cards/test_meta_source_render.py` 新增 9 项补丁与矩阵入口回归；`scripts/style_matrix.py --patch-file references/paper-reading-c.patch --themes paper` 覆盖五个宽度、六种题型、正反面和深浅模式，共 120 个卡面，来源完整、代码横滑及最低普通文本对比度均通过。
+
+## 2026-12-26 · macOS Chrome CLI 的 GPU 沙箱初始化失败阻塞全量回归
+
+- 现象：archify 的 export-svg 成功，但 Chrome CLI 截图报 GPU process isn't usable；仅增加临时 profile 或在进程内运行 GPU 仍可能超时。
+- 根因：SVG 生成与浏览器截图是两个不同的后端阶段，旧实现只走 CLI；本机已有可用的 Playwright 离线浏览器驱动却未被复用。
+- 规则：有 Playwright 时优先驱动已安装的本机 Chrome，阻断 HTTP/HTTPS、等待字体和图片后只截 `.wrap` 画布，失败保持硬错误并关闭浏览器。没有 Playwright 时保持 CLI，使用临时 profile，不碰日用浏览器配置，不联网安装依赖。
+- 已固化为检查：`tests/code/test_non_ai_illustration.py` 新增 3 项离线截图回归（本机浏览器与网络阻断、异常关闭、无依赖 CLI 与临时 profile 清理）；真实 archify workflow 回归及全量 191 项测试全部通过。

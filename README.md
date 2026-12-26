@@ -14,7 +14,9 @@ ln -s "$PWD" ~/.agents/skills/anki-card-generator
 
 技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。省 Token 主流程：plan 一次写出 `plan/brief.md` + `writing-rules.md` + 紧凑 `part-XX.md`，prepare 生成去重审核包 `review/review-packet.json` 与 `review/brief.md`（支持 16 位短指纹复核），无需重复读大 JSON。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **专题总结图**（默认本地非 AI 一条命令直出：`image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）」；显式 `--provider ai` 才用 AI 生成 1 张/专题、`image_origin=ai`，消耗 1 次积分；缺图报 `topic_illustration_required`）；单卡按需图只用原文图与 archify/draw.io/Pillow 本地绘制（0 积分，禁止 AI）；`check_cards.py` / `delivery.py` 对非专题 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`。规则与命令见 [专题总结图与按需配图](references/topic-illustrations.md)。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）、`--allow-missing-image` 与 `--allow-legacy-ai` 仅旧专题兼容。doctor 只读检查运行副本差异。
 
-五套样式的 [独立补丁](references/anki-themes.patch) 需要人工维护。运行 `python3 scripts/style_matrix.py --patch` 可在临时副本验收，默认主题仍为 paper。
+v1.17.0 起默认 `paper` 已正式启用 **C「书卷阅读」**：保留暖纸底与题答双卡，宋体风格题干＋系统黑体正文，手机端 18px／16px，收紧留白并补齐夜间对比度与代码横滑。无需应用补丁，直接生成新包即可；升级技能不会自动修改 Anki 现有笔记。详情见 [v1.17.0 发布说明](docs/技能升级说明-2026-12-26-v1.17.0-书卷阅读.md)。
+
+正式样式验收运行 `python3 scripts/style_matrix.py --themes paper`。五套样式的 [历史独立补丁](references/anki-themes.patch) 与 [C 方案补丁](references/paper-reading-c.patch) 保留用于对应旧基线，**不要在 v1.17.0 重复应用**。开发新补丁可用 `--patch-file <路径> --themes paper` 在临时副本验收。
 
 ## 单步脚本参考
 
