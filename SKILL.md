@@ -21,6 +21,7 @@ agent_created: true
 | 技能工程 | [技能解读](references/skill-interpretation.md) | 扫描排除输出目录与第三方库，记录路径与行号 |
 | 续写、累计交付、迁移、样式验收 | [交付说明](references/delivery.md) | 普通续写不读 `repo-mode.md`；新专题 ID 直接跑 `id_alloc.py` |
 | 历史五字段代码精讲 | [旧格式](references/track-legacy.md) + `references/repo-mode.md` | 仅限原有五字段工程，独立维护 |
+| 涉密词缩写 / 笔记脱敏 | [涉密缩写规则](references/desensitization-abbreviations.md) | 仅用户明确要求脱敏时读；只改 `notes.flds`，项目与地名不改，非涉密内容不调整 |
 
 专题配图标准命令已内嵌在第 2 步，无需先读配图参考；仅排查配图校验或定制细节时查 [专题配图](references/topic-illustrations.md) 对应小节。不要把示例中的个人路径或示例 ID 用作新专题默认值。
 
@@ -77,3 +78,13 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 - 对本批卡运行 `python3 scripts/mobile_check.py --cards "$OUT/gen/cards.json"`（模拟检查与真机验证分开记录；首次改样式/模板才按 delivery.md 跑样式矩阵）。
 - 交付 `delivery/cards.apkg`、TSV、HTML 预览、Markdown 总表、康奈尔/Obsidian 笔记，列明新增、更新、保留、待处理与缺口；重导只用 APKG。
 - 仅在用户明确要求时操作 Anki 客户端。`anki_import.py` 默认导入校验后自动同步 AnkiWeb 并核对 `usn=-1` 归零，同步失败退出码 6；离线加 `--no-sync`，存量补同步 `--sync-only`。不直接编辑 collection。用户问更新或运行副本差异时，再查 `references/update.md` 与 `delivery.py doctor`。
+
+## 5. 涉密缩写（仅用户明确要求时）
+
+默认制卡不改写原文用词。只有用户明确要求对现有笔记做“涉密缩写 / 脱敏 / 敏感关键词替换”时，才按 [涉密缩写规则](references/desensitization-abbreviations.md) 执行：
+
+- 只改 `notes.flds`；牌组名、标签、笔记类型、模板、媒体均不动；项目名与地名不改；非涉密内容不调整。
+- 公安条线：公安→GA、公安派出所→GA-PCS、警察→JC、民警→MJ、警务→JW、交警→JJ；密级：涉密→SM、保密→BM、密级→MJL、内部资料→NBZL。
+- 军队条线：军队→JD、军人→JR、军事→JS、部队→BD、军工→JG、国防→GF、战区→ZQ；冲突词用全拼区分（军委→JWEI、军情→JQING、军官→JGUAN、军衔→JXIAN）。
+- 长词优先替换；`军产`、`军粮`、`海军/陆军/空军`、`文职人员`、`装备/武器/导弹/舰艇/航母/战机` 等不自动替换，逐条人工判定。
+- 页脚只加在被改笔记的背面/Extra 底部，用折叠 `<details>` 只列本卡实际出现的缩写与全拼音；写入前备份，默认不同步 AnkiWeb。
