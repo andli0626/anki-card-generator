@@ -38,7 +38,9 @@ import zipfile
 
 import verify_apkg
 
-URL = "http://127.0.0.1:8765"
+# 默认 8765；本机 AnkiConnect 若改过端口，可用 ANKICONNECT_URL 或 ANKICONNECT_PORT 覆盖
+URL = os.environ.get("ANKICONNECT_URL") or (
+    "http://127.0.0.1:%s" % os.environ.get("ANKICONNECT_PORT", "8765"))
 ADDON_ID = "2055492159"
 ADDON_SRC = "https://codeload.github.com/FooSoft/AnkiConnect/zip/refs/heads/master"
 # styles/_align.css 的头部标记；模型 CSS 里没有它就说明左对齐/编号逐行没生效
