@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "assetId": "paper-sheet-v2",
+  "assetName": "paper-sheet · 全端阅读优化 v2",
+  "assetVersion": "2.1.0",
+  "manifestMd5": "97b49db59f0397d35c883970326af74e",
+  "tweakUpdatedAt": "2026-12-27 19:30:50",
+  "tweakParamCount": 19,
+  "tweakParamsSha1": "3570b8227f75ae358b69a33a72881eb723f2cbda",
+  "effectiveMd5": "22b01a1715b3b01242e2cc32c2318d20",
+  "effectiveSha1_8": "849831bc",
+  "effectiveChars": 25557,
+  "effectiveBytes": 26588,
+  "effectiveLines": 594,
+  "skillVersion": "1.21.0",
+  "syncedAt": "2026-12-27 20:42:21"
+}

@@ -1,5 +1,9 @@
 # anki-card-generator
 
+<!-- STYLE-SYNC:START -->
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.21.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋19 项微调覆盖层 · 25,557 字符 / 26,588 字节 / 594 行 · md5 `22b01a17…`、sha1[:8] `849831bc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-27 19:30:50
+<!-- STYLE-SYNC:END -->
+
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
 问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带专题总结图（默认本地非 AI 绘制、0 积分；AI 绘图每专题配额 1 张且仅限专题总结图，显式 `--provider ai` 才消耗 1 次积分），其余按需配图（禁止单卡 AI 绘图）**（原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
 工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
@@ -184,3 +188,4 @@ python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分
 ## 依赖
 
 Python 3.8+；`genanki` 由 `ensure_genanki.py` 自动装到缓存目录；PDF 需 `pypdf`；macOS 的 doc/docx 走 `textutil`。
+

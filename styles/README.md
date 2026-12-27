@@ -1,5 +1,9 @@
 # 内置显示样式（5 套）
 
+<!-- STYLE-SYNC:START -->
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.21.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋19 项微调覆盖层 · 25,557 字符 / 26,588 字节 / 594 行 · md5 `22b01a17…`、sha1[:8] `849831bc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-27 19:30:50
+<!-- STYLE-SYNC:END -->
+
 样式只改「看起来怎样」，不改「写了什么」。5 套都完整渲染同一套信息条，换样式不需要重写卡数据，`build_apkg.py --style <key>` 重跑出包即可。
 
 | key | 名称 | 视觉 | 适用 | 正面是否显示分类 |
@@ -74,3 +78,4 @@ styles/<key>/
 - 知识卡里的 `pre.code`（判据 + 示例代码，非 `type: code`）同规则渲染；写作硬指标见 `references/example-code-cards.md`（≤14 行、单行 ≤76 字符、`// 输出：`）。
 - 一卡 ≤18 行、单行 ≤72 字符（`check_cards` 用 `code_snippet_too_long` / `code_line_too_wide` 把关）；超长函数只留关键段，用 `⋮` 标省略，`⋮3` 表示跳过 3 行。
 - 验收方法：`build_preview.py --style code` 后在 390×844 视口检查 `document.scrollWidth === clientWidth`，并逐张看行号是否错位、长行是否可滑。
+

@@ -49,6 +49,7 @@ python scripts/<脚本>.py --help                        # 参数以 argparse �
 - **禁止**：`.git/**`、`*.apkg` 等大产物；不要把密钥写进仓库。
 - **新增文档**：`docs/` 下新增文件必须在 `docs/README.md` 追加一行索引（格式参照现有条目）。
 - **不执行 git 写操作**：不 commit / push / tag / 切分支；合并由人工 `autodev approve` 完成。
+- **笔记样式同步（例外，仅人工执行）**：AnkiHub 改了笔记样式资产/微调/默认资产后，由人工在终端跑 `python3 scripts/sync_from_ankihub.py --check` → `--sync --release`（可选 `--push`）统一改 `styles/paper/style.css`、`PAPER_SHA`、`VERSION`、升级说明与运行副本。**代理不要手工改 `styles/paper/style.css` / `PAPER_SHA` / `VERSION`**，也不要把它接入 autodev 自动流程；详见 `docs/样式同步发布SOP.md`。
 - **不操作 Anki 客户端或 collection**；不要装/改系统环境。
 - 改动必须带验证：新增/修改行为要补回归测试；三条命令全绿才算完成。
 - 完不成或任务信息不足：**宁可不动文件**，在输出里说明原因与建议。

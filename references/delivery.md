@@ -1,5 +1,9 @@
 # 审核、累计交付和五主题验收
 
+<!-- STYLE-SYNC:START -->
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.21.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋19 项微调覆盖层 · 25,557 字符 / 26,588 字节 / 594 行 · md5 `22b01a17…`、sha1[:8] `849831bc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-27 19:30:50
+<!-- STYLE-SYNC:END -->
+
 从技能根目录运行，`OUT` 指向一个专题根目录。新流程面向问答两字段和填空 Text/Extra 模型，保留现有模型 ID、牌组 ID、问答字段名以及 GUID 计算方式。旧版五字段代码精讲仍在独立轨道维护。仓库 VERSION 保持原值，以下是工作区升级内容。
 
 ## 从原文到累计包
@@ -100,3 +104,4 @@ python3 scripts/delivery.py doctor --copy "$RUNTIME"
 `--patch` 只在临时副本应用并自动清理。人工合入后去掉该参数，直接验收本地样式。需本机具备 Python Playwright、目标浏览器、genanki 和 patch。只读 doctor 对比手册、脚本、主题、模板、配置、版本和参考资料内容。退出码 1 表示存在差异，不会自动同步。
 
 每个浏览器检查 5 主题 × 6 题型 × 5 宽度，覆盖双面及夜间。测试使用包内字段和模板，模拟本技能使用的字段展开，核查 HTML 预览、GUID、溢出、长行横滑及行号位置、宽表、图像、来源展开、数字与对比度。这里只覆盖合成样例和浏览器可见文字。真实 Anki Desktop、AnkiMobile、AnkiDroid 需要另外验证，尤其是翻面、夜间切换、图片放大和重导后的学习进度。
+

@@ -35,3 +35,5 @@
 - [技能升级说明-页面静态复刻截图](技能升级说明-页面静态复刻截图.md)：v1.18.0 页面跑不起来时按源码证据绘制自包含 HTML 再截图（`page_replica.py` / `browser_shot.py`，`image_origin=page_mock`），与 `page_live` 实拍双路径并存；`code_scan` 多端页面候选、卡检/交付的覆盖与来源防混校验、`nqt-study` 五端 6 图回归。
 - [技能升级说明-2026-12-27-v1.19.0-paper样式全端阅读优化v2](技能升级说明-2026-12-27-v1.19.0-paper样式全端阅读优化v2.md)：v1.19.0 默认 paper 样式同步为 AnkiHub 当前 `paper-sheet · 全端阅读优化 v2`（v2.1.0，`md5 97b49db5`、`PAPER_SHA e01da978`）：PC 宽屏与手机同款题/答卡、答案胶囊、题干 19px 加粗、选项逐行、辅助信息浅灰斜体；`style_matrix --themes paper` 120 卡面全过。
 - [技能升级说明-2026-12-27-v1.20.0-同步AnkiHub微调默认样式](技能升级说明-2026-12-27-v1.20.0-同步AnkiHub微调默认样式.md)：v1.20.0 默认 paper 样式在 v2 基础 CSS 末尾追加 AnkiHub 已保存的 19 项微调覆盖层（宋体题干、行距 1.25/1.54/1.4、辅助信息 10px、卡片零圆角零间距、文字块间距 0.6×；`md5 1a83986c`、`PAPER_SHA e8973cbc`），与 AnkiHub「当前（微调后）」样式字节一致。
+- [样式同步发布SOP](样式同步发布SOP.md)：AnkiHub 笔记样式（基础资产＋微调）变更后，用 `scripts/sync_from_ankihub.py --check / --sync --release / --push` 同步技能默认样式、联动指纹/版本/升级说明并发布新版本的完整流程与回滚。
+- [技能升级说明-2026-12-27-v1.21.0-同步AnkiHub默认样式](技能升级说明-2026-12-27-v1.21.0-同步AnkiHub默认样式.md)：v1.21.0 默认 paper 样式同步 AnkiHub 资产 `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2 v2.1.0，md5 `22b01a17`）与已保存微调覆盖层（19 项）。

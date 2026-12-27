@@ -542,9 +542,9 @@ pre.code { font-size: 13px; line-height: 1.58; padding: 9px 10px; border-radius:
 }
 
 /* ===== AnkiHub 样式微调层（自动生成，请勿手改） · asset: paper-sheet-v2 ===== */
-/* params: {"metaFontPx":10.0,"qLineHeight":1.25,"aLineHeight":1.54,"codeLineHeight":1.4,"cardRadius":0.0,"cardPadding":12.0,"fontQuestion":"serif","cardGapPx":0.0,"pagePaddingPx":0.0,"cardPaddingY":6.0,"contentGapScale":0.6,"paragraphBeforePx":0.0,"paragraphAfterPx":0.0,"listItemBeforePx":0.0,"listItemAfterPx":0.0,"tableBeforePx":4.0,"tableAfterPx":4.0,"metaBeforePx":6.0,"metaAfterPx":6.0} */
+/* params: {"metaFontPx":10.0,"qLineHeight":1.25,"aLineHeight":1.64,"codeLineHeight":1.4,"cardRadius":0.0,"cardPadding":12.0,"fontQuestion":"serif","cardGapPx":0.0,"pagePaddingPx":0.0,"cardPaddingY":6.0,"contentGapScale":0.6,"paragraphBeforePx":0.0,"paragraphAfterPx":0.0,"listItemBeforePx":0.0,"listItemAfterPx":0.0,"tableBeforePx":4.0,"tableAfterPx":4.0,"metaBeforePx":6.0,"metaAfterPx":6.0} */
 .q, .front, .question, .stem { line-height: 1.25; }
-.a, .back, .answer { line-height: 1.54; }
+.a, .back, .answer { line-height: 1.64; }
 pre.code { line-height: 1.4; }
 .footer, .meta, .b, .src, .source, .foot, .dsh-meta { font-size: 10px; }
 .sheet, .sheet:first-of-type, .sheet ~ .sheet { border-radius: 0px; }

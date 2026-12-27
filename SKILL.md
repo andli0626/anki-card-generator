@@ -4,6 +4,10 @@ description: 从文档、网页、微信读书、代码或技能工程制作 Ank
 agent_created: true
 ---
 
+<!-- STYLE-SYNC:START -->
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.21.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋19 项微调覆盖层 · 25,557 字符 / 26,588 字节 / 594 行 · md5 `22b01a17…`、sha1[:8] `849831bc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-27 19:30:50
+<!-- STYLE-SYNC:END -->
+
 # Anki 制卡
 
 以当前 `SKILL.md` 所在目录为技能根，每个专题独立使用一个 `OUT`。原文、原卡与已交付包都要保留。优先交付有证据且已审核的卡，问题卡说明缺口，修好后重发累计完整包。默认只生成文件。
@@ -93,3 +97,4 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 - 军队条线：军队→JD、军人→JR、军事→JS、部队→BD、军工→JG、国防→GF、战区→ZQ；冲突词用全拼区分（军委→JWEI、军情→JQING、军官→JGUAN、军衔→JXIAN）。
 - 长词优先替换；`军产`、`军粮`、`海军/陆军/空军`、`文职人员`、`装备/武器/导弹/舰艇/航母/战机` 等不自动替换，逐条人工判定。
 - 页脚只加在被改笔记的背面/Extra 底部，用折叠 `<details>` 只列本卡实际出现的缩写与全拼音；写入前备份，默认不同步 AnkiWeb。
+
