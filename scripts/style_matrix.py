@@ -108,7 +108,8 @@ DIAG = r"""async ([night, source]) => {
   for(const code of root.querySelectorAll('pre.code')) {
     const line=code.querySelector('.lc'),num=code.querySelector('.ln');
     codeSize=parseFloat(getComputedStyle(line).fontSize);
-    if(codeSize<(width<601?13:14))errors.push('代码小字 '+codeSize);
+    // v1.19.0 起 paper 全端统一代码字号 13px（PC 宽屏与手机一致，保留块内横滑），不再按宽度升到 14px。
+    if(codeSize<13)errors.push('代码小字 '+codeSize);
     const left=num.getBoundingClientRect().left;
     code.scrollLeft=10000;
     if(code.scrollLeft<10||!['auto','scroll'].includes(getComputedStyle(code).overflowX)||

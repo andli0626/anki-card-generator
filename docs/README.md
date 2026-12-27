@@ -33,3 +33,4 @@
 - [技能升级说明-2026-12-26-涉密缩写规则](技能升级说明-2026-12-26-涉密缩写规则.md)：v1.17.1 新增公安/警种/密级/军队条线缩写规则与页脚规范，补入 `SKILL.md` 与 `references/desensitization-abbreviations.md`。
 - [制卡质量、累计交付与五套主题验收](../references/delivery.md)（2026-12-18）　审核格式、旧包迁移、异常处理、人工样式补丁与离线矩阵。
 - [技能升级说明-页面静态复刻截图](技能升级说明-页面静态复刻截图.md)：v1.18.0 页面跑不起来时按源码证据绘制自包含 HTML 再截图（`page_replica.py` / `browser_shot.py`，`image_origin=page_mock`），与 `page_live` 实拍双路径并存；`code_scan` 多端页面候选、卡检/交付的覆盖与来源防混校验、`nqt-study` 五端 6 图回归。
+- [技能升级说明-2026-12-27-v1.19.0-paper样式全端阅读优化v2](技能升级说明-2026-12-27-v1.19.0-paper样式全端阅读优化v2.md)：v1.19.0 默认 paper 样式同步为 AnkiHub 当前 `paper-sheet · 全端阅读优化 v2`（v2.1.0，`md5 97b49db5`、`PAPER_SHA e01da978`）：PC 宽屏与手机同款题/答卡、答案胶囊、题干 19px 加粗、选项逐行、辅助信息浅灰斜体；`style_matrix --themes paper` 120 卡面全过。

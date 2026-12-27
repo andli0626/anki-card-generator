@@ -5,7 +5,7 @@
 | key | 名称 | 视觉 | 适用 | 正面是否显示分类 |
 |---|---|---|---|---|
 | `classic` | 清爽学术 | 白底、蓝标题、细分割线、19px/1.75 | 默认，通用复习 | 显示（小标签） |
-| `paper` | 纸感双卡（paper-sheet） | 暖米底 `#f4f0e5` + 题/答双白圆角卡 `#fffdf6`、棕色章节标签 `.chaptag`、答案顶部分隔线、虚线来源页脚；**自包含**（不追加 `_align.css`） | 默认，通用复习（2026-12-23 起本机全库统一） | 不显示（有 `Chapter` 字段时显示章节标签） |
+| `paper` | 纸感双卡（paper-sheet · 全端阅读优化 v2） | 暖米底 `#f4f0e5` + 题/答双卡；**PC 宽屏与手机同款**：题卡暖黄底 `#fdf3dd`＋左侧 4px 金棕条、答卡近纯白＋顶部「答案」胶囊、题干无衬线 700/19px、答案 17px/1.68、选项逐行、辅助信息灰色斜体；**自包含**（不追加 `_align.css`） | 默认，通用复习（2026-12-27 全端 v2 起本机全库统一） | 不显示（有 `Chapter` 字段时显示章节标签） |
 | `cornell` | 康奈尔三区 | 左侧 72px 线索栏 + 右侧问题；背面笔记区；底部双线总结带 | 教学、复盘、与拆点方法同构 | 线索栏即分类替代 |
 | `code` | 代码精讲 | 深色底 `#0d1117`、等宽代码块、荧光绿标记、橙色分类标签 | 技术栈、源码类卡片 | 显示（橙色标签） |
 | `dark` | 夜间聚焦 | 深灰底 `#1c1f24`、低饱和标签、21px 大字距 | 夜间、长时间复习 | 不显示 |
@@ -54,6 +54,7 @@ styles/<key>/
 - **模板**：`qfmt.html = <div class="sheet">__Q__</div>`，`afmt.html = {{FrontSide}}\n<div class="sheet"><div class="divider"><span>答案</span></div>__A__</div>`；填空题由 `card_render.templates()` 推导为「题 `{{cloze:Text}}` 白卡 + 答案 `{{Extra}}` 白卡」两段。
 - **margin-note 皮肤**（`styles/margin-note/style.css`）：给 MarginNote 导入类型（`.section` 直接承载段落、字段内自带 `.a/.b/.c` 布局类）用的同色系专用 CSS——`.section` 做成白圆角卡，**不**定义 `.a/.b/.q/.t` 等旧类名，避免污染 MN 字段。不是可出包主题（不在 `config.json` 的 `styles` 里），只由 `scripts/anki_restyle.py` 读取。
 - **全库统一脚本**：`python3 scripts/anki_restyle.py inventory`（只读盘点）→ `apply --execute`（经 AnkiConnect 改模板与 CSS）→ `verify`（复核，`remaining` 为空即达标）→ `preview`（无头 Chrome 渲染代表卡面）。以后升级 paper-sheet CSS 时，把新 CSS 覆盖进 `styles/paper/style.css` 再跑一遍 `apply --execute` + `verify` 即可让全库 200+ 笔记类型同步。
+- **全端阅读优化 v2**（2026-12-27，v1.19.0）：`style.css` 来自 AnkiHub 当前默认资产 `paper-sheet · 全端阅读优化 v2`（v2.1.0，19,787 字符 / 20,785 字节，`md5 97b49db5`、`sha1[:8] e01da978`），在 C「书卷阅读」基线（14,300 字符）之后追加 v2 段（文件共 543 行），不改 `qfmt.html` / `afmt.html`、不改 `scm`。v2 段要点：**全宽度生效（不再只写在 `@media max-width:480px` 里）**——题卡 `#fdf3dd`＋左侧 4px `#c8923f` 竖条，答卡 `#fffefb`＋琥珀「答案」胶囊（隐藏旧 `.divider`），题干系统无衬线 700/19px/1.5、答案 17px/1.68、`li` 项目符号琥珀色，`.typetag/.t/.tag` 淡底徽标、`.verdict` 琥珀小牌、`.cloze` 浅琥珀高亮、`pre.code` 13px/1.58、`th/td min-width:96px`；`.q/.front/.question/.stem{white-space:pre-line}` 保证题干原始换行逐行显示、选项一行一条；辅助信息 `.footer/.meta/.b/.src/.source/.foot/.dsh-meta` 浅灰斜体（`#756d60`，夜间自动换浅灰）弱化；夜间模式 `#2e3138`/`#242a31` 同步适配。`≤480px` 仅保留手机安全区专属留白，手机端视觉与 PC 一致。改这份 CSS 后必须同步 `scripts/anki_restyle.py` 的 `PAPER_SHA`（`tests/cards/test_meta_source_render.py` 会校验）。
 
 ## 配图与放大（5 套共用）
 
