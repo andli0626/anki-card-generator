@@ -89,7 +89,7 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 
 ## 主题维护与验收
 
-日常出包读取实际 `styles`。v1.17.0 的默认 `paper` 启用 C「书卷阅读」，v1.19.0 起升级为「全端阅读优化 v2」（PC 宽屏与手机同款：题卡暖黄底＋左金棕条、答卡「答案」胶囊、选项逐行、辅助信息浅灰斜体；`PAPER_SHA e01da978`，`md5 97b49db5`），直接运行 `style_matrix.py --themes paper` 验收，无需再次应用补丁。五主题 CSS 和 Cornell HTML 的 [历史人工维护补丁](anki-themes.patch) 及 [C 方案补丁](paper-reading-c.patch) 仅用于对应旧基线，不要向已升级版本重复应用。新样式补丁由维护者独立审核，使用 `--patch-file <路径> --themes paper` 在临时副本验收；脚本不向受保护目录注入样式。已有客户端自定义样式和模板需分别核对，单独同步共享排版无法替换整套主题，升级技能也不会自动修改 Anki 现有笔记。
+日常出包读取实际 `styles`。v1.17.0 的默认 `paper` 启用 C「书卷阅读」，v1.19.0 起升级为「全端阅读优化 v2」，v1.20.0 起再叠加 AnkiHub 已保存的微调覆盖层（PC 宽屏与手机同款：题卡暖黄底＋左金棕条、答卡「答案」胶囊、选项逐行；题干宋体 19px/1.25、答案 17px/1.54、代码 13px/1.4、辅助信息 10px 浅灰斜体、零圆角零间距、文字块间距 0.6×；`PAPER_SHA e8973cbc`，`md5 1a83986c`），直接运行 `style_matrix.py --themes paper` 验收，无需再次应用补丁。五主题 CSS 和 Cornell HTML 的 [历史人工维护补丁](anki-themes.patch) 及 [C 方案补丁](paper-reading-c.patch) 仅用于对应旧基线，不要向已升级版本重复应用。新样式补丁由维护者独立审核，使用 `--patch-file <路径> --themes paper` 在临时副本验收；脚本不向受保护目录注入样式。已有客户端自定义样式和模板需分别核对，单独同步共享排版无法替换整套主题，升级技能也不会自动修改 Anki 现有笔记。
 
 ```bash
 python3 scripts/style_matrix.py --patch --channel chrome --out "$REPORT/chrome"

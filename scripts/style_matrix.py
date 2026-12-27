@@ -101,7 +101,8 @@ DIAG = r"""async ([night, source]) => {
     if(!el.getClientRects().length)continue;
     if([...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))contrast(el);
     if(el.matches('.card') && el.scrollWidth>el.clientWidth+1)errors.push('卡面溢出');
-    if(el.matches('.src,.date,.hint,.typetag')&&parseFloat(getComputedStyle(el).fontSize)<12)errors.push('小字 '+el.className);
+    // v1.20.0 起 paper 含 AnkiHub 微调层：辅助信息（.src/.date）10px，其余小字（.hint/.typetag）仍 ≥12px。
+    if(el.matches('.src,.date,.hint,.typetag')&&parseFloat(getComputedStyle(el).fontSize)<10)errors.push('小字 '+el.className);
     if(el.matches('.codenote')&&parseFloat(getComputedStyle(el).fontSize)<14)errors.push('注释小字');
   }
   if(document.documentElement.scrollWidth>width)errors.push('页面溢出');

@@ -43,7 +43,7 @@ PAPER_CSS_PATH = os.path.join(SKILL, "styles", "paper", "style.css")
 MN_CSS_PATH = os.path.join(SKILL, "styles", "margin-note", "style.css")
 ZOOM_SCRIPT = card_render.ZOOM_SCRIPT
 PAPER_MARK = "/* paper-sheet"
-PAPER_SHA = "e01da978"  # paper-sheet 全端阅读优化 v2（PC 宽屏与手机同款：题卡暖黄+金棕条、答案胶囊、选项逐行、辅助信息灰色斜体）。
+PAPER_SHA = "e8973cbc"  # paper-sheet 全端阅读优化 v2 + AnkiHub 微调覆盖层（v1.20.0：宋体题干、紧凑行距/间距、卡片零圆角零间距、辅助信息 10px）。
 CHROME = os.path.expanduser(
     "~/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/"
     "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
