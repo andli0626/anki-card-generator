@@ -34,7 +34,14 @@ h1{margin:0 0 6px;font-size:24px;letter-spacing:.2px}
 .kv-item span{display:block;font-size:12px;color:var(--text-3)}
 .kv-item b{display:block;font-size:13.5px;margin:2px 0;font-weight:600}
 .kv-item i{display:block;font-style:normal;font-size:12px;color:var(--text-2)}
-.sync-cmd{margin-top:12px;padding:9px 12px;border-radius:9px;background:var(--bad-bg);color:var(--bad);font-size:13px}
+.sync-cmd{margin-top:12px;padding:9px 12px;border-radius:9px;background:var(--bad-bg);color:var(--bad);font-size:13px;line-height:1.9}
+.sync-cmd-ok{background:var(--ok-bg);color:var(--ok)}
+.sync-cmd code{background:#fff8;color:inherit}
+.pending-box{margin-top:12px;border:1px solid #f0c9c5;border-radius:10px;padding:10px 12px;background:#fff9f8}
+.pending-title{font-size:13px;font-weight:700;color:var(--bad);margin-bottom:6px}
+.pending-line{font-size:13px;color:var(--text-2);margin:3px 0}
+.pending-diff{margin:4px 0 6px;padding-left:18px;font-size:13px;color:var(--text-2)}
+.pending-none{font-size:12.5px;color:var(--text-3);margin:4px 0}
 .jump{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .jump a{text-decoration:none;color:var(--text-2);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px}
 .jump a.on{color:var(--gold);border-color:#e6c88a;background:var(--gold-bg);font-weight:600}
@@ -74,9 +81,9 @@ footer code{background:#e7ecf2}
       <h1>anki-card-generator · 笔记样式总览</h1>
       <p class="sub">技能当前支持 <b>5</b> 套出包样式 ＋ 1 套皮肤（非出包） · 默认样式 <span class="badge default">纸感双卡</span></p>
     </div>
-    <div class="hero-meta">技能版本 v1.22.0<br>生成于 2026-12-27 20:59</div>
+    <div class="hero-meta">技能版本 v1.23.0<br>生成于 2026-12-27 21:21</div>
   </div>
-  <section class="sync-card ok"><div class="sync-head"><span class="sync-dot"></span><h2>同步状态：已同步到位</h2><div class="sync-src">判定依据：实时导出（AnkiHub style_export）</div></div><p class="sync-line">技能 <code>styles/paper/style.css</code> 与 AnkiHub 当前默认样式（基础 CSS + 已保存微调）逐字节一致，md5 相同。</p><div class="kv"><div class="kv-item"><span>AnkiHub 默认资产</span><b>paper-sheet · 全端阅读优化 v2</b><i>paper-sheet-v2 · v2.1.0 · 清单 md5 97b49db5…</i></div><div class="kv-item"><span>AnkiHub 有效样式</span><b><code>md5 22b01a17…</code> · <code>sha1 849831bc</code></b><i>25,557 字符 / 594 行 · 微调 19 项 · 更新于 2026-12-27 19:30:50</i></div><div class="kv-item"><span>技能 paper 样式</span><b><code>md5 22b01a17…</code> · <code>sha1 849831bc</code></b><i>25,557 字符 / 594 行 · 模板 qfmt/afmt ✓</i></div><div class="kv-item"><span>最近同步记录</span><b>v1.21.0 · 2026-12-27 20:42:21</b><i>记录 md5 22b01a17…</i></div></div></section>
+  <section class="sync-card ok"><div class="sync-head"><span class="sync-dot"></span><h2>同步状态：已同步到位</h2><div class="sync-src">判定依据：实时导出（AnkiHub style_export）</div></div><p class="sync-line">技能 <code>styles/paper/style.css</code> 与 AnkiHub 当前默认样式（基础 CSS + 已保存微调）逐字节一致，md5 相同。</p><div class="kv"><div class="kv-item"><span>AnkiHub 默认资产</span><b>paper-sheet · 全端阅读优化 v2</b><i>paper-sheet-v2 · v2.1.0 · 清单 md5 97b49db5…</i></div><div class="kv-item"><span>AnkiHub 有效样式</span><b><code>md5 22b01a17…</code> · <code>sha1 849831bc</code></b><i>25,557 字符 / 594 行 · 微调 19 项 · 更新于 2026-12-27 19:30:50</i></div><div class="kv-item"><span>技能 paper 样式</span><b><code>md5 22b01a17…</code> · <code>sha1 849831bc</code></b><i>25,557 字符 / 594 行 · 模板 qfmt/afmt ✓</i></div><div class="kv-item"><span>最近同步记录</span><b>v1.21.0 · 2026-12-27 20:42:21</b><i>记录 md5 22b01a17…</i></div></div><div class="sync-cmd sync-cmd-ok">（技能当前功能版本 v1.23.0 高于最近一次样式同步记录 v1.21.0；样式本身已一致，属功能版本升级）</div></section>
   <nav class="jump" aria-label="样式跳转">
     <a href="#style-classic">classic</a><a href="#style-paper" class="on">paper <em>默认</em></a><a href="#style-cornell">cornell</a><a href="#style-code">code</a><a href="#style-dark">dark</a><a href="#style-margin-note">margin-note</a>
     <div class="view-toggle"><span>预览宽度</span><button type="button" data-vw="phone" class="on">手机 390</button><button type="button" data-vw="wide">宽屏 760</button></div>

@@ -7,17 +7,25 @@
 本脚本通过 AnkiHub 的 style_export dev bin（复用 tweak::render，字节确定性）拿 bundle，
 再比对 / 写入技能默认 styles/paper/style.css，并联动指纹、版本号、升级说明、文档索引与运行副本。
 
-用法（默认只读 --check，写操作必须显式传参）：
-  python3 scripts/sync_from_ankihub.py --check
-  python3 scripts/sync_from_ankihub.py --sync --dry-run
-  python3 scripts/sync_from_ankihub.py --sync
-  python3 scripts/sync_from_ankihub.py --sync --release
-  python3 scripts/sync_from_ankihub.py --push                 # 可选：推远端 + 等 GitHub Release
+触发原则（重要）：
+  客户端（AnkiHub）改样式/微调只是本机草稿，不会自动同步或发布技能；
+  写操作必须由用户主动触发并显式确认（交互终端 y/N，非交互必须带 --yes）。
+
+用法（默认只读 --check）：
+  python3 scripts/sync_from_ankihub.py --check                 # 只读比对 + 累积变更摘要（退出码 10=有差异）
+  python3 scripts/sync_from_ankihub.py --check --json          # 机器可读状态（供 AnkiHub 技能发布区）
+  python3 scripts/sync_from_ankihub.py --sync --dry-run        # 预览将写入什么（不写文件）
+  python3 scripts/sync_from_ankihub.py --sync --yes            # 写入工作树草稿（不提交不发版）
+  python3 scripts/sync_from_ankihub.py --release --yes         # 同步 + 门禁 + commit/tag + 运行副本
+  python3 scripts/sync_from_ankihub.py --release --yes --push --yes --remotes github,origin
+  python3 scripts/sync_from_ankihub.py --push --yes            # 推送已发布版本 + 等 GitHub Release
   python3 scripts/sync_from_ankihub.py --check --bundle-file /tmp/style-bundle.json
 
-退出码：0 一致/成功；10 有差异需同步（--check）；2 错误。
+版本号：--bump auto（默认）仅微调变化→patch，资产/基础 CSS/版本变化或首次→minor；可 --bump minor|patch|major 覆盖。
+退出码：0 一致/成功；10 有差异需同步（--check）；2 错误/未确认。
 """
 import argparse
+import contextlib
 import datetime
 import fnmatch
 import hashlib
@@ -318,6 +326,103 @@ def bump_version(version, kind="minor"):
     return f"{major}.{minor}.{patch + 1}"
 
 
+def auto_bump(state, bundle):
+    """按改动类型自动决定版本号：仅微调变化→patch；资产/基础 CSS/版本变化或首次→minor。
+
+    返回 (kind, reason)。state 为同步前的 style_sync_state.json（无记录视为首次）。
+    """
+    state = state or {}
+    a = (bundle or {}).get("asset") or {}
+    base = (bundle or {}).get("base") or {}
+    base_md5 = a.get("manifestMd5") or base.get("md5") or ""
+    old_base = state.get("manifestMd5") or ""
+    if not state.get("effectiveMd5"):
+        return "minor", "首次同步（无历史同步记录）"
+    if state.get("assetId") != bundle.get("assetId"):
+        return "minor", f"默认资产变化（{state.get('assetId') or '∅'} → {bundle.get('assetId')}）"
+    if old_base and base_md5 and old_base != base_md5:
+        return "minor", "基础资产 CSS 变化（manifest md5 不同）"
+    if state.get("assetVersion") and a.get("version") and state.get("assetVersion") != a.get("version"):
+        return "minor", f"资产版本变化（{state.get('assetVersion')} → {a.get('version')}）"
+    return "patch", "仅微调参数变化（基础资产与资产版本未变）"
+
+
+def confirm_write(action, summary, yes=False, stdin=None, stdout=None):
+    """写操作确认闸门：--yes 直接通过；交互终端 y/N（默认 N）；非交互直接拒绝（防误触/防自动触发）。"""
+    stdin = stdin if stdin is not None else sys.stdin
+    stdout = stdout if stdout is not None else sys.stdout
+    if yes:
+        return True
+    if summary:
+        print(summary, file=stdout)
+    try:
+        interactive = bool(stdin.isatty())
+    except Exception:  # noqa: BLE001
+        interactive = False
+    if not interactive:
+        print("已拒绝：写操作必须由用户显式触发并确认（非交互环境请加 --yes，例如 --release --yes）。"
+              "本次未做任何修改。", file=stdout)
+        return False
+    print("确认执行？[y/N] ", end="", file=stdout)
+    try:
+        stdout.flush()
+        line = stdin.readline()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return line.strip().lower() in ("y", "yes")
+
+
+def push_precheck(root):
+    """--push 前置校验：本地必须已发布（v<VERSION> tag 指向 HEAD）且工作树干净。"""
+    root = Path(root)
+
+    def git(*a):
+        return run_cmd(["git", *a], cwd=root, timeout=30)
+
+    if git("rev-parse", "--is-inside-work-tree").returncode != 0:
+        return {"ok": False, "error": "技能目录不是 git 仓库，无法推送"}
+    ver = read_text(root / VERSION).strip()
+    tag = f"v{ver}"
+    p = git("rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}")
+    if p.returncode != 0:
+        return {"ok": False, "error": f"本地尚未发布 {tag}：请先由你手动执行 --release --yes"}
+    tag_commit = (p.stdout or "").strip()
+    head = (git("rev-parse", "HEAD").stdout or "").strip()
+    if tag_commit != head:
+        return {"ok": False,
+                "error": f"{tag} 未指向当前 HEAD（{tag_commit[:8]} ≠ {head[:8]}）：请先执行 --release --yes"}
+    entries = git_status_entries(root)
+    if entries:
+        return {"ok": False, "error": "工作树有未提交改动：请先提交或清理后再推送（不会自动提交）"}
+    return {"ok": True, "version": ver, "tag": tag}
+
+
+def is_noop_release(report, entries, tag_at_head):
+    """样式已一致 + 工作树干净 + 当前版本 tag 指向 HEAD → 真 no-op（不跑门禁/不提交/不动运行副本）。"""
+    return (not report.get("changed")) and (not entries) and bool(tag_at_head)
+
+
+def release_precheck(root, report):
+    """--release 的只读预检：给出是否 no-op、当前版本/tag 状态。"""
+    root = Path(root)
+
+    def git(*a):
+        return run_cmd(["git", *a], cwd=root, timeout=30)
+
+    ver = read_text(root / VERSION).strip()
+    tag = f"v{ver}"
+    if git("rev-parse", "--is-inside-work-tree").returncode != 0:
+        return {"noop": False, "version": ver, "tag": tag, "entries": [], "tagAtHead": False}
+    entries = git_status_entries(root)
+    p = git("rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}")
+    tag_commit = (p.stdout or "").strip() if p.returncode == 0 else ""
+    head = (git("rev-parse", "HEAD").stdout or "").strip()
+    tag_at_head = bool(tag_commit) and tag_commit == head
+    return {"noop": is_noop_release(report, entries, tag_at_head),
+            "version": ver, "tag": tag, "entries": entries, "tagAtHead": tag_at_head,
+            "tagCommit": tag_commit, "head": head}
+
+
 def marker_body(bundle, version, params):
     eff = bundle["effective"]
     a = bundle.get("asset", {})
@@ -389,7 +494,8 @@ def update_docs_index(text, filename, version, bundle):
     return text + line + "\n", True
 
 
-def render_upgrade_doc(bundle, root, old_ver, new_ver, param_diff, gates=None, changed_files=None):
+def render_upgrade_doc(bundle, root, old_ver, new_ver, param_diff, gates=None, changed_files=None,
+                       bump_kind=None, bump_reason=""):
     root = Path(root)
     eff = bundle["effective"]
     a = bundle.get("asset", {})
@@ -401,10 +507,12 @@ def render_upgrade_doc(bundle, root, old_ver, new_ver, param_diff, gates=None, c
     lines.append("")
     lines.append(f"- 日期：{date}")
     lines.append(f"- 版本：v{old_ver} → v{new_ver}")
+    if bump_kind:
+        lines.append(f"- 版本规则：`--bump {bump_kind}`（{bump_reason or '规则判定'}）")
     tweak_part = f"＋已保存微调覆盖层（{len(params)} 项）" if params else "（无微调，纯基础 CSS）"
     lines.append(f"- 主题：同步 AnkiHub 默认资产 `{bundle['assetId']}`（{a.get('name', '')} v{a.get('version', '')}）"
                  f"{tweak_part}到 `styles/paper/style.css`")
-    lines.append("- 生成方式：`scripts/sync_from_ankihub.py --sync --release` 自动生成，请勿手改指纹数字")
+    lines.append("- 生成方式：由用户主动触发的 `scripts/sync_from_ankihub.py --release --yes` 生成，请勿手改指纹数字")
     lines.append("")
     lines.append("## 一、来源与指纹")
     lines.append("")
@@ -465,9 +573,13 @@ def render_upgrade_doc(bundle, root, old_ver, new_ver, param_diff, gates=None, c
     return "\n".join(lines)
 
 
-def apply_sync(bundle, root, bump="minor", dry_run=False, changed_files_out=None):
-    """把 bundle 写入技能仓库。返回摘要；幂等：无差异时不写、不涨版本。"""
+def apply_sync(bundle, root, bump="auto", dry_run=False, changed_files_out=None):
+    """把 bundle 写入技能仓库。返回摘要；幂等：无差异时不写、不涨版本。
+
+    bump="auto"（默认）：仅微调变化→patch；资产/基础 CSS/版本变化或首次→minor。
+    """
     root = Path(root)
+    old_state = read_state(root) or {}
     report = check_report(bundle, root, explicit_asset=True)
     if report["template_issues"]:
         raise SyncError("模板与样式资产不兼容，未写入：\n- " + "\n- ".join(report["template_issues"]))
@@ -475,12 +587,16 @@ def apply_sync(bundle, root, bump="minor", dry_run=False, changed_files_out=None
         ver = read_text(root / VERSION).strip()
         doc_rel = "docs/技能升级说明-%s-v%s-同步AnkiHub默认样式.md" % (today_str(), ver)
         return {"changed": False, "wrote": [], "old_version": None,
-                "new_version": ver,
+                "new_version": ver, "bump": None, "bump_reason": "",
                 "param_diff": [], "warnings": [], "message": "已是最新，无需同步",
                 "doc_rel": doc_rel if (Path(root) / doc_rel).exists() else None}
 
     old_ver = read_text(root / VERSION).strip()
-    new_ver = bump_version(old_ver, bump)
+    if bump == "auto":
+        bump_kind, bump_reason = auto_bump(old_state, bundle)
+    else:
+        bump_kind, bump_reason = bump, f"显式指定 --bump {bump}"
+    new_ver = bump_version(old_ver, bump_kind)
     eff = bundle["effective"]
     params = bundle.get("tweakParams") or {}
     param_diff = report["param_diff"]
@@ -527,7 +643,9 @@ def apply_sync(bundle, root, bump="minor", dry_run=False, changed_files_out=None
                 files[rel] = new_text
     doc_rel = "docs/技能升级说明-%s-v%s-同步AnkiHub默认样式.md" % (today_str(), new_ver)
     files[doc_rel] = render_upgrade_doc(bundle, root, old_ver, new_ver, param_diff, gates=None,
-                                        changed_files=[f for f in changed_files if f != doc_rel])
+                                        changed_files=[f for f in changed_files if f != doc_rel],
+                                        bump_kind=(f"auto → {bump_kind}" if bump == "auto" else bump_kind),
+                                        bump_reason=bump_reason)
     idx_text, added = update_docs_index(read_text(root / DOCS_INDEX), Path(doc_rel).name, new_ver, bundle)
     if added:
         files[DOCS_INDEX] = idx_text
@@ -580,6 +698,8 @@ def apply_sync(bundle, root, bump="minor", dry_run=False, changed_files_out=None
         "wrote": sorted(wrote),
         "old_version": old_ver,
         "new_version": new_ver,
+        "bump": bump_kind,
+        "bump_reason": bump_reason,
         "param_diff": param_diff,
         "warnings": warnings,
         "doc_rel": doc_rel,
@@ -844,17 +964,23 @@ def wait_github_release(version, repo="andli0626/anki-card-generator", timeout=1
 def build_parser():
     ap = argparse.ArgumentParser(description="同步 AnkiHub 默认笔记样式到 anki-card-generator 并发布新版本")
     ap.add_argument("--check", action="store_true", help="只读比对（默认动作）；有差异退出码 10")
-    ap.add_argument("--sync", action="store_true", help="写入样式/指纹/版本/文档/状态")
-    ap.add_argument("--release", action="store_true", help="同步 + 门禁 + 本地提交打标 + 更新运行副本")
-    ap.add_argument("--push", action="store_true", help="推远端并等 GitHub Release（best-effort）")
+    ap.add_argument("--sync", action="store_true", help="写入样式/指纹/版本/文档/状态（需 --yes）")
+    ap.add_argument("--release", action="store_true", help="同步 + 门禁 + 本地提交打标 + 更新运行副本（需 --yes）")
+    ap.add_argument("--push", action="store_true", help="推远端并等 GitHub Release（需 --yes，可单独用或配合 --release）")
+    ap.add_argument("--yes", "-y", action="store_true",
+                    help="显式确认写操作（非交互环境必须；不传则交互 y/N 或直接拒绝）")
     ap.add_argument("--dry-run", action="store_true", help="不写任何文件，只打印将发生的变化")
+    ap.add_argument("--json", action="store_true",
+                    help="机器可读输出：--check 输出状态 JSON；--release/--push 输出结果 JSON（日志走 stderr）")
     ap.add_argument("--ankihub-repo", default=os.environ.get("ANKIHUB_REPO", DEFAULT_ANKIHUB))
     ap.add_argument("--settings", default=None, help="settings.json 路径（默认 AnkiHub 本机配置）")
     ap.add_argument("--asset", default=None, help="要同步的资产 id（默认 settings 的默认资产）")
     ap.add_argument("--bundle-file", default=None, help="离线 bundle JSON（跳过 cargo 导出）")
     ap.add_argument("--no-tweak", action="store_true", help="忽略已保存微调，仅同步基础 CSS")
-    ap.add_argument("--bump", choices=("minor", "patch", "major"), default="minor")
-    ap.add_argument("--remotes", default="local,github", help="--push 使用的远端，逗号分隔（默认 local,github）")
+    ap.add_argument("--bump", choices=("auto", "minor", "patch", "major"), default="auto",
+                    help="版本号策略：auto（默认，仅微调→patch，资产/基础 CSS/版本变化或首次→minor）或强制 minor/patch/major")
+    ap.add_argument("--remotes", default="github,origin",
+                    help="--push 使用的远端，逗号分隔（默认 github,origin；可传 local,github 等）")
     ap.add_argument("--runtime-dir", action="append", default=None, help="运行副本目录，可重复传")
     ap.add_argument("--python", default=PY, help="跑门禁用的 python（默认当前解释器）")
     return ap
@@ -863,7 +989,50 @@ def build_parser():
 ARGS = None
 
 
-def print_check(report, bundle):
+def status_payload(report, bundle, root):
+    """只读状态载荷（--check --json），供 AnkiHub「技能发布」区消费。"""
+    root = Path(root)
+    state = report.get("state") or {}
+    skill_ver = read_text(root / VERSION).strip() if (root / VERSION).exists() else ""
+    bump_kind, bump_reason = auto_bump(state, bundle)
+    a = bundle.get("asset") or {}
+    changed = bool(report["changed"])
+    return {
+        "schema": 1,
+        "inSync": not changed,
+        "changed": changed,
+        "reasons": list(report.get("reasons") or []),
+        "paramDiff": [{"key": k, "old": o, "new": n} for k, o, n in report.get("param_diff") or []],
+        "currentMd5": report["current"]["md5"],
+        "targetMd5": report["target"]["md5"],
+        "currentSha1_8": report["current_sha"],
+        "targetSha1_8": report["target"]["sha1_8"],
+        "currentChars": report["current"]["chars"],
+        "targetChars": report["target"]["chars"],
+        "assetId": bundle.get("assetId"),
+        "assetName": a.get("name", ""),
+        "assetVersion": a.get("version", ""),
+        "manifestMd5": a.get("manifestMd5", ""),
+        "tweakUpdatedAt": bundle.get("tweakUpdatedAt"),
+        "tweakParamCount": len(bundle.get("tweakParams") or {}),
+        "tweakParams": bundle.get("tweakParams") or {},
+        "skillVersion": skill_ver,
+        "lastSynced": {
+            "skillVersion": state.get("skillVersion", ""),
+            "syncedAt": state.get("syncedAt", ""),
+            "effectiveMd5": state.get("effectiveMd5", ""),
+            "tweakUpdatedAt": state.get("tweakUpdatedAt", ""),
+        },
+        "autoBump": bump_kind,
+        "autoBumpReason": bump_reason,
+        "nextVersion": bump_version(skill_ver, bump_kind) if changed else skill_ver,
+        "assetWarning": report.get("asset_warning"),
+        "errors": [e for e in report.get("errors", []) if e != report.get("asset_warning")],
+        "manualOnly": True,
+    }
+
+
+def print_check(report, bundle, root=None, state=None):
     eff = bundle["effective"]
     a = bundle.get("asset", {})
     print(f"资产：{bundle['assetId']} · {a.get('name', '')} v{a.get('version', '')}（来源 {bundle.get('assetSource', '?')}）")
@@ -871,15 +1040,26 @@ def print_check(report, bundle):
           f"（微调 {len(bundle.get('tweakParams') or {})} 项，updatedAt {bundle.get('tweakUpdatedAt') or '—'}）")
     print(f"技能当前 style.css：md5 {report['current']['md5']} / sha1 {report['current_sha']} / {report['current']['chars']} 字符 / {report['current']['lines']} 行")
     if report["param_diff"]:
-        print("微调参数差异：")
+        print("累积微调参数差异（客户端已保存、尚未发布）：")
         for k, old, new in report["param_diff"]:
             o = "∅" if old is None else format_num(old)
             n = "∅" if new is None else format_num(new)
             print(f"  - {k}: {o} → {n}")
     if report["reasons"]:
-        print("结论：需要同步")
+        print("结论：有未发布改动（等待你手动触发发布）")
         for r in report["reasons"]:
             print("  *", r)
+        st = state if state is not None else (report.get("state") or {})
+        kind, reason = auto_bump(st, bundle)
+        ver_txt = ""
+        if root is not None and (Path(root) / VERSION).exists():
+            cur = read_text(Path(root) / VERSION).strip()
+            ver_txt = f"v{cur} → v{bump_version(cur, kind)}（{kind}：{reason}）"
+        else:
+            ver_txt = f"{kind}：{reason}"
+        print(f"预计版本：{ver_txt}")
+        print("说明：仅检查，不会自动同步/发布。确认要发布时由你手动执行：")
+        print("  python3 scripts/sync_from_ankihub.py --release --yes    # 本地发布；再加 --push --yes 推远端")
     else:
         print("结论：已一致，无需同步")
     for w in report.get("errors", []):
@@ -889,79 +1069,168 @@ def print_check(report, bundle):
         print("警告：", report["asset_warning"])
 
 
+def do_push(root, version, remotes):
+    """推送已发布版本的 main + tag 到远端并等 GitHub Release；返回 (code, payload)。"""
+    res = push_remotes(root, version, remotes)
+    print("远端推送结果（best-effort）：")
+    for r in res:
+        print("  -", r)
+    tag_ok = any(r.get("tag") for r in res)
+    gh_pushed = any(r.get("remote") == "github" and r.get("tag") for r in res)
+    if gh_pushed:
+        gh = wait_github_release(version)
+    else:
+        gh = {"ok": False, "reason": "github 未推送成功，跳过等待 Release"}
+    print("GitHub Release：", gh)
+    if not tag_ok:
+        print("补推命令示例：git push origin main && git push origin v" + version)
+    payload = {"ok": bool(tag_ok), "action": "push", "version": version, "tag": "v" + version,
+               "remotes": res, "githubRelease": gh}
+    return 0, payload
+
+
+def _validate_report(report):
+    if report.get("asset_warning"):
+        raise SyncError(report["asset_warning"])
+    if report.get("errors"):
+        raise SyncError("存在错误，未执行：\n- " + "\n- ".join(report["errors"]))
+
+
+def _run(args, root):
+    """执行 CLI 动作，返回 (exit_code, json_payload 或 None)。写操作一律经过确认闸门。"""
+    remotes = [x.strip() for x in args.remotes.split(",") if x.strip()]
+
+    # 单独 --push：不需要导出 bundle，只校验本地已发布
+    if args.push and not args.release and not args.sync and not args.check:
+        pre = push_precheck(root)
+        if not pre["ok"]:
+            raise SyncError(pre["error"])
+        summary = (f"即将推送已发布版本 {pre['tag']}：远端 {','.join(remotes)}（push main 与 tag，"
+                   f"github 成功后等待 Release）。")
+        if not args.dry_run and not confirm_write("push", summary, yes=args.yes):
+            return 2, {"ok": False, "action": "push", "refused": True,
+                       "error": "需要用户显式确认（--yes）"}
+        if args.dry_run:
+            print("[dry-run] " + summary)
+            return 0, {"ok": True, "action": "push", "dry_run": True, "version": pre["version"]}
+        return do_push(root, pre["version"], remotes)
+
+    bundle = load_bundle(args)
+    report = check_report(bundle, root, explicit_asset=bool(args.asset) or args.bundle_file is not None)
+
+    if args.release:
+        _validate_report(report)
+        print_check(report, bundle, root=root)
+        pre = release_precheck(root, report)
+        if pre["noop"] and not args.dry_run:
+            msg = (f"已一致，无待发布改动：样式无差异、工作树干净、{pre['tag']} 已指向当前 HEAD；"
+                   "未做任何提交/打标/改版本，也未动运行副本。")
+            print(msg)
+            payload = {"ok": True, "action": "release", "noop": True, "version": pre["version"],
+                       "tag": pre["tag"], "bump": None, "pushed": False,
+                       "message": msg, "manualOnly": True}
+            return 0, payload
+        kind, reason = auto_bump(report.get("state") or {}, bundle)
+        cur_ver = read_text(root / VERSION).strip()
+        new_ver = bump_version(cur_ver, kind) if report["changed"] else cur_ver
+        summary = (f"即将由你手动发布技能：v{cur_ver} → v{new_ver}（{kind}：{reason}）\n"
+                   f"  动作：写入样式与文档 → 跑门禁 → git commit + tag v{new_ver} → 备份并更新运行副本\n"
+                   + (f"  并在本地发布完成后推送到远端 {','.join(remotes)} 并等待 GitHub Release"
+                      if args.push else "  仅本地发布，不推送远端"))
+        if not args.dry_run and not confirm_write("release", summary, yes=args.yes):
+            return 2, {"ok": False, "action": "release", "refused": True,
+                       "error": "需要用户显式确认（--yes）"}
+        rel = release(bundle, root, args)
+        if rel.get("dry_run"):
+            return 0, {"ok": True, "action": "release", "dry_run": True, "sync": {
+                "changed": rel["sync"].get("changed"), "new_version": rel["sync"].get("new_version"),
+                "bump": rel["sync"].get("bump"), "bumpReason": rel["sync"].get("bump_reason"),
+                "wrote": rel["sync"].get("wrote")}}
+        post = check_report(bundle, root, explicit_asset=True)
+        if post["changed"]:
+            raise SyncError("发布后复核仍显示有差异：" + "；".join(post["reasons"]))
+        print("发布后复核：--check 一致（幂等）")
+        ver = rel["sync"].get("new_version") or read_text(root / VERSION).strip()
+        payload = {
+            "ok": True, "action": "release", "noop": False, "version": ver, "tag": f"v{ver}",
+            "previousVersion": cur_ver, "bump": rel["sync"].get("bump"),
+            "bumpReason": rel["sync"].get("bump_reason"),
+            "paramDiff": [{"key": k, "old": o, "new": n} for k, o, n in rel["sync"].get("param_diff") or []],
+            "changedFiles": rel["sync"].get("wrote") or [],
+            "gates": [{"name": n, "cmd": c, "result": r} for n, c, r in (rel.get("gates") or [])],
+            "runtime": rel.get("runtime") or [],
+            "pushed": False, "manualOnly": True,
+        }
+        code = 0
+        if args.push:
+            push_pre = push_precheck(root)
+            if not push_pre["ok"]:
+                raise SyncError(push_pre["error"])
+            code, push_payload = do_push(root, ver, remotes)
+            payload["pushed"] = True
+            payload["push"] = push_payload
+        return code, payload
+
+    if args.sync:
+        _validate_report(report)
+        print_check(report, bundle, root=root)
+        kind, reason = auto_bump(report.get("state") or {}, bundle)
+        cur_ver = read_text(root / VERSION).strip()
+        if not args.dry_run and report["changed"]:
+            summary = (f"即将写入技能工作树草稿：v{cur_ver} → v{bump_version(cur_ver, kind)}（{kind}：{reason}），"
+                       "只改文件不提交/不打标/不动运行副本。")
+            if not confirm_write("sync", summary, yes=args.yes):
+                return 2, {"ok": False, "action": "sync", "refused": True,
+                           "error": "需要用户显式确认（--yes）"}
+        res = apply_sync(bundle, root, bump=args.bump, dry_run=args.dry_run)
+        if not res["changed"]:
+            print(res["message"])
+            return 0, {"ok": True, "action": "sync", "changed": False,
+                       "version": read_text(root / VERSION).strip()}
+        print(("将写入：\n  - " if args.dry_run else "已写入：\n  - ") + "\n  - ".join(res["wrote"]))
+        print(f"版本：{res['old_version']} → {res['new_version']}（{res['bump']}：{res['bump_reason']}）")
+        for w in res["warnings"]:
+            print("提示：", w)
+        payload = {"ok": True, "action": "sync", "changed": True, "dryRun": bool(args.dry_run),
+                   "previousVersion": res["old_version"], "version": res["new_version"],
+                   "bump": res["bump"], "bumpReason": res["bump_reason"], "wrote": res["wrote"]}
+        if args.dry_run:
+            return 0, payload
+        post = check_report(bundle, root, explicit_asset=True)
+        if post["changed"]:
+            raise SyncError("写入后复核仍有差异：" + "；".join(post["reasons"]))
+        print("写入后复核：--check 一致")
+        print("下一步（需由你手动执行）：python3 scripts/sync_from_ankihub.py --release --yes（门禁 + 本地发布）")
+        return 0, payload
+
+    # 默认：--check（只读，永不写文件）
+    print_check(report, bundle, root=root)
+    payload = status_payload(report, bundle, root)
+    if report.get("asset_warning") or report.get("errors"):
+        return 2, payload
+    return (10 if report["changed"] else 0), payload
+
+
 def main(argv=None):
     global ARGS
     ap = build_parser()
     args = ap.parse_args(argv)
     ARGS = args
     root = Path(os.environ.get("SYNC_SKILL_ROOT", str(ROOT)))
+    json_mode = bool(getattr(args, "json", False))
+    real_stdout = sys.stdout
     try:
-        bundle = load_bundle(args)
-        report = check_report(bundle, root, explicit_asset=bool(args.asset) or args.bundle_file is not None)
-
-        if args.push:
-            ver = read_text(root / VERSION).strip()
-            remotes = [x.strip() for x in args.remotes.split(",") if x.strip()]
-            res = push_remotes(root, ver, remotes)
-            print("远端推送结果（best-effort）：")
-            for r in res:
-                print("  -", r)
-            gh_pushed = any(r.get("remote") == "github" and r.get("tag") for r in res)
-            if gh_pushed:
-                gh = wait_github_release(ver)
-            else:
-                gh = {"ok": False, "reason": "github 未推送成功，跳过等待 Release"}
-            print("GitHub Release：", gh)
-            if not any(r.get("tag") for r in res):
-                print("补推命令示例：git push local main && git push local v" + ver)
-            return 0
-
-        if args.release:
-            if report.get("asset_warning"):
-                raise SyncError(report["asset_warning"])
-            if report.get("errors"):
-                raise SyncError("存在错误，未执行：\n- " + "\n- ".join(report["errors"]))
-            print_check(report, bundle)
-            rel = release(bundle, root, args)
-            if rel.get("dry_run"):
-                return 0
-            post = check_report(bundle, root, explicit_asset=True)
-            if post["changed"]:
-                raise SyncError("发布后复核仍显示有差异：" + "；".join(post["reasons"]))
-            print("发布后复核：--check 一致（幂等）")
-            return 0
-
-        if args.sync:
-            if report.get("asset_warning"):
-                raise SyncError(report["asset_warning"])
-            if report.get("errors"):
-                raise SyncError("存在错误，未执行：\n- " + "\n- ".join(report["errors"]))
-            print_check(report, bundle)
-            res = apply_sync(bundle, root, bump=args.bump, dry_run=args.dry_run)
-            if not res["changed"]:
-                print(res["message"])
-                return 0
-            print(("将写入：\n  - " if args.dry_run else "已写入：\n  - ") + "\n  - ".join(res["wrote"]))
-            print(f"版本：{res['old_version']} → {res['new_version']}")
-            for w in res["warnings"]:
-                print("提示：", w)
-            if args.dry_run:
-                return 0
-            post = check_report(bundle, root, explicit_asset=True)
-            if post["changed"]:
-                raise SyncError("写入后复核仍有差异：" + "；".join(post["reasons"]))
-            print("写入后复核：--check 一致")
-            print("下一步：python3 scripts/sync_from_ankihub.py --release（门禁 + 本地发布）")
-            return 0
-
-        # 默认：--check
-        print_check(report, bundle)
-        if report.get("asset_warning"):
-            return 2
-        if report.get("errors"):
-            return 2
-        return 10 if report["changed"] else 0
+        if json_mode:
+            with contextlib.redirect_stdout(sys.stderr):
+                code, payload = _run(args, root)
+            if payload is not None:
+                print(json.dumps(payload, ensure_ascii=False, indent=2), file=real_stdout)
+            return code
+        code, _ = _run(args, root)
+        return code
     except SyncError as e:
+        if json_mode:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False, indent=2), file=real_stdout)
         print("sync_from_ankihub 错误：" + str(e), file=sys.stderr)
         return 2
     except KeyboardInterrupt:

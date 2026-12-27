@@ -5,13 +5,17 @@
 全部用 fixture bundle + 临时技能目录，不依赖 AnkiHub 仓库、cargo、网络或 git 远端。
 运行：python -m unittest discover -s tests -p 'test_*.py'
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = Path(os.path.dirname(os.path.dirname(HERE)))
@@ -235,6 +239,225 @@ class TestCheckAndSync(unittest.TestCase):
         self.assertIn("∅（移除）", doc)
         self.assertIn("无（基础 CSS 原样使用）", doc)
         self.assertIn("无微调，纯基础 CSS", doc)
+
+
+class TestManualPublishGuard(unittest.TestCase):
+    """手动触发规则：确认闸门 / 自动版本 / 无改动 no-op / 推送前置 / --json。"""
+
+    def test_auto_bump(self):
+        b = make_bundle()
+        self.assertEqual(S.auto_bump({}, b)[0], "minor")
+        state = {"effectiveMd5": "x", "assetId": "paper-sheet-v2",
+                 "manifestMd5": "97b49db59f0397d35c883970326af74e", "assetVersion": "2.1.0"}
+        kind, reason = S.auto_bump(state, b)
+        self.assertEqual(kind, "patch")
+        self.assertIn("仅微调", reason)
+        self.assertEqual(S.auto_bump(dict(state, assetId="paper-sheet-compact-v1"), b)[0], "minor")
+        self.assertEqual(S.auto_bump(dict(state, manifestMd5="other"), b)[0], "minor")
+        self.assertEqual(S.auto_bump(dict(state, assetVersion="2.0.0"), b)[0], "minor")
+
+    def test_confirm_write_gate(self):
+        out = io.StringIO()
+        self.assertTrue(S.confirm_write("x", "summary", yes=True, stdin=io.StringIO(""), stdout=out))
+        out = io.StringIO()
+        self.assertFalse(S.confirm_write("x", "summary", yes=False, stdin=io.StringIO("y\n"), stdout=out))
+        self.assertIn("--yes", out.getvalue())
+
+        class TTY(io.StringIO):
+            def isatty(self):
+                return True
+
+        out = io.StringIO()
+        self.assertFalse(S.confirm_write("x", "s", yes=False, stdin=TTY("\n"), stdout=out))
+        out = io.StringIO()
+        self.assertTrue(S.confirm_write("x", "s", yes=False, stdin=TTY("y\n"), stdout=out))
+        out = io.StringIO()
+        self.assertFalse(S.confirm_write("x", "s", yes=False, stdin=TTY("yes please\n"), stdout=out))
+        out = io.StringIO()
+        self.assertTrue(S.confirm_write("x", "s", yes=False, stdin=TTY("YES\n"), stdout=out))
+
+    def test_is_noop_release(self):
+        self.assertTrue(S.is_noop_release({"changed": False}, [], True))
+        self.assertFalse(S.is_noop_release({"changed": True}, [], True))
+        self.assertFalse(S.is_noop_release({"changed": False}, [" M VERSION"], True))
+        self.assertFalse(S.is_noop_release({"changed": False}, [], False))
+
+    def _git(self, root, *args):
+        return subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True)
+
+    def test_push_precheck_requires_local_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_tree(tmp)
+            self._git(root, "init", "-q")
+            self._git(root, "config", "user.name", "t")
+            self._git(root, "config", "user.email", "t@example.com")
+            self._git(root, "add", "-A")
+            self._git(root, "commit", "-q", "-m", "init")
+            pre = S.push_precheck(root)
+            self.assertFalse(pre["ok"])
+            self.assertIn("尚未发布", pre["error"])
+            self._git(root, "tag", "v1.20.0")
+            self.assertTrue(S.push_precheck(root)["ok"])
+            (root / "README.md").write_text("changed\n", encoding="utf-8")
+            self.assertIn("未提交", S.push_precheck(root)["error"])
+
+    def test_cli_gate_and_auto_bump_and_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_tree(tmp)
+            bf = Path(tmp) / "bundle.json"
+            bf.write_text(json.dumps(make_bundle(line_height=1.64)), encoding="utf-8")
+            env = {"SYNC_SKILL_ROOT": str(root)}
+            old_css = (root / S.STYLE_CSS).read_text(encoding="utf-8")
+
+            # 1) 非交互且未带 --yes：拒绝、零写入、退出码 2
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(buf):
+                code = S.main(["--bundle-file", str(bf), "--sync"])
+            self.assertEqual(code, 2)
+            self.assertEqual((root / S.VERSION).read_text(encoding="utf-8").strip(), "1.20.0")
+            self.assertEqual((root / S.STYLE_CSS).read_text(encoding="utf-8"), old_css)
+            self.assertFalse((root / S.STATE).exists())
+
+            # 2) --check --json 只读：有差异 exit 10，字段齐全
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(out):
+                code = S.main(["--bundle-file", str(bf), "--check", "--json"])
+            self.assertEqual(code, 10)
+            st = json.loads(out.getvalue())
+            self.assertFalse(st["inSync"])
+            self.assertTrue(st["manualOnly"])
+            self.assertEqual(st["skillVersion"], "1.20.0")
+            self.assertEqual(st["autoBump"], "minor")
+            self.assertEqual(st["nextVersion"], "1.21.0")
+            self.assertIn("aLineHeight", [d["key"] for d in st["paramDiff"]])
+
+            # 3) --release --dry-run 不需要确认也不写
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(buf):
+                code = S.main(["--bundle-file", str(bf), "--release", "--dry-run"])
+            self.assertEqual(code, 0)
+            self.assertEqual((root / S.VERSION).read_text(encoding="utf-8").strip(), "1.20.0")
+
+            # 4) --sync --yes：首次同步走 minor
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(buf):
+                code = S.main(["--bundle-file", str(bf), "--sync", "--yes"])
+            self.assertEqual(code, 0)
+            self.assertEqual((root / S.VERSION).read_text(encoding="utf-8").strip(), "1.21.0")
+
+            # 5) 再改一次微调：--check --json 建议 patch；--sync --yes 按 patch 涨版本并写判定依据
+            bf2 = Path(tmp) / "bundle2.json"
+            bf2.write_text(json.dumps(make_bundle(line_height=1.70)), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(out):
+                code = S.main(["--bundle-file", str(bf2), "--check", "--json"])
+            self.assertEqual(code, 10)
+            st = json.loads(out.getvalue())
+            self.assertEqual(st["autoBump"], "patch")
+            self.assertEqual(st["nextVersion"], "1.21.1")
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(buf):
+                code = S.main(["--bundle-file", str(bf2), "--sync", "--yes"])
+            self.assertEqual(code, 0)
+            self.assertEqual((root / S.VERSION).read_text(encoding="utf-8").strip(), "1.21.1")
+            docs = list((root / "docs").glob("技能升级说明-*-v1.21.1-*.md"))
+            self.assertEqual(len(docs), 1)
+            self.assertIn("`--bump auto → patch`", docs[0].read_text(encoding="utf-8"))
+            self.assertIn("仅微调参数变化", docs[0].read_text(encoding="utf-8"))
+
+            # 6) 已一致：--check --json exit 0 / inSync true
+            #    （样式已一致但 state skilVersion 与 VERSION 同；工作树非 git）
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(out):
+                code = S.main(["--bundle-file", str(bf2), "--check", "--json"])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(out.getvalue())["inSync"])
+
+    def test_release_noop_and_refuse_leave_repo_untouched(self):
+        """已一致且 tag 指向 HEAD、工作树干净：--release --yes 真 no-op，不跑门禁不改文件。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_tree(tmp)
+            old_b = make_bundle(line_height=1.54)
+            state = {"schema": 1, "assetId": "paper-sheet-v2", "assetVersion": "2.1.0",
+                     "manifestMd5": "97b49db59f0397d35c883970326af74e",
+                     "effectiveMd5": old_b["effective"]["md5"],
+                     "tweakParamsSha1": S.tweak_params_sha1(old_b["tweakParams"]),
+                     "tweakParamCount": 3}
+            (root / S.STATE).write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            bf = Path(tmp) / "bundle.json"
+            bf.write_text(json.dumps(old_b), encoding="utf-8")
+            self._git(root, "init", "-q")
+            self._git(root, "config", "user.name", "t")
+            self._git(root, "config", "user.email", "t@example.com")
+            self._git(root, "add", "-A")
+            self._git(root, "commit", "-q", "-m", "init")
+            self._git(root, "tag", "v1.20.0")
+            env = {"SYNC_SKILL_ROOT": str(root)}
+            calls = []
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    mock.patch.object(S, "run_gates", side_effect=lambda *a, **k: calls.append(1)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = S.main(["--bundle-file", str(bf), "--release", "--yes"])
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [])
+            self.assertEqual(self._git(root, "rev-list", "--count", "HEAD").stdout.strip(), "1")
+
+            # 无 --yes 且有差异：非交互拒绝
+            bf2 = Path(tmp) / "bundle2.json"
+            bf2.write_text(json.dumps(make_bundle(line_height=1.64)), encoding="utf-8")
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = S.main(["--bundle-file", str(bf2), "--release"])
+            self.assertEqual(code, 2)
+            self.assertEqual((root / S.VERSION).read_text(encoding="utf-8").strip(), "1.20.0")
+
+    def test_release_json_combines_push(self):
+        """--release --yes --json --push --yes：单次确认完成本地发布，再推远端并输出结果 JSON。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_tree(tmp)
+            bf = Path(tmp) / "bundle.json"
+            bf.write_text(json.dumps(make_bundle(line_height=1.64)), encoding="utf-8")
+            self._git(root, "init", "-q")
+            self._git(root, "config", "user.name", "t")
+            self._git(root, "config", "user.email", "t@example.com")
+            self._git(root, "add", "-A")
+            self._git(root, "commit", "-q", "-m", "init")
+            env = {"SYNC_SKILL_ROOT": str(root)}
+            pushed = {}
+
+            def fake_push(r, ver, remotes):
+                pushed["ver"] = ver
+                pushed["remotes"] = remotes
+                return [{"remote": x, "branch": True, "tag": True} for x in remotes]
+
+            def fake_gates(r, python=None):
+                return [("假门禁", "fake", "通过")], True
+
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("")), \
+                    mock.patch.object(S, "run_gates", side_effect=fake_gates), \
+                    mock.patch.object(S, "sync_runtime", return_value=[]), \
+                    mock.patch.object(S, "push_remotes", side_effect=fake_push), \
+                    mock.patch.object(S, "wait_github_release", return_value={"ok": True}), \
+                    contextlib.redirect_stdout(out):
+                code = S.main(["--bundle-file", str(bf), "--release", "--yes", "--json",
+                               "--push", "--yes", "--remotes", "github,origin"])
+            self.assertEqual(code, 0)
+            res = json.loads(out.getvalue())
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["version"], "1.21.0")
+            self.assertEqual(res["bump"], "minor")
+            self.assertTrue(res["pushed"])
+            self.assertTrue(res["push"]["ok"])
+            self.assertEqual(pushed["ver"], "1.21.0")
+            self.assertEqual(pushed["remotes"], ["github", "origin"])
 
 
 class TestRealRepoInvariants(unittest.TestCase):

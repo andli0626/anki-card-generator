@@ -271,6 +271,7 @@ def live_from_exporter(exporter):
             "effectiveChars": eff.get("chars"),
             "effectiveLines": eff.get("lines"),
             "tweakCount": len(bundle.get("tweakParams") or {}),
+            "tweakParams": bundle.get("tweakParams") or {},
             "tweakUpdatedAt": bundle.get("tweakUpdatedAt") or "",
             "settingsPath": bundle.get("settingsPath") or "",
             "exporter": exporter,
@@ -377,9 +378,35 @@ def build_report(root=ROOT, live="auto", exporter=None, now=None, with_preview=T
         if live_info:
             reasons.append("AnkiHub 微调更新于 %s，晚于同步记录 %s" % (target["tweakUpdatedAt"], state["tweakUpdatedAt"]))
 
+    sync_ok = in_sync and not reasons
+    pending = None
+    if not sync_ok:
+        pending = {"reasons": list(reasons), "paramDiff": [], "bump": "", "bumpReason": "",
+                   "nextVersion": version, "currentVersion": version, "error": None}
+        try:
+            import sync_from_ankihub as _sync_mod
+            old_css = read_text(root / "styles" / "paper" / "style.css")
+            old_params, _ = _sync_mod.parse_override_params(old_css)
+            new_params = (live_info or {}).get("tweakParams") or {}
+            pd = _sync_mod.diff_params(old_params, new_params or {})
+            kind, reason = _sync_mod.auto_bump(state, {
+                "assetId": target.get("assetId"),
+                "asset": {"version": target.get("assetVersion") or "",
+                          "manifestMd5": target.get("manifestMd5") or ""},
+                "base": {},
+            })
+            pending.update(
+                paramDiff=[{"key": k, "old": o, "new": n} for k, o, n in pd],
+                bump=kind, bumpReason=reason,
+                nextVersion=_sync_mod.bump_version(version, kind) if version else "")
+        except Exception as e:  # noqa: BLE001
+            pending["error"] = str(e)[:200]
+
     sync = {
-        "inSync": in_sync and not reasons,
+        "inSync": sync_ok,
         "reasons": reasons,
+        "pending": pending,
+        "skillVersion": version,
         "mode": "live" if live_info else "state",
         "label": target["label"],
         "liveError": live_error,
@@ -436,13 +463,25 @@ def render_sync(sync):
     ok = sync["inSync"]
     t = sync["target"]
     st = sync["state"]
+    pending = sync.get("pending") or {}
+    cur_ver = sync.get("skillVersion") or ""
+    rec_ver = st.get("skillVersion") or ""
     cls = "ok" if ok else "warn"
-    title = "已同步到位" if ok else "未同步（技能与 AnkiHub 默认样式不一致）"
     if ok:
+        title = "已同步到位"
         line = ("技能 <code>styles/paper/style.css</code> 与 AnkiHub 当前默认样式"
                 "（基础 CSS + 已保存微调）逐字节一致，md5 相同。")
+        ver_note = ""
+        if cur_ver and rec_ver and cur_ver != rec_ver:
+            ver_note = ("（技能当前功能版本 v%s 高于最近一次样式同步记录 v%s；样式本身已一致，属功能版本升级）"
+                        % (e(cur_ver), e(rec_ver)))
+        elif cur_ver:
+            ver_note = "（技能版本 v%s 与同步记录一致）" % e(cur_ver)
     else:
-        line = "技能 <code>styles/paper/style.css</code> 与 AnkiHub 当前默认样式不一致：" + "；".join(sync["reasons"])
+        title = "有未发布改动（等待你手动发布）"
+        line = ("客户端（AnkiHub）保存的改动只是本机草稿：技能仓库未改动、版本未变、运行副本未更新。"
+                "原因：" + "；".join(sync["reasons"]))
+        ver_note = ""
     cells = [
         ("AnkiHub 默认资产", e(t.get("assetName") or "—"),
          "%s · v%s · 清单 md5 %s" % (e(t.get("assetId") or "—"), e(t.get("assetVersion") or "—"),
@@ -458,26 +497,60 @@ def render_sync(sync):
          "%s 字符 / %s 行 · 模板 qfmt/afmt %s" % (
              fmt_num(sync.get("paperChars")), fmt_num(sync.get("paperLines")),
              ("✓" if sync.get("paperTemplates") else ("—" if sync.get("paperTemplates") is None else "✗")))),
-        ("最近同步记录", "v%s · %s" % (e(st.get("skillVersion") or "—"), e(st.get("syncedAt") or "—")),
+        ("最近同步记录", "v%s · %s" % (e(rec_ver or "—"), e(st.get("syncedAt") or "—")),
          "记录 md5 %s…" % e((st.get("effectiveMd5") or "")[:8])),
     ]
     kv = "".join(
         '<div class="kv-item"><span>%s</span><b>%s</b><i>%s</i></div>' % (e(k), v, sub)
         for k, v, sub in cells
     )
-    cmd = ""
+    extra = ""
     if not ok:
-        cmd = ('<div class="sync-cmd">下一步：<code>python3 scripts/sync_from_ankihub.py --sync --release</code>'
-               '（之后用 <code>python3 scripts/style_gallery.py</code> 重新生成本页）</div>')
+        pd = pending.get("paramDiff") or []
+        diff_rows = "".join(
+            '<li><code>%s</code>：<b>%s</b> → <b>%s</b></li>' % (
+                e(d["key"]), e("∅（未设置）" if d["old"] is None else d["old"]),
+                e("∅（移除）" if d["new"] is None else d["new"]))
+            for d in pd
+        )
+        diff_html = ('<ul class="pending-diff">%s</ul>' % diff_rows if diff_rows
+                     else '<div class="pending-none">无微调参数差异（由资产/基础 CSS 变化触发）</div>')
+        bump = pending.get("bump") or ""
+        next_v = pending.get("nextVersion") or ""
+        if bump and next_v and cur_ver:
+            ver_line = ("预计版本：<b>v%s → v%s</b>（<code>%s</code>：%s）"
+                        % (e(cur_ver), e(next_v), e(bump), e(pending.get("bumpReason") or "")))
+        else:
+            ver_line = "预计版本：发布时按改动类型自动判断（仅微调→patch，资产/基础 CSS 变化→minor）"
+        last = ("上次同步：v%s · %s%s" % (
+            e(rec_ver or "—"), e(st.get("syncedAt") or "—"),
+            ("；技能当前版本 v%s" % e(cur_ver)) if cur_ver else ""))
+        err = ('<div class="pending-none">差异计算提示：%s</div>' % e(pending["error"])) if pending.get("error") else ""
+        extra = (
+            '<div class="pending-box">'
+            '<div class="pending-title">累积变更（截至本次生成，尚未发布到技能）</div>'
+            '<div class="pending-line">%s</div>%s'
+            '<div class="pending-line">%s</div>%s'
+            '<div class="pending-line">%s</div>'
+            '<div class="sync-cmd">仅由你手动发布：在 AnkiHub「笔记样式 → 技能发布」点「同步并发布技能…」并确认，'
+            '或在终端执行<br>'
+            '<code>python3 scripts/sync_from_ankihub.py --release --yes</code>（仅本地发布）<br>'
+            '<code>python3 scripts/sync_from_ankihub.py --release --yes --push --yes --remotes github,origin</code>'
+            '（本地 + 推 GitHub/Gitee 并等 Release）<br>'
+            '保存微调 / 切默认资产 / 一键替换都不会自动同步或发版；发布后用 <code>python3 scripts/style_gallery.py</code> 重新生成本页。</div>'
+            '</div>' % (ver_line, diff_html, last, err, "")
+        )
     src = '<div class="sync-src">判定依据：%s' % e(sync["label"])
     if sync.get("liveError") and sync["mode"] == "state":
         src += ' · 未取到实时导出：%s' % e(sync["liveError"])
     src += "</div>"
+    if ok and ver_note:
+        extra = '<div class="sync-cmd sync-cmd-ok">%s</div>' % ver_note
     return (
         '<section class="sync-card %s">'
         '<div class="sync-head"><span class="sync-dot"></span><h2>同步状态：%s</h2>%s</div>'
         '<p class="sync-line">%s</p><div class="kv">%s</div>%s</section>'
-        % (cls, e(title), src, line, kv, cmd)
+        % (cls, e(title), src, line, kv, extra)
     )
 
 
@@ -594,7 +667,14 @@ h1{margin:0 0 6px;font-size:24px;letter-spacing:.2px}
 .kv-item span{display:block;font-size:12px;color:var(--text-3)}
 .kv-item b{display:block;font-size:13.5px;margin:2px 0;font-weight:600}
 .kv-item i{display:block;font-style:normal;font-size:12px;color:var(--text-2)}
-.sync-cmd{margin-top:12px;padding:9px 12px;border-radius:9px;background:var(--bad-bg);color:var(--bad);font-size:13px}
+.sync-cmd{margin-top:12px;padding:9px 12px;border-radius:9px;background:var(--bad-bg);color:var(--bad);font-size:13px;line-height:1.9}
+.sync-cmd-ok{background:var(--ok-bg);color:var(--ok)}
+.sync-cmd code{background:#fff8;color:inherit}
+.pending-box{margin-top:12px;border:1px solid #f0c9c5;border-radius:10px;padding:10px 12px;background:#fff9f8}
+.pending-title{font-size:13px;font-weight:700;color:var(--bad);margin-bottom:6px}
+.pending-line{font-size:13px;color:var(--text-2);margin:3px 0}
+.pending-diff{margin:4px 0 6px;padding-left:18px;font-size:13px;color:var(--text-2)}
+.pending-none{font-size:12.5px;color:var(--text-3);margin:4px 0}
 .jump{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .jump a{text-decoration:none;color:var(--text-2);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px}
 .jump a.on{color:var(--gold);border-color:#e6c88a;background:var(--gold-bg);font-weight:600}

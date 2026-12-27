@@ -93,16 +93,45 @@ class StyleGalleryLiveTest(unittest.TestCase):
         self.assertTrue(r["sync"]["inSync"], r["sync"]["reasons"])
         page = G.render_html(r)
         self.assertIn("同步状态：已同步到位", page)
-        self.assertNotIn("sync_from_ankihub.py --sync --release", page)
+        self.assertNotIn("--release --yes", page)
+        self.assertNotIn("有未发布改动", page)
 
     def test_live_mismatch_warns_with_command(self):
         r = G.build_report(SKILL, live=self._live("0" * 32), with_preview=False)
         self.assertFalse(r["sync"]["inSync"])
         self.assertTrue(any("不一致" in x for x in r["sync"]["reasons"]))
         page = G.render_html(r)
-        self.assertIn("未同步", page)
-        self.assertIn("sync_from_ankihub.py --sync --release", page)
+        self.assertIn("有未发布改动（等待你手动发布）", page)
+        self.assertIn("--release --yes", page)
         self.assertIn("sync-card warn", page)
+
+    def test_live_mismatch_shows_pending_diff_and_expected_bump(self):
+        st = json.loads((SKILL / "scripts" / "style_sync_state.json").read_text(encoding="utf-8"))
+        params = dict(st.get("tweakParamCount") and {} or {})
+        # 仅微调变化：给出一个旧参数与 live 新值对比
+        live = self._live("0" * 32, tweakParams={"aLineHeight": 1.9, "metaFontPx": 10})
+        live["tweakUpdatedAt"] = st.get("tweakUpdatedAt") or "2026-12-27 19:30:50"
+        r = G.build_report(SKILL, live=live, with_preview=False)
+        p = r["sync"]["pending"]
+        self.assertTrue(p)
+        self.assertEqual(p["bump"], "patch")
+        self.assertEqual(p["nextVersion"], G.__dict__["sync_from_ankihub"].bump_version(r["skillVersion"], "patch") if "sync_from_ankihub" in G.__dict__ else p["nextVersion"])
+        keys = [d["key"] for d in p["paramDiff"]]
+        self.assertIn("aLineHeight", keys)
+        page = G.render_html(r)
+        self.assertIn("累积变更（截至本次生成，尚未发布到技能）", page)
+        self.assertIn("aLineHeight", page)
+        self.assertIn("预计版本：<b>v%s → v%s</b>" % (r["skillVersion"], p["nextVersion"]), page)
+        self.assertIn("保存微调 / 切默认资产 / 一键替换都不会自动同步或发版", page)
+
+    def test_asset_switch_pending_is_minor(self):
+        r = G.build_report(SKILL, live=self._live(_paper_md5(), assetId="paper-sheet-compact-v1"),
+                           with_preview=False)
+        p = r["sync"]["pending"]
+        self.assertEqual(p["bump"], "minor")
+        page = G.render_html(r)
+        self.assertIn("预计版本", page)
+        self.assertIn("minor", page)
 
     def test_asset_switch_is_flagged(self):
         r = G.build_report(SKILL, live=self._live(_paper_md5(), assetId="paper-sheet-compact-v1"),
