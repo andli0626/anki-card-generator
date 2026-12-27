@@ -62,6 +62,7 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
   3. `python3 scripts/page_replica.py render --plan "$OUT/plan/pages.json" --out "$OUT/gen/figs/pages" --attach "$OUT/gen/cards.json" --image-prefix figs/pages/`；先打开 `_contact-sheet.jpg` 再逐张核对，画面文案必须能在源码行区间里找到，空白/文案对不上/截图失败都是硬错误，不产图不写回卡片。
   4. `check_cards.py` 存在 `plan/pages.json` 时自动校验选中页覆盖、图片哈希、来源一致与来源防混（静态复刻标成实拍必拦）；代码解读交付（带 `--code-root/--code-map`）缺 `plan/pages.json` 会被 `delivery.py` 拒绝，确实无前端页面就写空清单加 `reason`；旧专题放宽用 `--allow-missing-page-shots`。详见 [代码解读 D2.2](references/code-interpretation.md)。
 - 默认样式 paper（paper-sheet 全端阅读优化 v2 + AnkiHub 微调覆盖层：暖纸底＋题答双卡，自包含；PC 宽屏与手机同款版式：题卡暖黄底＋左侧金棕识别条、答卡白底＋「答案」胶囊，题干宋体加粗 19px／1.25、答案 17px／1.54、代码块 13px／1.4 并保留横滑；题干内原始换行逐行显示、选项一行一条；卡片零圆角、题答卡零间距、卡内边距上下 6 / 左右 12、页面留白 0，文字块上下间距 0.6×；分类/生成时间/来源等辅助信息为 10px 浅灰斜体小字，不抢题与答案。字体用本机字体回退，不下载字体；另有 classic/cornell/code/dark。样式不影响 GUID，升级技能不会自动改 Anki 现有笔记。写完全部批次可抽看三张不同题型。
+- **样式总览**：需要直观确认技能当前支持哪些样式、哪套是默认、示例效果如何、是否已与 AnkiHub 默认样式同步到位：运行 `python3 scripts/style_gallery.py --open`（生成 `docs/样式总览.html`，只读不改样式）。
 
 ## 3. 审核与累计交付
 

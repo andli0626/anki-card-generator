@@ -253,8 +253,13 @@ class TestRealRepoInvariants(unittest.TestCase):
         self.assertEqual(S.sha1_8(css), self.state["effectiveSha1_8"])
         self.assertEqual(S.get_paper_sha((SKILL / S.RESTYLE).read_text(encoding="utf-8")),
                          self.state["effectiveSha1_8"])
-        self.assertEqual((SKILL / S.VERSION).read_text(encoding="utf-8").strip(),
-                         self.state["skillVersion"])
+        # state.skillVersion 是最近一次样式同步时的版本；同步后单独发功能版本（如 v1.22.0 样式总览）
+        # 允许 VERSION 更高，但不允许低于同步记录或跨大版本回退。
+        cur_ver = (SKILL / S.VERSION).read_text(encoding="utf-8").strip()
+        cur_t = tuple(int(x) for x in cur_ver.split("."))
+        st_t = tuple(int(x) for x in str(self.state["skillVersion"]).split("."))
+        self.assertGreaterEqual(cur_t, st_t, f"VERSION {cur_ver} 低于同步记录 {self.state['skillVersion']}")
+        self.assertEqual(cur_t[0], st_t[0])
         params, had_override = S.parse_override_params(css)
         self.assertEqual(bool(params), bool(self.state["tweakParamCount"]))
         self.assertEqual(S.tweak_params_sha1(params), self.state["tweakParamsSha1"])

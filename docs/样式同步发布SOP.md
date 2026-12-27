@@ -73,6 +73,7 @@ $PY scripts/sync_from_ankihub.py --push --remotes local,github,origin
 4. **门禁**：`py_compile scripts/*.py` → `unittest discover -s tests -p 'test_*.py'` → `tests/smoke/run_smoke.py`；可选 `style_matrix.py --themes paper`（仅当 `/tmp/pw-venv/bin/python` 存在；否则记录「未执行」）。任一必需门禁失败立即中止，不提交、不打标、不动运行副本。
 5. **本地发布**：`git status` 白名单校验（白名单外改动直接中止）→ `git add -f` 同步文件 → `git commit "release: vX.Y.Z 同步 AnkiHub 默认样式（asset version）"` → `git tag vX.Y.Z` → 备份并 `rsync` 运行副本（排除 `.git`、`__pycache__`、`*.apkg`、`config.json`、`.update-backup`、`.sync-backup`）→ 复核运行副本 `VERSION` / md5 / `PAPER_SHA`。
 6. **发布后自检**：自动再跑一次 `--check`，必须返回 0（幂等）。
+7. **可视核对（可选）**：运行 `python3 scripts/style_gallery.py --open` 生成 `docs/样式总览.html`——头部显示默认样式与「已同步到位 / 未同步」实时判定（对比 skill `styles/paper/style.css` 与 AnkiHub 当前默认样式），下方逐套样式给出 4 种题型示例与指纹。
 
 ## 四、人工复核清单（脚本会提示）
 
@@ -105,3 +106,4 @@ $PY scripts/sync_from_ankihub.py --push --remotes local,github,origin
 - 回归测试：`tests/cards/test_style_sync.py`
 - 同步状态：`scripts/style_sync_state.json`
 - 最近升级说明：`docs/技能升级说明-<日期>-v<版本>-同步AnkiHub默认样式.md`
+- 样式总览（可视核对）：`scripts/style_gallery.py`、`tests/cards/test_style_gallery.py`、产物 `docs/样式总览.html`
