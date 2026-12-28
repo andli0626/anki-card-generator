@@ -244,6 +244,12 @@ def merge(args, root, stage, old, chunks):
             "工程确实没有前端页面时写 pages=[] 并加顶层 reason 说明")
     if getattr(args, "allow_missing_page_shots", False):
         argv.append("--allow-missing-page-shots")
+    if getattr(args, "page_analysis", None):
+        argv.extend(["--page-analysis", getattr(args, "page_analysis")])
+    if getattr(args, "require_page_analysis", False):
+        argv.append("--require-page-analysis")
+    if getattr(args, "allow_missing_page_analysis", False):
+        argv.append("--allow-missing-page-analysis")
     if getattr(args, "require_all_images", False):
         argv.append("--require-all-images")
     if getattr(args, "ai_policy", None):
@@ -464,7 +470,7 @@ def plan(args, root):
             "brief": str(root / "plan/brief.md"), "rules": str(root / "plan/writing-rules.md")}
 
 
-def review_brief_md(report, tasks, pending, changes, kp):
+def review_brief_md(report, tasks, pending, changes, kp, code_audit=None):
     pcodes = Counter(p.get("code") or "?" for p in report.get("problems", []))
     wcodes = Counter(w.get("code") or "?" for w in report.get("warnings", []))
     lines = [
@@ -509,6 +515,21 @@ def review_brief_md(report, tasks, pending, changes, kp):
         lines.append("- 更新 ID（前 30）：" + "、".join(changes["updated"][:30]))
     if kp.get("uncovered_chunks"):
         lines.append("- 未覆盖块 ID（前 30）：" + "、".join(kp["uncovered_chunks"][:30]))
+    if code_audit:
+        lines += ["", "## 代码解读审计（review/code-audit.md）", ""]
+        if code_audit.get("error"):
+            lines.append("- 审计未完成：%s" % code_audit["error"])
+        else:
+            dims = code_audit.get("dimensions") or {}
+            dim_cn = {"function": "功能", "architecture": "架构", "code": "代码",
+                      "syntax": "语法", "data": "库表", "api": "接口", "logic": "逻辑"}
+            lines.append("- 工程类型：`%s`" % code_audit.get("project_type"))
+            lines.append("- 七维覆盖：" + "、".join(
+                "%s=%s" % (dim_cn[k], dims[k]["status"]) for k in dim_cn if k in dims))
+            ss = code_audit.get("scores_summary") or {}
+            lines.append("- 总分：%.1f（等级 %s）" % (ss.get("overall", 0), ss.get("grade", "-")))
+            issues = (code_audit.get("overall") or {}).get("all_issues") or []
+            lines.append("- 审计问题（%d）：%s" % (len(issues), "；".join(issues[:6]) if issues else "无"))
     lines += ["", "## 待处理明细", ""]
     for p in pending:
         raw = p.get("card") or p.get("atom") or {}
@@ -540,6 +561,23 @@ def notes(stage, cfg, sources, history, data, changes):
     return refs
 
 
+def _run_code_audit(args, root, stage, cards):
+    """代码解读交付（传 --code-root）自动跑七维审计，写 stage/review/code-audit.*。
+    旧路径不传 --code-root 不受影响；--no-code-audit 可显式关闭。异常只记录不阻断交付。"""
+    if not getattr(args, "code_root", None) or getattr(args, "no_code_audit", False):
+        return None
+    try:
+        import code_audit
+        return code_audit.audit(
+            str(root), args.code_root,
+            code_map_path=getattr(args, "code_map", None),
+            cards_override=cards or [],
+            notes_root=str(root),
+            report_dir=str(stage / "review"))
+    except Exception as exc:  # 审计是兜底检查，不能因自身异常丢掉交付
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 def run(args, root, stage):
     chunks = Path(args.chunks) if args.chunks else root / "ingest/chunks.json"
     data = read(chunks)
@@ -567,8 +605,11 @@ def run(args, root, stage):
     write(review_dir / "quality.json", report)
     write(review_dir / "changes.json", changes)
     kp = read(stage / "plan/knowledge-points.json")
+    audit_cards = list(approved.values()) if args.action != "prepare" else list(cfg.get("cards") or [])
+    code_audit = _run_code_audit(args, root, stage, audit_cards)
     (review_dir / "brief.md").write_text(
-        review_brief_md(report, tasks, pending, changes, kp), encoding="utf-8")
+        review_brief_md(report, tasks, pending, changes, kp, code_audit=code_audit),
+        encoding="utf-8")
     rows = ["# 待处理卡片", "", "共 %d 条。完整候选与来源见 pending.json。" % len(pending), ""]
     for p in pending:
         raw = p.get("card") or p.get("atom") or {}
@@ -581,6 +622,9 @@ def run(args, root, stage):
               "semantic_tasks": len(tasks), "review": str(root / "review"),
               "brief": str(root / "review/brief.md"),
               "review_packet": str(root / "review/review-packet.json")}
+    if code_audit:
+        result["code_audit"] = str(root / "review/code-audit.json") if "error" not in code_audit \
+            else "error: " + str(code_audit["error"])
     update = changes["added"] or changes["updated"] or (args.style and args.style != old.get("style"))
     if args.action == "prepare" or not approved or not cfg["cards"] or not (update or (old and not history)):
         publish(files)
@@ -689,6 +733,15 @@ def main(argv=None):
     parser.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                         help="旧专题兼容：存在 plan/pages.json 但缺页面图/缺报告/图没被引用时降为告警；"
                              "把静态复刻标成实拍等来源冒充仍拦")
+    parser.add_argument("--page-analysis", dest="page_analysis", default=None,
+                        help="页面解剖分析 plan/page-analysis.json（默认取 plan/pages.json 同目录）")
+    parser.add_argument("--require-page-analysis", dest="require_page_analysis", action="store_true",
+                        help="页面解剖分析门禁升为硬错误（缺分析/过期/未覆盖/字段不合法都拦）；默认告警")
+    parser.add_argument("--allow-missing-page-analysis", dest="allow_missing_page_analysis", action="store_true",
+                        help="兼容开关：即使 --require-page-analysis 也把页面解剖分析缺失降为告警")
+    parser.add_argument("--no-code-audit", dest="no_code_audit", action="store_true",
+                        help="传 --code-root 时默认在 prepare/publish 自动跑 code_audit（七维覆盖/证据/反幻觉），"
+                             "此开关显式关闭")
     args = parser.parse_args(argv)
     if args.action == "doctor":
         report = doctor(args.copy)

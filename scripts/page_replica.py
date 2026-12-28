@@ -1160,6 +1160,7 @@ def build_plan_pages(candidates, root, per_platform=1):
                 "reason": ("预选：本端得分最高的候选页面；需按源码补 blocks/sample_texts 并核对 sources 行号"
                            if sel else "候选页面（非本端首屏/主链路）：要讲解就改 selected=true 并补 blocks"),
                 "viewport": list(PLATFORMS[plat]["viewport"]), "sources": srcs,
+                "analysis_depth": "overview",
                 "sample_texts": [], "blocks": [], "cards": [],
                 "caption": CAPTION_MOCK_PREFIX + title,
             }

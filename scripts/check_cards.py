@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 import card_format as cf
 import card_quality as quality
+import page_analysis as pa
 import unicodedata
 import html
 import json
@@ -297,6 +298,171 @@ def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None, code_map
             bad("page_origin_conflict", kid,
                 "卡片把 %s 标成 image_origin=%s，但报告记录的类型是 %s：静态复刻不得冒充实拍（反之亦然）"
                 % (base, origin, shot.get("capture_kind")))
+    return stats
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1048576), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_page_analysis(cards, cards_dir, args, bad, warn):
+    """页面解剖分析门禁（阶段 1：默认告警；--require-page-analysis 才升硬错误）。
+
+    校验：选中页在 plan/page-analysis.json 有记录（page_analysis_missing）、
+    记录里的源码 sha256 未过期（page_analysis_stale）、
+    选中页有带 page/page_aspect 的解剖卡（page_analysis_uncovered）、
+    卡片 page_aspect 取值合法且与 page 匹配（page_aspect_invalid）。
+    """
+    allow_missing = bool(getattr(args, "allow_missing_page_analysis", False))
+    strict = bool(getattr(args, "require_page_analysis", False)) and not allow_missing
+
+    def report(code, loc, msg):
+        (bad if strict else warn)(code, loc, msg)
+
+    stats = {"plan": None, "analysis": None, "selected": 0, "covered": 0, "deep": 0,
+             "missing": [], "stale": [], "uncovered": [], "aspects": {}, "strict": strict}
+    plan_arg = getattr(args, "pages_plan", None)
+    if plan_arg:
+        plan_path = os.path.abspath(os.path.expanduser(plan_arg))
+    else:
+        plan_path = os.path.join(cards_dir, os.pardir, "plan", "pages.json")
+        plan_path = os.path.abspath(plan_path)
+    if not os.path.isfile(plan_path):
+        return stats
+    stats["plan"] = plan_path
+    try:
+        with open(plan_path, encoding="utf-8") as f:
+            pdata = json.load(f)
+    except (OSError, ValueError):
+        return stats
+    pages = pdata.get("pages") if isinstance(pdata, dict) else None
+    if not isinstance(pages, list):
+        return stats
+    selected = [p for p in pages if isinstance(p, dict) and p.get("selected")]
+    stats["selected"] = len(selected)
+    if not selected:
+        return stats
+    sel_names = {p.get("name") for p in selected}
+    plan_dir = os.path.dirname(plan_path)
+    root = pdata.get("root")
+    if root:
+        rp = os.path.expanduser(str(root))
+        root_dir = rp if os.path.isabs(rp) else os.path.normpath(os.path.join(plan_dir, rp))
+    else:
+        root_dir = os.path.dirname(plan_dir)
+    ana_arg = getattr(args, "page_analysis", None)
+    ana_path = (os.path.abspath(os.path.expanduser(ana_arg)) if ana_arg
+                else os.path.join(plan_dir, "page-analysis.json"))
+    stats["analysis"] = ana_path
+
+    # 卡片侧：page → 已覆盖 aspect（并校验字段合法性）
+    aspects_by_page = {}
+    for kid, c in enumerate(cards, 1):
+        pg = c.get("page")
+        asp = c.get("page_aspect")
+        ref = c.get("page_analysis_ref")
+        if not (pg or asp or ref):
+            continue
+        if asp not in pa.ASPECTS:
+            report("page_aspect_invalid", kid,
+                   "page_aspect=%r 不在合法取值 %s（appearance/component/data/interaction/lifecycle/gap/contract）"
+                   % (asp, "/".join(pa.ASPECTS)))
+        if not pg or not isinstance(pg, str):
+            report("page_aspect_invalid", kid,
+                   "卡片标了 page_aspect=%r 但没有写 page（页面清单里的页面 name）" % (asp,))
+            continue
+        if pg not in sel_names:
+            report("page_aspect_invalid", kid,
+                   "卡片 page=%s 不是页面清单里 selected 的页面" % pg)
+            continue
+        if ref:
+            ok_ref = (ref == pg or str(ref).endswith("/" + pg) or str(ref).endswith("#" + pg)
+                      or str(ref).endswith("page-analysis.json"))
+            if not ok_ref:
+                report("page_aspect_invalid", kid,
+                       "page_analysis_ref=%r 与 page=%s 对不上（应为 page-analysis.json 或 page-analysis.json#%s）"
+                       % (ref, pg, pg))
+        if asp in pa.ASPECTS:
+            aspects_by_page.setdefault(pg, set()).add(asp)
+    stats["aspects"] = {k: sorted(v) for k, v in aspects_by_page.items()}
+
+    if not os.path.isfile(ana_path):
+        for p in selected:
+            stats["missing"].append(p.get("name"))
+            report("page_analysis_missing", p.get("name"),
+                   "选中页面 %s 缺页面解剖分析：跑 `page_analysis.py scan --root <工程> --pages %s --out %s`"
+                   % (p.get("name"), plan_path, ana_path))
+        return stats
+    try:
+        with open(ana_path, encoding="utf-8") as f:
+            analysis = json.load(f)
+    except (OSError, ValueError) as e:
+        report("page_analysis_missing", os.path.basename(ana_path),
+               "页面解剖分析无法解析：%s（%s），请重跑 page_analysis.py scan" % (ana_path, e))
+        return stats
+    if not isinstance(analysis, dict) or analysis.get("schema") != pa.SCHEMA:
+        report("page_analysis_missing", os.path.basename(ana_path),
+               "页面解剖分析 schema 不是 %s：请重跑 page_analysis.py scan" % pa.SCHEMA)
+        return stats
+    by_name = {r.get("name"): r for r in (analysis.get("pages") or []) if isinstance(r, dict)}
+
+    for p in selected:
+        name = p.get("name")
+        rec = by_name.get(name)
+        if not rec:
+            stats["missing"].append(name)
+            report("page_analysis_missing", name,
+                   "选中页面 %s 不在 plan/page-analysis.json 中：重跑 page_analysis.py scan" % name)
+            continue
+        stats["covered"] += 1
+        stale = False
+        for ev in rec.get("evidence") or []:
+            f = ev.get("file")
+            h = ev.get("sha256")
+            if not f or not h:
+                continue
+            fp = f if os.path.isabs(f) else os.path.join(root_dir, f)
+            if os.path.isfile(fp) and _sha256_file(fp) != h:
+                stats["stale"].append(name)
+                report("page_analysis_stale", name,
+                       "页面解剖分析的源码证据 %s 在分析后被修改（sha256 不一致）：重跑 page_analysis.py scan" % f)
+                stale = True
+                break
+        depth = p.get("analysis_depth") or "overview"
+        covered = aspects_by_page.get(name, set())
+        if depth == "deep":
+            stats["deep"] += 1
+            req = [a for a in (p.get("analysis_required_aspects") or []) if a in pa.ASPECTS]
+            if not req:
+                present = []
+                if rec.get("components"):
+                    present.append("component")
+                if rec.get("data_fields"):
+                    present.append("data")
+                if rec.get("events"):
+                    present.append("interaction")
+                if rec.get("lifecycle"):
+                    present.append("lifecycle")
+                if rec.get("unresolved"):
+                    present.append("gap")
+                if not present:
+                    present = ["component"]
+                req = present[:min(2, len(present))]
+            gap_aspects = [a for a in req if a not in covered]
+            if gap_aspects:
+                stats["uncovered"].append(name)
+                report("page_analysis_uncovered", name,
+                       "deep 页面 %s 缺少解剖卡方面：%s（需在 atoms 里加 page=%s + page_aspect=... 的卡，可覆盖：%s；源码现有 %s）"
+                       % (name, "/".join(gap_aspects), name, "/".join(pa.ASPECTS), "/".join(sorted(covered)) or "无"))
+        elif not covered:
+            stats["uncovered"].append(name)
+            report("page_analysis_uncovered", name,
+                   "选中页面 %s 还没有解剖卡（至少 1 张带 page=%s + page_aspect=appearance 等字段的卡）"
+                   % (name, name))
     return stats
 
 
@@ -770,6 +936,13 @@ def check(argv=None, media_base=None):
     ap.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                     help="旧专题兼容：页面清单存在但缺图/缺报告/图没被引用时降为告警；"
                          "把静态复刻标成实拍等来源冒充仍拦")
+    ap.add_argument("--page-analysis", dest="page_analysis", default=None,
+                    help="plan/page-analysis.json（页面解剖分析）；缺省取页面清单同目录的 page-analysis.json")
+    ap.add_argument("--require-page-analysis", dest="require_page_analysis", action="store_true",
+                    help="页面解剖分析门禁升为硬错误（缺分析/过期/未覆盖/字段不合法都拦）；"
+                         "默认阶段先告警")
+    ap.add_argument("--allow-missing-page-analysis", dest="allow_missing_page_analysis", action="store_true",
+                    help="兼容开关：即使开启 --require-page-analysis 也把页面解剖分析缺失降为告警")
     args = ap.parse_args(argv)
     illustration_policy = cf.illustration_policy()
     ai_policy = args.ai_policy or illustration_policy["ai_policy"]
@@ -1495,6 +1668,9 @@ def check(argv=None, media_base=None):
     result["page_shots"] = check_page_shots(
         cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn,
         code_root=code_root, code_map=code_map)
+    # 页面解剖分析（plan/page-analysis.json）：缺分析/过期/未覆盖/字段不合法
+    result["page_analysis"] = check_page_analysis(
+        cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn)
     # 代码截图（code_shot）：报告/哈希/行区间与 code_ref/源码过期/重复与用量
     code_shot_stats = check_code_shots(
         cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn, code_root=code_root,

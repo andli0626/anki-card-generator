@@ -253,3 +253,10 @@
 - 根因：① 备份文件命名 `part-01.json.before-illustration.json` 仍匹配 `part-*.json` 通配，与正式原子 `point_id` 重复，merge 去重静默丢一张且专题图卡丢失；② `delivery.baseline` 只把既有 `gen/cards.json` 当历史迁移身份输入；SKILL 第 57 行建议的 `--cards` 在 `delivery.py` argparse 中并未定义（文档与实现不一致）；③ `allow_missing_page_shots` 只作用于 `plan/pages.json` 已存在的分支，缺失分支未放行。
 - 规则：atoms 备份放 `plan/atoms-backup/`（不放 `plan/atoms/` 且不以 `.json` 结尾）；新专题首次交付前不要手工 merge 到 `gen/`，把 `gen/code-map.{json,md}` 放好、写好 `plan/pages.json`（架构图类专题可 `pages=[]` + `reason`），直接让 `delivery.py prepare` 合并 atoms；`prepare/publish` 同带 `--allow-missing-page-shots`。已在 `宁企通·工程架构图` 专题实测通过（63 卡、6 图、5 子牌组）。
 - 待固化：`delivery.py` 补 `--cards` 兼容参数或移除 SKILL 该指引；缺失 `plan/pages.json` 分支支持 `--allow-missing-page-shots` 降级；补对应回归测试。
+
+## 2026-12-28 · 前端页面解读只有截图不够：要静态解剖组件/交互/生命周期/缺口
+
+- 现象：批次 206「北京精通小程序部门服务页面解读」的 33 张页面卡只有外观截图与页面说明，读者问「这页点了按钮干什么、由哪些组件/字段撑起来、界面文案代码真拦吗」时没有卡可答；直接让模型看源码写又容易编造 handler 行为或运行时画面。
+- 根因：旧流程页面维度只要求 `plan/pages.json` + 截图（`page_mock`/`page_live`），没有把模板组件树、事件→handler 副作用、生命周期、路由/接口与契约缺口落成可核验的结构化分析，也没有对应卡字段与门禁；模型写卡缺少带 `file:line` 的静态证据源，且容易把源码行号数字抄进正文触发 `ungrounded_number`。
+- 规则：前端页面解读在截图之外必须补「六视图」静态解剖：`scripts/page_analysis.py scan` 只读解析 WXML+JS / Vue SFC / JSX / HTML，产出 `plan/page-analysis.json`（schema `page-analysis/v1`，每页组件树、data、事件→handler→副作用、call_chain、生命周期、routes/api_calls、unresolved、带 sha256 的 evidence），`report` 生成 `解读笔记/页面解剖总览.md`；`plan/pages.json` 每页标 `analysis_depth`（默认 overview，重点页 deep + `analysis_required_aspects`）；解剖卡 atom 填 `page` / `page_aspect`（appearance/component/data/interaction/lifecycle/gap/contract）/ `page_analysis_ref`；正文不放源码行号数字，精确出处放 `refs`。门禁阶段 1 默认 warning（`page_analysis_missing/stale/uncovered/page_aspect_invalid`），`--require-page-analysis` 升硬错误，`--allow-missing-page-analysis` 兼容降级；解析不了的 handler 写 `unresolved`，卡面明确写未定位不编造。
+- 已固化为检查：`tests/code/test_page_analysis.py`（10 项：WXML/Vue 扫描、报告、missing/stale、严格/兼容门禁、overview 覆盖、build_card 透传）；批次 206 试点 6 个 deep 页（33 页回填外观 aspect + 24 张解剖卡，共 268 卡，`--require-page-analysis` 通过并导入同步）。

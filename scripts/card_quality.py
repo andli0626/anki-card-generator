@@ -87,6 +87,7 @@ def shape(card):
     for field in ("front", "back", "text", "extra", "category", "deck", "chapter", "summary",
                   "image", "image_caption", "image_slot", "image_fit", "source", "point_id", "concept", "type", "code",
                   "kid", "layer", "kpoint", "code_ref", "code_lang", "image_origin", "image_scope",
+                  "page", "page_aspect", "page_analysis_ref",
                   "generated_at"):
         if field in card and not isinstance(card[field], str):
             return field + " 需要字符串"

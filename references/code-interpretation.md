@@ -350,6 +350,18 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
 - **失败即停**：空白页、文件缺失、文案对不上源码、截图失败都报错退出，不留下半成品；先看 `_contact-sheet.jpg` 再逐张 Read 原图核对（没截错页、文字不溢出、元素不重叠、没有把未证实状态画进去）。
 - **检查闭环**：`check_cards.py` 在存在 `plan/pages.json` 时校验选中页缺图、图不存在、报告哈希不符、图没被卡片引用、来源与清单不一致、把静态复刻标成实拍；带代码根/`code-map` 时还会读 `code-map.json` 的页面候选——缺 `plan/pages.json` 报 `page_plan_missing`，清单 `selected` 为空报 `page_plan_empty_despite_frontend`（`page_shots.frontend_candidates` 记录候选数）；旧专题放宽加 `--allow-missing-page-shots`（以上降为 warning）。代码解读交付（带 `--code-root`/`--code-map`）同样拒绝缺清单与空清单；确实没有前端页面的工程（`code-map` 无候选）写空清单并加顶层 `reason` 即可通过。
 
+**截图之外：页面静态解剖（组件 / 数据 / 交互 / 生命周期 / 缺口）**。页面图只解决「长什么样」，还要回答「谁在驱动这一页」：组件树、数据字段、事件→handler→副作用链路、生命周期钩子、路由跳转、接口调用与「界面说 X、代码是否真拦」的契约缺口。只读源码静态提取（不执行 JS），每条带 `file:line`，解析不了写 `unresolved`：
+
+```bash
+python3 "$SKILL_DIR/scripts/page_analysis.py" scan --pages "$OUT/plan/pages.json" --out "$OUT/plan/page-analysis.json"
+python3 "$SKILL_DIR/scripts/page_analysis.py" report --pages "$OUT/plan/pages.json" \
+  --analysis "$OUT/plan/page-analysis.json" --out "$OUT/解读笔记/页面解剖总览.md"
+```
+
+- `plan/pages.json` 每页写 `analysis_depth`：`overview`（默认，仅需 1 张带 `page`+`page_aspect` 的卡，通常是外观卡）或 `deep`（再加 `analysis_required_aspects`，如 `["component","interaction","gap"]`）。支持 WXML+JS、Vue SFC、JSX/TSX、静态 HTML。
+- 解剖卡在 atom 里加 `page`、`page_aspect`（`appearance|component|data|interaction|lifecycle|gap|contract`）、`page_analysis_ref`（`page-analysis.json#<page>`）；卡面讲结论，行号数字放 `refs` 不放正文（避免 `ungrounded_number`）。
+- `check_cards`/`delivery` 校验 `page_analysis_missing`、`page_analysis_stale`（源码 `sha256` 变了要重跑 `scan`）、`page_analysis_uncovered`、`page_aspect_invalid`；**阶段 1 默认 warning**，加 `--require-page-analysis` 升硬错误，`--allow-missing-page-analysis` 兼容降级。详见 [页面解剖](page-analysis.md)。
+
 实拍路径同样统一口径：`page_shots.py` 报告写 `capture_kind=page_live`、图注自动补「页面实拍：」前缀、挂卡写 `image_origin=page_live`。容器/架构类图仍优先选这五张：架构分层（谁调谁）、启动装配（入口几条分支）、协议/契约（宿主与页面的约定）、加密或鉴权链路（一条数据从进入到落地）、卡片/页面全景（在册 vs 历史、启用 vs 废弃）。
 
 确实存在无法静态复刻的外观（相机/相册纹理、真实地图、第三方 WebView 内容）时，在 `使用说明.md` 的「已知限制」写明「N 张图为页面静态复刻（非真机），M 张为运行实拍」+ 原因，别让读者以为是漏拍。
