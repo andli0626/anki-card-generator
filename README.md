@@ -5,8 +5,8 @@
 <!-- STYLE-SYNC:END -->
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
-问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带专题总结图（默认本机离线模型可用就直出 ai_local（0 公网积分）、不可用降级本地非 AI；AI 绘图本机离线模型优先——`topic --provider ai` 默认 `--ai-backend auto`，本机 ComfyUI · Qwen-Image-2.1 Turbo 可用就直接调本机出图并写回 `image_origin=ai_local`、默认 `--style auto` 按内容动态匹配 `cankao` 多版式（无匹配自动设计专属风格）、0 公网积分，本机不可用或显式 `--ai-backend online` 才退回公网三步、每专题配额 1 张；本机可用时单卡也可 `render --provider ai-local`，公网 AI 禁止单卡），其余按需配图**（原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
-工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/UML 类图/时序图/逻辑流程图/ER 图/状态机**用 `scripts/code_diagram.py`（六类，paper 配色，手机优先）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
+问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带专题总结图（默认排字合成 `poster`：本机有 Chrome 时由 HTML/CSS/SVG + 无头 Chrome 精确排字、套 `cankao` 风格 `ga-chengdu` 模板、0 积分约 1 秒、文字不乱码，支持 `--theme dark` 与 `--bg ai` 无文字底图；无 Chrome 才降级本机离线模型 `ai_local` → draw.io/Pillow 自绘；纯模型 AI 路线保留为显式 `--provider ai`——默认 `--ai-backend auto` 本机 ComfyUI · Qwen-Image-2.1 Turbo 可用就直出 `ai_local`、默认 `--style auto` 按内容匹配 `cankao` 多版式（无匹配自动设计专属风格）、0 公网积分，不可用或显式 `--ai-backend online` 才退回公网三步、每专题配额 1 张；单卡 `render --provider ai-local` 已限字防乱码，公网 AI 禁止单卡），其余按需配图**（原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
+工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/设计图/流程图/时序图/状态机/ER/类图**用 `scripts/code_figure.py` 统一入口（按需路由 drawio-skill（可编辑 `.drawio` + 校验）/ archify（泳道紧凑图）/ graphviz（`code_diagram.py` 六类，paper 配色，手机优先），`--tool auto` 按 spec 方言判定、失败即退出不降级）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
 五条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、**E 技能工程解读（skills 仓库/技能平台 → 包清单/安装链/技能质量 → 分层与生命周期笔记）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
 
@@ -16,7 +16,7 @@
 ln -s "$PWD" ~/.agents/skills/anki-card-generator
 ```
 
-技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。省 Token 主流程：plan 一次写出 `plan/brief.md` + `writing-rules.md` + 紧凑 `part-XX.md`，prepare 生成去重审核包 `review/review-packet.json` 与 `review/brief.md`（支持 16 位短指纹复核），无需重复读大 JSON。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **专题总结图**（默认命令 `topic`（不传 `--provider`，auto）：**本机离线模型可用就直接调本机**，写回 `image_origin=ai_local`、`image_scope=topic`、0 公网积分、默认 `--style auto` 按内容动态匹配版式/自动设计专属风格；本机不可用才降级 draw.io/Pillow 本地非 AI（`image_origin=self`、图注「专题图：…（自绘）」）；只有显式 `--ai-backend online`（可单用或配 `--provider ai`）才走公网三步 `image_origin=ai`、每专题 1 张；显式 `--provider drawio|pillow` 强制非 AI；缺图报 `topic_illustration_required`）；单卡按需图默认只用原文图与 archify/draw.io/Pillow 本地绘制（0 积分），本机模型可用时可 `render --provider ai-local`（`ai_local`、图注「AI图：」开头；公网 AI 禁止单卡）；`check_cards.py` / `delivery.py` 对非专题公网 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`、`ai_policy=off` 同时禁 `ai`/`ai_local`，并统计 `local_ai_images`。规则与命令见 [专题总结图与按需配图](references/topic-illustrations.md)，本机后端自检 `python3 scripts/local_image_backend.py doctor`（只读）。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）、`--allow-missing-image` 与 `--allow-legacy-ai` 仅旧专题兼容。doctor 只读检查运行副本差异。
+技能入口见 [SKILL.md](SKILL.md)。两字段专题从 [审核和累计交付](references/delivery.md) 开始。使用 delivery.py 的 plan、prepare、publish 三步，问题卡单列待处理，修好后保留旧 GUID 和配图重发完整包。省 Token 主流程：plan 一次写出 `plan/brief.md` + `writing-rules.md` + 紧凑 `part-XX.md`，prepare 生成去重审核包 `review/review-packet.json` 与 `review/brief.md`（支持 16 位短指纹复核），无需重复读大 JSON。配图口径：每次生成 Anki 笔记至少 1 条笔记要带一张 **专题总结图**（默认命令 `topic`（不传 `--provider`，auto）：**本机有 Chrome 即排字合成 `poster`**，写回 `image_origin=poster`、`image_scope=topic`、图注「专题图：…」不带自绘、0 公网积分、约 1 秒、文字逐字准确；支持 `--theme light|dark`、`--bg css|ai`（AI 只出无文字底图再叠字）、`--outline`；**本机无 Chrome** 才降级本机离线模型 `ai_local` → draw.io/Pillow 本地非 AI（`image_origin=self`、图注「专题图：…（自绘）」）；显式 `--provider poster` 严格要求 Chrome（不可用 `poster_unavailable` 退出 1），显式 `--provider ai` 走纯模型路线（`--ai-backend auto` 本机优先/`online` 走公网三步 `image_origin=ai`、每专题 1 张），显式 `--provider drawio|pillow` 强制非 AI；缺图报 `topic_illustration_required`；本机离线模型可用但专题图仍是 `self`/`ai` 报 `topic_illustration_local_required`）；单卡按需图默认只用原文图与 archify/draw.io/Pillow 本地绘制（0 积分），本机模型可用时可 `render --provider ai-local`（`ai_local`、图注「AI图：」开头、提示词限字 ≤3 个 ≤4 字短词；公网 AI 禁止单卡）；`check_cards.py` / `delivery.py` 对非专题公网 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`、`ai_policy=off` 同时禁 `ai`/`ai_local`，并统计 `typeset_images`（排字合成）、`local_ai_images`。规则与命令见 [专题总结图与按需配图](references/topic-illustrations.md)，本机后端自检 `python3 scripts/local_image_backend.py doctor`（只读）。只有专题明确要求每张卡都有图时才加 `--require-all-images`；`--allow-no-topic-image`（`--allow-no-self-image` 同义别名）、`--allow-missing-image` 与 `--allow-legacy-ai` 仅旧专题兼容。doctor 只读检查运行副本差异。
 
 v1.20.0 起默认 `paper` = **paper-sheet 全端阅读优化 v2 + AnkiHub 微调覆盖层**：暖纸底＋题答双卡，**PC 宽屏与手机同款版式**——题卡暖黄底＋左侧金棕识别条、答卡白底＋「答案」胶囊，题干宋体 19px／1.25、答案 17px／1.54、代码块 13px／1.4 并保留横滑；题干内原始换行逐行显示、选项一行一条；卡片零圆角、题答卡零间距、卡内边距上下 6 / 左右 12、页面留白 0，文字块上下间距 0.6×；分类/生成时间/来源等辅助信息为 10px 浅灰斜体小字；夜间同步适配。直接生成新包即可，升级技能不会自动修改 Anki 现有笔记。详情见 [v1.20.0 发布说明](docs/技能升级说明-2026-12-27-v1.20.0-同步AnkiHub微调默认样式.md)；v1.19.0 基础 v2 见 [v1.19.0 发布说明](docs/技能升级说明-2026-12-27-v1.19.0-paper样式全端阅读优化v2.md)；v1.17.0 的 C「书卷阅读」历史见 [v1.17.0 发布说明](docs/技能升级说明-2026-12-26-v1.17.0-书卷阅读.md)。
 
@@ -40,21 +40,22 @@ python3 scripts/plan_cards.py split --chunks $OUT/ingest/chunks.json --out $OUT/
 python3 scripts/plan_cards.py merge --chunks $OUT/ingest/chunks.json --atoms $OUT/plan/atoms/part-*.json \
   --out $OUT --deck "<父牌组名>" --deck-id <稳定id> [--subdeck chapter]
 # 不传 --style：默认取本机全局 config.json（当前 paper 纸张），也可 --style classic 临时覆盖
-# 专题总结图（每次必做）：默认自动探测本机离线模型，可用直出 ai_local（0 公网积分）；不可用降级 draw.io/Pillow 本地非 AI
+# 专题总结图（每次必做）：默认有 Chrome 即排字合成 poster（0 积分约 1 秒、文字精确）；无 Chrome 才降级本机模型 ai_local → draw.io/Pillow 本地非 AI
 python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
 # （旧式独立 merge 已有 cards.json 时用 --cards $OUT/gen/cards.json）
-# 默认 `topic` 已内置本机优先；也可显式 --provider ai（默认 --ai-backend auto，本机可用直出 ai_local）；
+# 默认 `topic`：有 Chrome → poster（--theme dark 深色版；--bg ai 用本机模型只画无文字底图）；
+# 显式 --provider poster 要求 Chrome；显式 --provider ai 保留纯模型（默认 --ai-backend auto 本机可用直出 ai_local）；
 # 用户明确要求公网 AI 才加 --ai-backend online（跳过本机，image_origin=ai，每专题 1 张）；强制非 AI 加 --provider drawio|pillow
 python3 scripts/local_image_backend.py doctor     # 只读自检本机 ComfyUI + Qwen-Image-2.1 Turbo 是否可用
-python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json [--style auto|cankao|paper|cankao:pitfalls] [--style-file <json>] [--seed N] # 默认动态风格；强制非 AI 加 --provider pillow
+python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json [--style auto|cankao|paper|cankao:pitfalls] [--style-file <json>] [--seed N] # 仅显式 --provider ai 的纯模型路线用风格库
 # 其余按需配图（默认 0 积分；公网 AI 禁止单卡）：原文图优先；结构图 diagram=archify；纸感主题图 render drawio；
-#   本机模型可用时单卡也可 render --provider ai-local（image_origin=ai_local、图注「AI图：」开头）
+#   本机模型可用时单卡也可 render --provider ai-local（image_origin=ai_local、图注「AI图：」开头；提示词已限字 ≤3 短词）
 python3 scripts/card_illustration.py diagram --cards $OUT/gen/cards.json --point-id <point_id> \
   --type workflow --spec wf.json                                            # 流程/时序/树/架构/生命周期（archify）
 python3 scripts/card_illustration.py render --cards $OUT/gen/cards.json --point-id <point_id> --provider drawio  # 纸感单卡主题图
 python3 scripts/card_illustration.py render --cards $OUT/gen/cards.json --point-id <point_id> --provider ai-local  # 本机模型单卡图
 # 单卡公网 AI 绘图已停用（spec 子命令报错退出；attach --origin ai 写回单卡会被拒绝；attach --origin ai_local 允许）
-python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json   # 默认要求专题总结图（self/ai_local/ai）+ 公网 AI 配额（1 张/专题）+ 其余按需
+python3 scripts/check_cards.py --cards $OUT/gen/cards.json --chunks $OUT/ingest/chunks.json   # 默认要求专题总结图（poster/self/ai_local/ai）+ 公网 AI 配额（1 张/专题）+ 其余按需
 # 技术类：盘点示例代码覆盖/注释/输出，长行、缺注释、旧结果框都会报警
 python3 scripts/inline_code.py --cards $OUT/gen/cards.json --stats
 python3 scripts/build_apkg.py --cards $OUT/gen/cards.json --out $OUT/<牌组>.apkg
@@ -67,7 +68,12 @@ python3 scripts/mobile_check.py --cards $OUT/gen/cards.json --out $OUT/手机预
 python3 scripts/tree_diagram.py --from-dir <工程根> --depth 2 --out $OUT/img/tree.png
 python3 scripts/tree_diagram.py --attach $OUT/cards.json --image img/tree.png --cards 3,7 --caption "看模块分组"
 
-# 代码架构 / UML / 逻辑图（type: architecture|class|sequence|flow|er|state，从 tests/code_diagram/specs 改写）
+# 代码工程图：统一入口（drawio 设计图 / archify 泳道图 / graphviz 六类图，按 spec 方言自动路由；先 doctor 看本机后端）
+python3 scripts/code_figure.py doctor --json
+python3 scripts/code_figure.py render --type architecture --spec figs/arch.design.json --out $OUT/figs/架构.png   # drawio：可编辑 .drawio + validate.py 校验
+python3 scripts/code_figure.py render --type workflow --spec figs/flow.archify.json --out $OUT/figs/流程.png --attach $OUT/gen/cards.json --cards 3,7 --caption "看下单主流程"  # archify 泳道图并挂卡
+python3 scripts/code_figure.py render --type architecture --tool drawio --from python path/to/pkg --out $OUT/figs/模块依赖.png  # 从源码直接建模块依赖图
+# graphviz 六类（type: architecture|class|sequence|flow|er|state，从 tests/code_diagram/specs 改写）
 python3 scripts/code_diagram.py --spec figs/arch.json --out $OUT/figs/架构.png
 python3 scripts/code_diagram.py --spec figs/seq.json --out $OUT/figs/时序.png \
   --attach $OUT/cards.json --cards 4,8 --caption "看同步调用与事务边界"
@@ -155,10 +161,11 @@ python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲
 ```
 
 按模块建议拆套/`父::模块` 子牌组（单模块预估 ≥10 卡或 ≥3000 行或 ≥12 接口；整套 45–80 张、>80 或多业务域拆多套），结论需用户确认；`check_cards` 校验代码文件真实存在、行号不越界、建议模块是否有卡覆盖。
-解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。`code-map.json` 的 `symbols/relations` 给类图候选，读码后按维度用 `code_diagram.py` 画 2–3 张正式图：
+解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。`code-map.json` 的 `symbols/relations` 给类图候选，读码后按维度用 `code_figure.py`（drawio / archify / graphviz 按需路由，见 `references/code-diagrams.md` 第 2 节）画 2–3 张正式图：
 
 ```bash
-python3 scripts/code_diagram.py --spec figs/arch.json --out figs/架构.png        # 分层架构
+python3 scripts/code_figure.py render --type architecture --spec figs/arch.design.json --out figs/架构.png   # 分层架构（drawio 设计图，groups=分层容器）
+python3 scripts/code_diagram.py --spec figs/arch.json --out figs/架构.png        # 分层架构（graphviz 后备）
 python3 scripts/code_diagram.py --spec figs/class.json --out figs/类图.png       # UML 类图
 python3 scripts/code_diagram.py --spec figs/seq.json --out figs/下单时序.png     # UML 时序图
 python3 scripts/code_diagram.py --spec figs/flow.json --out figs/扣减逻辑.png    # 逻辑流程图
@@ -183,7 +190,7 @@ python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分
 ## 目录
 
 - `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D/E 入口）
-- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/封面认书（weread_cover.py）/章节地图（weread_map.py）/书籍整体介绍（weread_intro.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/工程图统一入口（code_figure.py：drawio·archify·graphviz 路由）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/封面认书（weread_cover.py）/章节地图（weread_map.py）/书籍整体介绍（weread_intro.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
 - `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
@@ -191,6 +198,7 @@ python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分
 - `references/`：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
 - `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）
 - `tests/code_diagram/specs/`：六类代码图合成 spec（architecture/class/sequence/flow/er/state），可直接改写复用
+- `tests/code-figure/specs/`：`code_figure.py` 四方言样例（drawio 设计图 / drawio IR / archify 泳道 / graphviz flow）；测试 `tests/code-figure/test_code_figure.py`
 - `docs/`：历次升级说明；**新手从 0 到 1 搭建与迭代的完整顺序见 `docs/新手从0到1开发指南.md`**（最小闭环、接线六处、三条兼容红线、回归三层）
 
 ## 依赖

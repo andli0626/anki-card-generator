@@ -1,0 +1,27 @@
+{
+  "title": "下单支付时序",
+  "type": "sequence",
+  "theme": "paper",
+  "rankdir": "TB",
+  "actors": [
+    {"id": "u", "label": "用户", "role": "actor"},
+    {"id": "c", "label": "OrderController", "stereotype": "<<Controller>>"},
+    {"id": "s", "label": "OrderService", "stereotype": "<<Service>>"},
+    {"id": "k", "label": "库存服务", "stereotype": "<<Feign>>"},
+    {"id": "db", "label": "订单库", "stereotype": "<<DB>>"}
+  ],
+  "messages": [
+    {"from": "u", "to": "c", "label": "POST /orders", "kind": "sync"},
+    {"from": "c", "to": "s", "label": "createOrder(dto)", "kind": "sync", "activate": true},
+    {"from": "s", "to": "k", "label": "preOccupy(sku,qty)", "kind": "sync"},
+    {"from": "k", "to": "s", "label": "占用成功", "kind": "return"},
+    {"from": "s", "to": "db", "label": "INSERT t_order", "kind": "sync", "activate": true},
+    {"from": "s", "to": "s", "label": "记审计日志", "kind": "self"},
+    {"from": "s", "to": "c", "label": "OrderVO", "kind": "return"},
+    {"from": "c", "to": "u", "label": "201 Created", "kind": "return"}
+  ],
+  "notes": [
+    {"after": 5, "label": "事务边界：入库失败需回滚库存"}
+  ],
+  "footnote": "看同步调用、返回与事务边界"
+}

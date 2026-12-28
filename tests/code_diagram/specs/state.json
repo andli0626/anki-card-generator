@@ -1,0 +1,74 @@
+{
+  "title": "订单状态机",
+  "type": "state",
+  "theme": "paper",
+  "rankdir": "LR",
+  "states": [
+    {
+      "id": "beg",
+      "label": "",
+      "kind": "start"
+    },
+    {
+      "id": "wait",
+      "label": "待支付",
+      "note": "下单后 30 分钟有效"
+    },
+    {
+      "id": "paid",
+      "label": "已支付"
+    },
+    {
+      "id": "shipped",
+      "label": "已发货"
+    },
+    {
+      "id": "cancel",
+      "label": "已取消",
+      "note": "超时或主动取消"
+    },
+    {
+      "id": "done",
+      "label": "完成",
+      "kind": "end"
+    },
+    {
+      "id": "refund",
+      "label": "退款",
+      "kind": "end"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "beg",
+      "to": "wait",
+      "label": "创建订单"
+    },
+    {
+      "from": "wait",
+      "to": "paid",
+      "label": "支付成功"
+    },
+    {
+      "from": "wait",
+      "to": "cancel",
+      "label": "超时/取消"
+    },
+    {
+      "from": "paid",
+      "to": "shipped",
+      "label": "商家发货"
+    },
+    {
+      "from": "shipped",
+      "to": "done",
+      "label": "确认收货"
+    },
+    {
+      "from": "paid",
+      "to": "refund",
+      "label": "申请退款"
+    }
+  ],
+  "footnote": "看状态流转与两个终止态"
+}

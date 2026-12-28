@@ -1,0 +1,15 @@
+{
+  "schema": "drawio-skill/diagram-ir/v1",
+  "metadata": {"title": "工单系统分层架构"},
+  "nodes": [
+    {"id": "pc", "label": "PC 管理端", "kind": "service"},
+    {"id": "gw", "label": "API 网关", "kind": "gateway"},
+    {"id": "ticket", "label": "工单服务", "kind": "service"},
+    {"id": "db", "label": "MySQL", "kind": "database"}
+  ],
+  "edges": [
+    {"id": "e1", "source": "pc", "target": "gw", "label": "HTTPS"},
+    {"id": "e2", "source": "gw", "target": "ticket", "label": "RPC"},
+    {"id": "e3", "source": "ticket", "target": "db", "label": "读写"}
+  ]
+}

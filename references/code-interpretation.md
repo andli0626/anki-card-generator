@@ -154,9 +154,13 @@ python3 "$SKILL_DIR/scripts/code_scan.py" --root <工程目录> --theme "<主题
    不确定的写「待确认（file:line）」，不要编业务规则、金额、状态枚举。
 2. **文档与代码不一致要单列**（`06-现状坑与承接清单`）：README/需求文档怎么写、代码实际怎么做、以哪个为准、风险。
 3. 复杂流程画图（架构/时序/ER/状态机），图存 `figs/` 并在笔记里引用；成卡时把关键图挂到对应卡（`image` 字段）。
-   - **两类绘图脚本分工**：`tree_diagram.py` 画目录树/模块分层/包结构；`code_diagram.py` 画正式代码结构——`architecture`（分层架构/C4）、`class`（UML 类图）、`sequence`（时序图）、`flow`（逻辑流程）、`er`（ER）、`state`（状态机）。按维度选 2–3 张，别把架构/类/时序塞一张。
-   - `code-scan` 的 `symbols/relations`（类/接口/继承/实现候选）、`apis`（时序入口）、`entities`（ER 表）是选点线索，正则启发需回源码复核；`code_diagram.py --spec` 声明式出图，从 `tests/code_diagram/specs/` 改写。字段、选型、坑表见 `references/code-diagrams.md`。
-   - 画完必须打开 PNG 复核（中文无方框、文字不裁、关系可读），再 `--attach cards.json --cards N --caption` 挂卡（一图≤3 卡，`image_origin=code`）。
+   - **绘图分工**：`tree_diagram.py` 画目录树/模块分层/包结构；**正式工程图（架构图 / 设计图 / 流程图 / 时序图 / 状态机 / ER / 类图）统一用 `code_figure.py render`**（`--type`：`architecture/workflow/sequence/lifecycle/class/erd/dataflow/timeline`，别名 `flow/state/er`），按需路由三后端：
+     - `drawio`（drawio-skill）——分层设计图 spec（`groups`+`nodes`+`edges`，`source:"file:line"` 写出处）出**可编辑 `.drawio`** 并过 `validate.py`；看源码模块依赖直接 `--from python <pkg>` / `--from sql`；
+     - `archify`——泳道流程图 / 分层架构 / 时序 / 状态机 / ERD / 类 / 数据流 / 时间线，卡片首选好看（紧凑 spec 写 `"legend": false` 隐藏英文图例）；
+     - `graphviz`（`code_diagram.py` 六类 spec）——最快，缺 drawio/archify 兜底（要显式 `--tool graphviz`，`auto` 不降级）。
+     - 选型口径：单链 3–5 步 → archify / graphviz（drawio 自动布局会把单链排成扁条、字偏小）；多层多节点 → drawio 设计图；要交可编辑文件 → drawio；前先 `python3 scripts/code_figure.py doctor --json` 看本机后端。按维度选 2–3 张，别把架构/类/时序塞一张。
+   - `code-scan` 的 `symbols/relations`（类/接口/继承/实现候选）、`apis`（时序入口）、`entities`（ER 表）是选点线索，正则启发需回源码复核；spec 从 `tests/code-figure/specs/`（drawio 设计图 / IR / archify 泳道 / graphviz flow）或 `tests/code_diagram/specs/` 改写。字段、方言、路由表与坑表见 `references/code-diagrams.md`。
+   - 画完必须打开 PNG 复核（中文无方框、文字不裁、关系可读），看 `<name>.figure.json` 的 `tool/validation/warnings` 确认走了预期后端；再 `--attach cards.json --cards N --caption` 挂卡（一图≤3 卡，`image_origin=code`）。
 4. 笔记面向「接手开发的人」：先全局与主流程，再逐模块；每模块给入口、核心表/接口、关键分支、改动落点、本地调试方法。
 5. 手机阅读友好：短段落、表格列数克制、宽表拆成「字段:说明」列表；细则见 `note-methods.md` 第十一节。
 
@@ -177,6 +181,19 @@ python3 "$SKILL_DIR/scripts/code_scan.py" --root <工程目录> --theme "<主题
    ```
 4. **可机检**：`code_ref` 写 `相对路径:起始行-结束行`，`code` 里的每一行（省略行除外）必须能在该区间按序逐字命中；`check_cards` 会报
    `code_snippet_mismatch`（对不上，并给最近似行）、`code_ref_missing`、`code_snippet_too_long`、`code_line_too_wide`、`code_card_no_note`、`code_vendored_excerpt`。
+5. **呈现样式与运行结果**：文字代码块由 `styles/_code.css` 统一渲染（离线语法高亮、语言/文件/行区间代码条、重点行浅琥珀底 + 序号圆标，与背面 `code_notes` 序号对应）；需要给读者看执行结果时在 atoms 加 `"code_result": "输出或结论"`，正面下方会渲染独立「运行结果」块（自动折行，不横滑）。
+6. **文字代码块 / 代码截图 / 结构图三选一**（按需，不重复）：
+   - 默认文字代码块：≤18 行、单行 ≤72 字符的片段，逐行讲解；一套 8–12 张代码卡。
+   - **代码截图**（`code_shots.py`，`image_origin=code_shot`）：需要 20–50 行上下文、版式/缩进本身是信息（YAML/JSON/SQL/模板）、同屏标 2–4 个关注点、读码定位图时用；每专题 0–5 张、涉及卡 ≤25%，图注必须以「代码截图：」开头，不要和同卡文字代码块重叠。最短命令：
+     ```bash
+     python3 "$SKILL_DIR/scripts/code_shots.py" plan --cards "$OUT/gen/cards.json" --out "$OUT/plan/code-shots.json"
+     # 勾选 selected:true 后：
+     python3 "$SKILL_DIR/scripts/code_shots.py" render --manifest "$OUT/plan/code-shots.json" \
+       --code-root "/path/to/repo" --out "$OUT/gen/figs/code" \
+       --cards "$OUT/gen/cards.json" --attach "$OUT/gen/cards.json" --image-prefix figs/code/
+     ```
+     清单 schema、挂卡字段（`image_slot`/`image_fit`）、7 项校验码与手机验收见 `references/code-shots.md`。
+   - 结构图（`code_figure.py` → drawio / archify / graphviz，`image_origin=code`）：架构/调用链/类关系/状态流转用图表达，不要用代码截图代替。
 
 atoms 写法：
 
@@ -191,6 +208,7 @@ atoms 写法：
     {"line": 6634, "text": "先卸载上一页的观察器，避免定时器泄漏"},
     {"line": 6636, "text": "越权访问回落到首页，权限检查在渲染前"}
   ],
+  "code_result": "登录态有效：整页重绘后顶栏/侧栏同步；未登录：直接 return 不重绘",
   "back": "<ol><li>整页 innerHTML 重绘，不是组件级更新</li><li>渲染后同步顶栏/侧栏</li></ol>",
   "source": "正式版/index.html:6633-6645",
   "refs": [{"path": "正式版/index.html", "line_start": 6633, "line_end": 6645, "symbol": "render"}]
@@ -208,7 +226,9 @@ atoms 写法：
 | 路径 | 适用 | image_origin | 图注前缀 | 脚本 |
 |---|---|---|---|---|
 | 运行实拍 | 页面能在本机真实启动 | `page_live` | `页面实拍：` | `page_shots.py` |
-| 静态复刻 | 缺私服依赖 / 后端 / 设备宿主，跑不起来 | `page_mock` | `页面复刻（静态）：` | `page_replica.py` |
+| 静态复刻（静态网页模拟） | 缺私服依赖 / 后端 / 设备宿主，跑不起来 | `page_mock` | `页面复刻（静态）：` | `page_replica.py`（`blocks` 或 `source_html`） |
+
+**必含口径**：解读前端代码工程时页面图是必含项，不是可选配图；`code_scan.py` 会给出 `frontend_pages.has_pages/candidate_count/by_platform`（纯 `.html/.htm` 业务页也算候选），`code-map.json` 里的 `page_candidates` 非空就视为有前端页面。此时缺 `plan/pages.json` 报 `page_plan_missing`，清单 `selected` 为空（即使写了 `reason`）报 `page_plan_empty_despite_frontend`，`delivery.py prepare/publish` 同样拒绝；只有 `code-map` 无候选（或旧专题/用户明确确认无页面后加 `--allow-missing-page-shots`）才允许空清单。
 
 结构图/流程图继续用于架构、调用链、时序，**不替代页面外观**。
 
@@ -278,7 +298,32 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
   --out gen/figs/pages --attach gen/cards.json --image-prefix figs/pages/
 ```
 
-`plan` 每端预选得分最高的一页（`selected=true`），其余标 `selected=false` 写原因；人工挑核心业务链页面后改 `selected`。选页口径：**每端至少一页，主链路有状态差异的页补一张状态图**（如同一 H5 页「有数据 / 空态」各一张），不追求逐页覆盖。每页在清单里填：`platform`（web/h5/miniprogram/android/ios）、`viewport`、`sources`（源码文件 + 行号区间）、声明式 `blocks`（navbar/tabs/search/filters/cards/list/grid/form/buttons/profile/empty/tabbar/html 片段等）、`sample_texts`（示例数据）、`caption`、`cards`（挂卡卡号）。
+`plan` 每端预选得分最高的一页（`selected=true`），其余标 `selected=false` 写原因；人工挑核心业务链页面后改 `selected`。选页口径：**每端至少一页，主链路有状态差异的页补一张状态图**（如同一 H5 页「有数据 / 空态」各一张），不追求逐页覆盖。每页在清单里填：`platform`（web/h5/miniprogram/android/ios）、`viewport`、`sources`（源码文件 + 行号区间）、画面写法（声明式 `blocks`，或下文 `source_html` 源码直出，可混用）、`sample_texts`（示例数据）、`caption`、`cards`（挂卡卡号）。
+
+**静态网页模拟的两种写法：`blocks` 声明式 vs `source_html` 源码直出**。页面结构复杂、手写 `blocks` 容易失真时，优先用 `source_html`：不跑 npm、不手写 HTML，直接拿现有前端源码静态展开成自包含 HTML。
+
+```json
+{
+  "blocks": [
+    {"type": "source_html", "file": "src/views/order/list.vue", "lines": "1-120",
+     "data": {"loading": false, "rows": [{"id": 1, "name": "示例订单A", "active": true}]}}
+  ],
+  "sample_texts": ["示例订单A"]
+}
+```
+
+| 源码类型 | `file` 指向 | 自动读取 | 静态展开 / 净化 |
+|---|---|---|---|
+| Vue | `.vue` | `<template>` + `<style>`（`scoped` 直接内联） | `v-for`/`v-if`/`v-else`/`v-show`/`v-model`/`{{ }}`；去掉 `@click`、`v-on:`、`v-html` |
+| 小程序 | `.wxml` | 自动带同名 `.wxss`（`rpx` 按视口宽换算 px） | `wx:for`/`wx:if`/`wx:else`/`wx:elif`/`{{ }}`；去掉 `bind*`/`catch*` |
+| 静态 HTML | `.html` / `.htm` | `<body>` + 内联 `<style>` + 同目录 `<link rel=stylesheet>` | 去掉 `<script>`、`on*` 事件、外链/远程资源（本地图走占位块，不留 `src`） |
+| React | `.jsx` / `.tsx` | `return (` 的 JSX 片段 | `{rows.map(...)}`、`{cond && <JSX/>}`、`{cond ? <A/> : <B/>}`、`{expr}`、`className={...}`；去掉 `onClick` 等 |
+
+- `data` 提供模板里用到的变量（含循环项字段）；`data` 里的字符串值与 `sample_texts` 必须能在 `sources` 行区间里找到，否则渲染直接报错停止（不产图、不写回卡）。
+- 只做静态求值，不执行任意 JS：不支持函数调用/复杂方法（如 `rows.filter(x => ...)`）会报错并提示「改用 data 预计算或 blocks」。
+- Vue `<style lang="scss">`/Less 不内联编译：写 `"ignore_style": true` 只用骨架，或用 `"css_from": ["dist/app.css"]` 指定编译产物；样式统一清洗（去 `@import`/`@font-face`/非 data 的 `url()`，`html/body/#app/.app/page` 规则改写到 `.src-page` 容器内，`rpx` 按视口宽换算）。
+- 报告 `_report.json` 的 `shots[]` 会写 `render_mode: "source_html" | "blocks"`、`source_parts: [{file, lines, part, kind, title, css}]`、`sample_texts_used`；图注、图顶标识条、`image_origin=page_mock` 与 `blocks` 路径完全一致，静态模拟永不冒充实拍。
+- 纯 HTML 多页站点（jQuery/layui/原生）：`page_replica.py plan` 也会把业务 `.html` 列为候选（排除挂载壳 `public/index.html`、打包产物、`docs/` 文档站与第三方目录），可直接 `source_html` 指向该文件并由它引同目录 CSS。
 
 静态复刻的硬约束（违反即硬错误，不产图、不写回卡片）：
 
@@ -287,7 +332,7 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
 - **身份标记**：图顶部固定标识条「页面静态复刻（非真机）· 依据源码绘制」（不覆盖页面内容）；图注、HTML、报告三处一致。`image_origin=page_mock` 只认「页面复刻（静态）：」图注，**严禁出现「实拍 / 真机截图 / 运行截图 / 真机」**。
 - **可复核产物**：`figs/pages/*.png` + 同名 `.html`、`_report.json`、`_report.md`、`_contact-sheet.jpg`；报告记录平台、视口、来源文件与行号、源码哈希、图片哈希、`capture_kind=page_mock`、示例文案、挂卡卡号。
 - **失败即停**：空白页、文件缺失、文案对不上源码、截图失败都报错退出，不留下半成品；先看 `_contact-sheet.jpg` 再逐张 Read 原图核对（没截错页、文字不溢出、元素不重叠、没有把未证实状态画进去）。
-- **检查闭环**：`check_cards.py` 在存在 `plan/pages.json` 时校验选中页缺图、图不存在、报告哈希不符、图没被卡片引用、来源与清单不一致、把静态复刻标成实拍；旧专题放宽加 `--allow-missing-page-shots`。代码解读交付（带 `--code-root/--code-map`）缺 `plan/pages.json` 会被 `delivery.py` 拒绝；确实没有前端页面的工程写空清单并加顶层 `reason`。
+- **检查闭环**：`check_cards.py` 在存在 `plan/pages.json` 时校验选中页缺图、图不存在、报告哈希不符、图没被卡片引用、来源与清单不一致、把静态复刻标成实拍；带代码根/`code-map` 时还会读 `code-map.json` 的页面候选——缺 `plan/pages.json` 报 `page_plan_missing`，清单 `selected` 为空报 `page_plan_empty_despite_frontend`（`page_shots.frontend_candidates` 记录候选数）；旧专题放宽加 `--allow-missing-page-shots`（以上降为 warning）。代码解读交付（带 `--code-root`/`--code-map`）同样拒绝缺清单与空清单；确实没有前端页面的工程（`code-map` 无候选）写空清单并加顶层 `reason` 即可通过。
 
 实拍路径同样统一口径：`page_shots.py` 报告写 `capture_kind=page_live`、图注自动补「页面实拍：」前缀、挂卡写 `image_origin=page_live`。容器/架构类图仍优先选这五张：架构分层（谁调谁）、启动装配（入口几条分支）、协议/契约（宿主与页面的约定）、加密或鉴权链路（一条数据从进入到落地）、卡片/页面全景（在册 vs 历史、启用 vs 废弃）。
 
@@ -446,11 +491,11 @@ python3 "$SKILL_DIR/scripts/deck_align.py" --cards "$OUT/gen/cards.json" --deck 
 
 ## D7 交付与后续维护
 
-交付物：`<牌组>.apkg`、`卡片总表*.html`、`解读笔记/`、`figs/`（含 `figs/pages/` 页面图：实拍 `page_live` 或静态复刻 `page_mock`，按报告 `capture_kind` 区分）、`gen/code-map.*`、`plan/`（含页面清单 `pages.json` 与实拍 spec）、`使用说明.md`。
+交付物：`<牌组>.apkg`、`卡片总表*.html`、`解读笔记/`、`figs/`（含 `figs/pages/` 页面图：实拍 `page_live` 或静态复刻 `page_mock`，按报告 `capture_kind` 区分；按需含 `figs/code/` 代码截图与 `_report.json`）、`gen/code-map.*`、`plan/`（含页面清单 `pages.json` 与实拍 spec、代码截图清单 `code-shots.json`）、`使用说明.md`。
 
 `使用说明.md` 至少写清：牌组结构与子牌组对应模块、内容口径（哪些是代码事实/哪些待确认）、建议学习顺序、
 **六段生命周期里哪些章节已经写过、哪些仍是待补**、代码更新后的维护命令（重新 `code_scan` 对比、改解读笔记、增量补 atoms、同 deck+front 更新卡片），
-以及**截图怎么复现**（实拍：`plan/pages.json` 的基线路由与各页前置状态 + `page_shots.py` 一条命令；静态复刻：同一份页面清单的 `sources`/`blocks` + `page_replica.py render` 一条命令，并注明哪些图是 `page_mock` 非真机）、**追加章节走 `append_chapter.py`**、**导入前 `deck_align.py` 对账**。
+以及**截图怎么复现**（实拍：`plan/pages.json` 的基线路由与各页前置状态 + `page_shots.py` 一条命令；静态复刻：同一份页面清单的 `sources`/`blocks` + `page_replica.py render` 一条命令，并注明哪些图是 `page_mock` 非真机；代码截图：`plan/code-shots.json` 的源码行区间 + `code_shots.py render --manifest ... --code-root ... --out gen/figs/code` 一条命令，改源码后重跑）、**追加章节走 `append_chapter.py`**、**导入前 `deck_align.py` 对账**。
 
 目录结构、环境、构建部署这类内容会随环境漂移，写卡时优先写「判断方法」而不是「此刻的端口号」；
 确需写具体值，标清「以 `application.yml:12` 为准，换环境要改」。

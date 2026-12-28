@@ -18,14 +18,21 @@
 import json
 import os
 import re
+import re
+
+import code_highlight
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STYLES_DIR = os.path.join(SKILL_DIR, "styles")
 CONFIG_PATH = os.path.join(SKILL_DIR, "config.json")
 ALIGN_CSS_PATH = os.path.join(STYLES_DIR, "_align.css")
+CODE_CSS_PATH = os.path.join(STYLES_DIR, "_code.css")
 ALIGN_MARKER = "全局共享排版规范"
 # 共享规范文件的第一行注释，用来定位「模型 CSS 里哪一段是共享规范」
 ALIGN_BANNER = "/* 全局共享排版规范"
+# 代码呈现叠加层 banner：独立于各样式 style.css（paper 由 AnkiHub 同步，不能手改），
+# 出包/预览时追加在所有样式规则之后，可幂等替换升级。
+CODE_CSS_BANNER = "/* ===== 代码呈现层（styles/_code.css）"
 # 自包含样式的首行标记：paper-sheet 自带整套排版/手机端规则，不再追加 _align.css
 # （_align.css 的 `.card > *{margin-left:0!important}` 会把 .sheet 白卡拉偏，.enum-mark 蓝色也会盖掉棕色）
 SELF_CONTAINED_MARKER = "/* paper-sheet"
@@ -130,6 +137,48 @@ def rebase_align(css):
 def with_align_css(css):
     """把共享规范拼到样式 CSS 末尾（版本化幂等：旧规范会被新规范替换）。"""
     return rebase_align(css)
+
+
+_CODE_THEME_RE = re.compile(r"/\* @theme:(\w+) \*/\n(.*?)\n/\* @end:\1 \*/", re.S)
+_CODE_NIGHT_MARKER = "/* ---------- 深色/夜间主题 ---------- */"
+
+
+def code_css(theme=None):
+    """读代码呈现叠加层；文件不存在时返回空串（不阻断出包）。
+
+    深色主题（code/dark）的 token 变量以 `@theme:<key>` 注释块内嵌在 `_code.css` 里，
+    由本函数按主题挑选并移到 `.nightMode` 规则之前（不手改受保护的 styles/code|dark/style.css）。
+    """
+    if not os.path.isfile(CODE_CSS_PATH):
+        return ""
+    with open(CODE_CSS_PATH, encoding="utf-8") as f:
+        raw = f.read()
+    blocks = dict(_CODE_THEME_RE.findall(raw))
+    base = _CODE_THEME_RE.sub("", raw).rstrip()
+    if theme in blocks and _CODE_NIGHT_MARKER in base:
+        base = base.replace(_CODE_NIGHT_MARKER, blocks[theme].strip() + "\n\n" + _CODE_NIGHT_MARKER, 1)
+    return base + "\n"
+
+
+def with_code_css(css, theme=None):
+    """在完整样式 CSS（样式自身 + 共享规范）末尾追加代码呈现层，幂等替换旧层。
+
+    独立成层的原因：paper 的 style.css 与 AnkiHub 同步（PAPER_SHA 校验），
+    代码样式增强不能写进 style.css，否则会被同步覆盖/判为不一致。
+    theme 不传时按样式 CSS 里的 `--code-bg` 标记自动识别 code/dark 主题。
+    """
+    css = css or ""
+    i = css.find(CODE_CSS_BANNER)
+    base = css[:i] if i >= 0 else css
+    if theme is None:
+        if "--code-bg: #161b22" in base:
+            theme = "code"
+        elif "--code-bg: #14171b" in base:
+            theme = "dark"
+    extra = code_css(theme)
+    if not extra:
+        return base.rstrip()
+    return base.rstrip() + "\n\n" + extra.rstrip() + "\n"
 
 
 def normalize_card(card):
@@ -244,53 +293,11 @@ def code_ref_parts(ref):
     return m.group("path"), int(m.group("start")), int(m.group("end") or 0)
 
 
-def render_code_block(card):
-    """把 `code` 字段渲染成手机可读的代码块（行号 + 横向滑动 + 省略标记）。
-
-    行号起点取 `code_ref` 的起始行；`⋮` / `...` / `⋮3` 这类省略行不加行号，
-    并把后续行号顺延（`⋮3` 表示跳过 3 行）。出包与预览共用，避免两处渲染漂移。
-    """
-    code = str(card.get("code") or "")
-    if not code.strip():
-        return ""
-    ref = str(card.get("code_ref") or "").strip()
-    _, start, _ = code_ref_parts(ref)
-    lang = str(card.get("code_lang") or "").strip()
-    lines = code.replace("\t", "  ").split("\n")
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    ln = start or 1
-    out = []
-    for raw in lines:
-        s = raw.rstrip()
-        m = CODE_SKIP_RE.match(s)
-        if m:
-            n = int(m.group(1) or 1)
-            out.append('<span class="cl code-skip"><span class="ln">⋮</span>'
-                       '<span class="lc">省略 %d 行</span></span>' % n)
-            ln += n
-            continue
-        out.append('<span class="cl"><span class="ln">%d</span>'
-                   '<span class="lc">%s</span></span>' % (ln, _esc(s) if s.strip() else " "))
-        ln += 1
-    bar = []
-    if lang:
-        bar.append('<span class="cb-lang">%s</span>' % _esc(lang))
-    if ref:
-        bar.append('<span class="cb-ref">%s</span>' % _esc(ref))
-    bar.append('<span class="cb-hint">%s</span>' % CODE_HINT)
-    return ('<div class="codeblock"><div class="codebar">%s</div>'
-            '<pre class="code"><code>%s</code></pre></div>'
-            % ("".join(bar), "".join(out)))
-
-
-def render_code_notes(card):
-    """逐行/逐段注释：`code_notes` 支持 [{"line":6634,"text":"…"}] 或 ["…"]。"""
+def _code_note_items(card):
+    """规范化 code_notes：返回 [(line_or_None, text), ...]，跳过空文本。"""
     notes = card.get("code_notes") or []
-    if not isinstance(notes, (list, tuple)) or not notes:
-        return ""
+    if not isinstance(notes, (list, tuple)):
+        return []
     items = []
     for n in notes:
         if isinstance(n, dict):
@@ -300,13 +307,117 @@ def render_code_notes(card):
             line, text = None, n
         if not str(text).strip():
             continue
-        tag = ('<span class="codenote-ln">L%s</span>' % _esc(line)) if line else ""
-        items.append('<div class="codenote">%s<span>%s</span></div>'
-                     % (tag, _esc(text)))
+        try:
+            line = int(str(line).strip()) if line not in (None, "") else None
+        except (TypeError, ValueError):
+            line = None
+        items.append((line, str(text)))
+    return items
+
+
+def _note_line_map(card):
+    """行号 → 注释序号（1-based，多处注释同一行取第一处）。"""
+    m = {}
+    for idx, (line, _text) in enumerate(_code_note_items(card), 1):
+        if line and line not in m:
+            m[line] = idx
+    return m
+
+
+def render_code_block(card):
+    """把 `code` 字段渲染成手机可读的代码块（语法高亮 + 行号 + 横向滑动 + 重点行标记）。
+
+    - 行号起点取 `code_ref` 的起始行；`⋮` / `...` / `⋮3` 这类省略行不加行号并顺延行号；
+    - `code_notes` 里带 line 的条目会在对应代码行加 `.has-note` 与 `data-n="序号"`，
+      行号槽用 CSS `::after` 画编号圆标，与背面的 `.codenote-no` 一一对应；
+    - 只有最长行超过手机一屏（视觉宽 > 44 列）时才显示「长行可左右滑动」提示。
+    """
+    code = str(card.get("code") or "")
+    if not code.strip():
+        return ""
+    ref = str(card.get("code_ref") or "").strip()
+    path, start, end = code_ref_parts(ref)
+    lang = str(card.get("code_lang") or "").strip()
+    lines = code.replace("\t", "  ").split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    notes_by_line = _note_line_map(card)
+    hl_lines = code_highlight.highlight_lines(lines, lang)
+    max_cols = max([code_highlight.display_width(x) for x in lines] or [0])
+    ln = start or 1
+    out = []
+    for i, raw in enumerate(lines):
+        s = raw.rstrip()
+        m = CODE_SKIP_RE.match(s)
+        if m:
+            n = int(m.group(1) or 1)
+            out.append('<span class="cl code-skip"><span class="ln">⋮</span>'
+                       '<span class="lc">省略 %d 行</span></span>' % n)
+            ln += n
+            continue
+        nidx = notes_by_line.get(ln)
+        if nidx:
+            out.append('<span class="cl has-note" data-n="%d"><span class="ln" data-n="%d">%d</span>'
+                       '<span class="lc">%s</span></span>'
+                       % (nidx, nidx, ln, hl_lines[i] if s.strip() else " "))
+        else:
+            out.append('<span class="cl"><span class="ln">%d</span>'
+                       '<span class="lc">%s</span></span>'
+                       % (ln, hl_lines[i] if s.strip() else " "))
+        ln += 1
+    bar = []
+    if lang:
+        bar.append('<span class="cb-lang">%s</span>' % _esc(lang))
+    if ref:
+        base_name = os.path.basename(path) or path
+        rng = ""
+        if start and end and end != start:
+            rng = "L%d–%d" % (start, end)
+        elif start:
+            rng = "L%d" % start
+        bar.append('<span class="cb-ref" title="%s">'
+                   '<span class="cb-file">%s</span>%s</span>'
+                   % (_esc(ref), _esc(base_name),
+                      ('<span class="cb-range">%s</span>' % rng) if rng else ""))
+    if max_cols > 44:
+        bar.append('<span class="cb-hint">%s</span>' % CODE_HINT)
+    ref_attr = (' data-ref="%s"' % _esc(ref)) if ref else ""
+    return ('<div class="codeblock"%s><div class="codebar">%s</div>'
+            '<pre class="code"><code>%s</code></pre></div>'
+            % (ref_attr, "".join(bar), "".join(out)))
+
+
+def render_code_notes(card):
+    """逐行/逐段注释：`code_notes` 支持 [{"line":6634,"text":"…"}] 或 ["…"]。
+
+    每条带序号圆标 `.codenote-no`（与代码块重点行 `data-n` 对应）+ 行号胶囊 `.codenote-ln`。
+    """
+    items = _code_note_items(card)
     if not items:
         return ""
+    rows = []
+    for idx, (line, text) in enumerate(items, 1):
+        tag = ('<span class="codenote-ln">L%s</span>' % _esc(line)) if line else ""
+        rows.append('<div class="codenote"><span class="codenote-no">%d</span>%s'
+                    '<span class="codenote-tx">%s</span></div>'
+                    % (idx, tag, _esc(text)))
     return ('<div class="codenotes"><div class="codenotes-h">逐行注释</div>%s</div>'
-            % "".join(items))
+            % "".join(rows))
+
+
+def render_code_result(result):
+    """`code_result` 的结构化运行结果块（浅绿底、可折行，不横滑）。"""
+    if result is None or not str(result).strip():
+        return ""
+    return ('<div class="coderesult"><div class="coderesult-h">运行结果</div>'
+            '<pre class="out">%s</pre></div>' % _esc(str(result)))
+
+
+def highlight_pre_blocks(text, default_lang=""):
+    """字段内 `<pre class="code">` 的离线高亮（幂等），供 card_render 后处理调用。"""
+    return code_highlight.highlight_pre_blocks(text, default_lang)
 
 
 def with_code_block(card, front, back):

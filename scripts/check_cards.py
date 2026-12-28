@@ -23,7 +23,7 @@ from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 LAYERS = {"source", "read", "mine"}
-IMAGE_ORIGINS = {"book", "self", "code", "web", "ai", "ai_local", "page_live", "page_mock"}
+IMAGE_ORIGINS = {"book", "self", "code", "code_shot", "web", "ai", "ai_local", "poster", "page_live", "page_mock"}
 IMAGE_SCOPES = {"card", "topic"}
 # 页面配图两类来源（集中口径，别处一律引用这里）：
 #   page_live = 页面在本机真实运行后截的图（page_shots.py），图注必须以「页面实拍：」开头；
@@ -33,6 +33,9 @@ PAGE_LIVE_PREFIX = "页面实拍："
 PAGE_MOCK_PREFIX = "页面复刻（静态）："
 PAGE_MOCK_FORBIDDEN = ("实拍", "真机截图", "运行截图", "真机")
 PAGE_ORIGINS = {"page_live", "page_mock"}
+# 代码截图（code_shots.py）：按真实源码行区间渲染，图注必须以「代码截图：」开头，报告记录行哈希用于查过期
+CODE_SHOT_ORIGIN = "code_shot"
+CODE_SHOT_PREFIX = "代码截图："
 
 
 def page_origin_caption_problem(origin, caption):
@@ -91,19 +94,48 @@ def _norm_line_spec(spec):
     return "%d-%d" % (int(m.group(1)), int(m.group(2) or m.group(1)))
 
 
-def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None):
+def frontend_page_candidates(code_map):
+    """从 code-map.json 取前端页面候选列表（兼容 page_candidates 与 frontend_pages 摘要）。"""
+    if not isinstance(code_map, dict):
+        return []
+    cands = code_map.get("page_candidates")
+    if isinstance(cands, list):
+        return [c for c in cands if isinstance(c, dict)]
+    fe = code_map.get("frontend_pages") or {}
+    if isinstance(fe, dict) and fe.get("has_pages"):
+        return [{}] * int(fe.get("candidate_count") or 1)
+    return []
+
+
+def _page_plan_pages(plan):
+    return [p for p in (plan.get("pages") or []) if isinstance(p, dict)]
+
+
+def _cand_examples(cands, limit=3):
+    files = [str(c.get("page_file")) for c in cands if c.get("page_file")]
+    if not files:
+        return "code-map 页面候选"
+    return "、".join(files[:limit]) + ("…" if len(files) > limit else "")
+
+
+def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None, code_map=None):
     """页面清单 plan/pages.json 与页面截图报告的一致性校验（page_live / page_mock 防混）。
 
     存在 plan/pages.json 时检查：
       - 选中页面缺图 / 图片不存在 / 报告哈希不符 / 卡片没引用 / 卡片引用的图不属于清单里的选中页；
       - 把静态复刻标成实拍（来源与报告类型冲突）、图注与来源类型不一致；
       - 页面卡关联的源码文件不存在、报告来源与清单不一致、源码复刻后又被改过（告警）。
+    code-map 里有前端页面候选时（前端代码工程）：
+      - 缺 plan/pages.json 或清单没有 selected 页面 → 硬错 page_plan_missing / page_plan_empty_despite_frontend
+        （笔记必须包含前端页面截图：能跑实拍，跑不起来用 source_html/blocks 静态模拟）；
+        只有旧专题显式加 --allow-missing-page-shots 才降级为告警。
     旧专题放宽可显式加 --allow-missing-page-shots（上述缺失类降为告警，冒充类仍拦）。
     """
     relaxed = bool(getattr(args, "allow_missing_page_shots", False))
+    fe_cands = frontend_page_candidates(code_map)
     stats = {"plan": None, "report": None, "selected": 0, "ok": 0, "referenced": 0,
              "by_origin": {"page_live": 0, "page_mock": 0}, "missing": [], "unreferenced": [],
-             "relaxed": relaxed}
+             "frontend_candidates": len(fe_cands), "relaxed": relaxed}
     for c in cards:
         if c.get("image") and c.get("image_origin") in PAGE_ORIGINS:
             stats["by_origin"][c["image_origin"]] += 1
@@ -121,6 +153,15 @@ def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None):
                 plan_path = cand
                 break
     if not plan_path:
+        if fe_cands and not relaxed:
+            bad("page_plan_missing", "-",
+                "代码工程扫描到 %d 个前端页面候选（如 %s），但没有 plan/pages.json：前端代码工程的笔记必须包含"
+                "前端页面截图——先跑 page_replica.py plan --root <工程> --out plan/pages.json，能运行就 page_shots.py 实拍，"
+                "跑不起来就 page_replica.py（source_html 源码直出 / blocks）静态模拟"
+                % (len(fe_cands), _cand_examples(fe_cands)))
+        elif fe_cands:
+            warn("page_plan_missing", "-",
+                 "前端代码工程缺 plan/pages.json（旧专题兼容 --allow-missing-page-shots，已降为告警）")
         return stats
     stats["plan"] = plan_path
     if not os.path.isfile(plan_path):
@@ -131,7 +172,7 @@ def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None):
     except ValueError as e:
         bad("page_plan_invalid", "-", "页面清单不是合法 JSON：%s（%s）" % (plan_path, e))
         return stats
-    pages = [p for p in (plan.get("pages") or []) if isinstance(p, dict)]
+    pages = _page_plan_pages(plan)
     selected = [p for p in pages if p.get("selected")]
     stats["selected"] = len(selected)
     root = None
@@ -142,7 +183,14 @@ def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None):
     if root is None and code_root:
         root = Path(code_root)
     if not selected:
-        if not (plan.get("reason") or plan.get("empty_reason")):
+        reason = plan.get("reason") or plan.get("empty_reason")
+        if fe_cands:
+            missing("page_plan_empty_despite_frontend", "-",
+                    "code-map 扫描到 %d 个前端页面候选（如 %s），页面清单却没有 selected 页面：前端代码工程的笔记"
+                    "必须包含前端页面截图——选核心页面后能运行就 page_shots.py 实拍（capture_kind=page_live），"
+                    "跑不起来就用 page_replica.py 的 source_html 源码直出（或 blocks）做静态模拟（capture_kind=page_mock）"
+                    % (len(fe_cands), _cand_examples(fe_cands)))
+        elif not reason:
             bad("page_plan_empty_no_reason", "-",
                 "页面清单没有 selected 页面，也没写 reason：代码工程确实没有前端页面时，写空清单并在顶层 reason 说明")
         return stats
@@ -250,6 +298,184 @@ def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None):
                 "卡片把 %s 标成 image_origin=%s，但报告记录的类型是 %s：静态复刻不得冒充实拍（反之亦然）"
                 % (base, origin, shot.get("capture_kind")))
     return stats
+
+
+def _find_code_shot_report(cards, cards_dir, args):
+    """定位代码截图报告 _report.json：--code-shots-report 优先，其次卡片图片所在目录，再看 gen/figs/code。"""
+    explicit = getattr(args, "code_shots_report", None)
+    if explicit:
+        p = os.path.abspath(os.path.expanduser(explicit))
+        cand = os.path.join(p, "_report.json") if os.path.isdir(p) else p
+        return cand if os.path.isfile(cand) else p
+    cands = []
+    for c in cards:
+        if c.get("image_origin") == CODE_SHOT_ORIGIN and c.get("image"):
+            img = c["image"]
+            if not os.path.isabs(img):
+                for base in (cards_dir, os.path.dirname(cards_dir)):
+                    cands.append(os.path.join(os.path.dirname(os.path.join(base, img)), "_report.json"))
+    cands += [os.path.join(cards_dir, "figs", "code", "_report.json"),
+              os.path.join(os.path.dirname(cards_dir), "figs", "code", "_report.json")]
+    for cand in cands:
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _find_code_shots_manifest(cards_dir):
+    for cand in (os.path.join(cards_dir, "plan", "code-shots.json"),
+                 os.path.join(os.path.dirname(cards_dir), "plan", "code-shots.json")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def check_code_shots(cards, cards_dir, args, bad, warn, code_root=None):
+    """代码截图（image_origin=code_shot）校验：报告/图片/哈希、行区间与 code_ref、源码过期、重复与过量。"""
+    stats = {"report": None, "total": 0, "ok": 0, "stale": 0, "cards": []}
+    shot_cards = [(i, c) for i, c in enumerate(cards, 1)
+                  if c.get("image_origin") == CODE_SHOT_ORIGIN and c.get("image")]
+    manifest = _find_code_shots_manifest(cards_dir)
+    manifest_selected = []
+    if manifest:
+        try:
+            mdata = json.loads(Path(manifest).read_text(encoding="utf-8"))
+            manifest_selected = [s for s in (mdata.get("shots") or [])
+                                 if isinstance(s, dict) and s.get("selected") is not False]
+        except ValueError:
+            bad("code_shots_manifest_invalid", "-", "代码截图清单不是合法 JSON：%s" % manifest)
+            manifest_selected = []
+    if not shot_cards:
+        if manifest_selected:
+            bad("code_shot_report_missing", "-",
+                "代码截图清单 %s 有 %d 条选中截图，但没有任何卡片挂 code_shot 图：请先跑 code_shots.py render "
+                "并挂卡（或把未采用的条目 selected 设为 false）" % (manifest, len(manifest_selected)))
+        return stats
+
+    report_path = _find_code_shot_report(cards, cards_dir, args)
+    rep, report_dir = None, None
+    if report_path and os.path.isfile(report_path):
+        stats["report"] = report_path
+        report_dir = os.path.dirname(report_path)
+        try:
+            rep = json.loads(Path(report_path).read_text(encoding="utf-8"))
+        except ValueError as e:
+            bad("code_shot_report_missing", "-", "代码截图报告不是合法 JSON：%s（%s）" % (report_path, e))
+            rep = None
+    else:
+        bad("code_shot_report_missing", "-",
+            "找不到代码截图报告 _report.json（应位于 gen/figs/code/_report.json）：请跑 code_shots.py render"
+            + ("（已指定 %s）" % report_path if report_path else ""))
+    rep_shots = []
+    if isinstance(rep, dict):
+        rep_shots = [s for s in (rep.get("shots") or []) if isinstance(s, dict)]
+    by_image = {}
+    for s in rep_shots:
+        for key in (s.get("image"), s.get("rel")):
+            if key:
+                by_image.setdefault(os.path.basename(str(key)), s)
+
+    seen_images = set()
+    dup_reported = set()
+    for kid, c in shot_cards:
+        stats["total"] += 1
+        img = str(c.get("image") or "")
+        base = os.path.basename(img)
+        seen_images.add(base)
+        stats["cards"].append(kid)
+        cap = str(c.get("image_caption") or "")
+        if not cap.startswith(CODE_SHOT_PREFIX):
+            bad("code_shot_caption_mismatch", kid,
+                "image_origin=code_shot 的图注必须以「%s」开头（当前：%s）" % (CODE_SHOT_PREFIX, cap[:40] or "空"))
+        img_cands = [img] if os.path.isabs(img) else [os.path.join(cards_dir, img),
+                                                       os.path.join(os.path.dirname(cards_dir), img)]
+        if report_dir:
+            img_cands.append(os.path.join(report_dir, base))
+        img_path = next((x for x in img_cands if os.path.isfile(x)), None)
+        if not img_path:
+            bad("code_shot_missing", kid, "代码截图文件不存在：%s" % img)
+            continue
+        shot = by_image.get(base)
+        if rep is not None and not shot:
+            bad("code_shot_report_missing", kid,
+                "代码截图 %s 不在报告 %s 的 shots 里：图不是 code_shots.py 渲染的，或报告与图不配套" % (base, report_path))
+            continue
+        if shot:
+            want_sha = shot.get("image_sha256")
+            if want_sha and _sha256_file(img_path) != want_sha:
+                bad("code_shot_missing", kid,
+                    "代码截图哈希与报告不符（图被改过或换过）：%s；请重跑 code_shots.py render" % img_path)
+                continue
+            try:
+                s0 = int(shot.get("start"))
+                e0 = int(shot.get("end"))
+            except (TypeError, ValueError):
+                bad("code_shot_out_of_range", kid, "报告里 %s 缺合法 start/end" % base)
+                s0 = e0 = 0
+            if s0 < 1 or e0 < s0:
+                bad("code_shot_out_of_range", kid, "报告里 %s 行区间非法：%s-%s" % (base, s0, e0))
+            for f in (shot.get("focus") or []):
+                ln = f.get("line") if isinstance(f, dict) else f
+                try:
+                    ln = int(ln)
+                except (TypeError, ValueError):
+                    continue
+                if s0 and e0 and not (s0 <= ln <= e0):
+                    bad("code_shot_out_of_range", kid,
+                        "代码截图 %s 的高亮行 L%d 不在截图区间 L%d–%d 内" % (base, ln, s0, e0))
+            ref_path, rs, re_ = cf.code_ref_parts(c.get("code_ref"))
+            if ref_path:
+                if shot.get("file") and os.path.normpath(ref_path) != os.path.normpath(str(shot.get("file"))):
+                    bad("code_shot_out_of_range", kid,
+                        "卡片 code_ref 文件 %s 与代码截图文件 %s 不一致（截错文件）" % (ref_path, shot.get("file")))
+                elif rs and s0 and not (s0 <= rs and (re_ or rs) <= e0):
+                    bad("code_shot_out_of_range", kid,
+                        "卡片 code_ref %s 不在代码截图范围 L%d–%d 内：截图应覆盖引用片段（可加 pad_before/pad_after）"
+                        % (c.get("code_ref"), s0, e0))
+            # 同卡同时有文字代码块且范围重叠：重复展示同一段代码
+            if str(c.get("code") or "").strip() and c.get("code_ref") and ref_path == shot.get("file"):
+                r2s, r2e = cf.code_ref_parts(c.get("code_ref"))[1:]
+                if r2s and max(r2s, s0 or 0) <= min(r2e or r2s, e0 or 0) and (kid, base) not in dup_reported:
+                    dup_reported.add((kid, base))
+                    warn("code_shot_duplicate_code", kid,
+                         "同一张卡既有文字代码块（%s）又配了重叠区间的代码截图 %s：二选一，别重复展示同一段代码"
+                         % (c.get("code_ref"), base))
+            if code_root:
+                root = os.path.abspath(code_root)
+                fp = os.path.join(root, str(shot.get("file") or ""))
+                if not os.path.isfile(fp):
+                    bad("code_shot_out_of_range", kid,
+                        "代码截图报告里的源文件不存在：%s（code_root=%s）" % (shot.get("file"), root))
+                else:
+                    try:
+                        src_lines = Path(fp).read_text(encoding="utf-8", errors="replace").splitlines()
+                    except OSError as e:
+                        src_lines = None
+                        warn("code_shot_stale", kid, "读取源码失败，跳过过期校验：%s（%s）" % (fp, e))
+                    if src_lines is not None:
+                        if e0 > len(src_lines):
+                            bad("code_shot_out_of_range", kid,
+                                "代码截图区间 L%d–%d 超出当前源码行数 %d：%s" % (s0, e0, len(src_lines), shot.get("file")))
+                        else:
+                            hashes = shot.get("line_hashes") or []
+                            cur = [hashlib.sha256(x.encode("utf-8")).hexdigest()
+                                   for x in src_lines[s0 - 1:e0]]
+                            if hashes and hashes != cur:
+                                stats["stale"] += 1
+                                bad("code_shot_stale", kid,
+                                    "源码在截图之后改过（%s L%d–%d 行哈希与报告不符）：请重跑 code_shots.py render 并重新挂卡"
+                                    % (shot.get("file"), s0, e0))
+        stats["ok"] += 1
+
+    # 用量：每专题 0–5 张、占卡比例 ≤25%
+    n_cards = len(cards)
+    if len(seen_images) > 5 or (n_cards and len(shot_cards) / float(n_cards) > 0.25):
+        warn("code_shot_overuse", "-",
+             "代码截图用了 %d 张（涉及 %d 张卡，占 %.1f%%）：建议每专题 0–5 张、≤25%% 的卡；"
+             "短片段/纯结构说明用文字代码块或结构图，别把卡组做成截图集"
+             % (len(seen_images), len(shot_cards), 100.0 * len(shot_cards) / max(1, n_cards)))
+    return stats
+
 IMG_TAG_RE = re.compile(r"(?is)<img\b|!\[[^\]]*\]\(")
 QUOTE_MAX = 80
 EVAL_WORDS = ["我认为", "我觉得", "我看", "其实", "应该", "更好", "显然", "我判断"]
@@ -531,6 +757,8 @@ def check(argv=None, media_base=None):
                          "缺省自动在 cards 的 gen/plan 或专题根 plan/ 下查找，存在即校验")
     ap.add_argument("--page-report", dest="page_report", default=None,
                     help="页面截图报告 _report.json（或其所在目录）；缺省按卡片图片目录/ gen/figs/pages 自动查找")
+    ap.add_argument("--code-shots-report", dest="code_shots_report", default=None,
+                    help="代码截图报告 _report.json（或其所在目录）；缺省按卡片图片目录/gen/figs/code 自动查找")
     ap.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                     help="旧专题兼容：页面清单存在但缺图/缺报告/图没被引用时降为告警；"
                          "把静态复刻标成实拍等来源冒充仍拦")
@@ -846,6 +1074,11 @@ def check(argv=None, media_base=None):
                 prob = page_origin_caption_problem(origin, cap_now)
                 if prob:
                     bad("page_caption_mismatch", kid, prob)
+            elif origin == "code_shot":
+                if not str(c.get("image_caption") or "").startswith(CODE_SHOT_PREFIX):
+                    bad("code_shot_caption_mismatch", kid,
+                        "image_origin=code_shot（代码截图）的图注必须以「%s」开头，当前：%s"
+                        % (CODE_SHOT_PREFIX, str(c.get("image_caption") or "")[:40] or "空"))
             elif origin == "self" and c.get("image_scope") != "topic":
                 if not str(c.get("image_caption") or "").startswith("自绘"):
                     warn("image_origin_mismatch", kid,
@@ -859,6 +1092,15 @@ def check(argv=None, media_base=None):
                 elif c.get("image_scope") == "topic" and "自绘" in cap_ai_local:
                     warn("topic_image_origin_mismatch", kid,
                          "image_origin=ai_local 但图注标了「自绘」，来源标注冲突")
+            elif origin == "poster":
+                cap_poster = str(c.get("image_caption") or "")
+                if c.get("image_scope") != "topic":
+                    warn("image_origin_mismatch", kid,
+                         "排字合成（image_origin=poster）只用于 image_scope=topic 的专题总结图；"
+                         "单卡配图请用原文图、diagram 或 render --provider drawio/Pillow")
+                elif "自绘" in cap_poster:
+                    warn("topic_image_origin_mismatch", kid,
+                         "image_origin=poster 但图注标了「自绘」，来源标注冲突")
             elif origin == "book" and figure_names:
                 if os.path.basename(img or "") not in figure_names:
                     warn("image_not_in_figure_map", kid,
@@ -878,17 +1120,17 @@ def check(argv=None, media_base=None):
                          % (img, web_media_root))
             elif not origin:
                 warn("image_origin_missing", kid,
-                         "配图建议标 image_origin（ai/ai_local/self/book/code/web/page_live/page_mock），避免来源混淆")
+                         "配图建议标 image_origin（ai/ai_local/poster/self/book/code/web/page_live/page_mock），避免来源混淆")
             scope = c.get("image_scope")
             if scope and scope not in IMAGE_SCOPES:
                 warn("image_scope_invalid", kid,
                      "image_scope=%s 不在 card/topic（普通配图可留空或写 card，专题总结图写 topic）" % scope)
             caption = str(c.get("image_caption") or "")
             if scope == "topic":
-                if origin not in ("ai", "ai_local", "self"):
+                if origin not in ("ai", "ai_local", "self", "poster"):
                     warn("topic_image_origin_mismatch", kid,
-                         "image_scope=topic 的专题总结图来源须为 ai（公网 AI 绘制）、"
-                         "ai_local（本机离线模型绘制）或 self（本地非 AI 绘制），当前为 %s"
+                         "image_scope=topic 的专题总结图来源须为 poster（排字合成，默认）、"
+                         "ai_local（本机离线模型）、ai（公网 AI）或 self（draw.io/Pillow 本地自绘），当前为 %s"
                          % (origin or "空"))
                 if not caption.startswith("专题图"):
                     warn("topic_image_caption_mismatch", kid,
@@ -896,9 +1138,9 @@ def check(argv=None, media_base=None):
                 elif origin == "self" and "自绘" not in caption:
                     warn("topic_image_caption_mismatch", kid,
                          "本地自绘的专题总结图图注须含「（自绘）」，避免读者误以为它是 AI 生成或原书插图")
-                elif origin == "ai" and "自绘" in caption:
+                elif origin in ("ai", "ai_local", "poster") and "自绘" in caption:
                     warn("topic_image_origin_mismatch", kid,
-                         "image_origin=ai 但图注标了「自绘」，来源标注冲突")
+                         "image_origin=%s 但图注标了「自绘」，来源标注冲突" % origin)
             elif origin == "ai" and not caption.startswith("主题图"):
                 warn("image_origin_mismatch", kid,
                      "单卡 AI 配图已停用：AI 只允许用于 image_scope=topic 的专题总结图（图注「专题图：」开头）；"
@@ -1123,16 +1365,19 @@ def check(argv=None, media_base=None):
                  "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
 
     # 配图统计：其余按需，但每次生成 Anki 笔记至少有一条带专题总结图
-    # （image_scope=topic + image_origin=ai(公网文生图) / ai_local(本机离线模型) / self(本地非 AI 绘制)
-    #  + 图注「专题图：」开头；默认本地非 AI 直出，不强制消耗 AI 绘图积分）
+    # （image_scope=topic + image_origin=poster(排字合成，默认) / ai_local(本机离线模型) / ai(公网文生图) / self(本地自绘)
+    #  + 图注「专题图：」开头；默认排字合成，0 积分）
     def _has_image(c):
         return bool(c.get("image")) or bool(IMG_TAG_RE.search(
             "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
     img_cards = sum(1 for c in cards if _has_image(c))
     self_cards = sum(1 for c in cards if _has_image(c) and c.get("image_origin") == "self")
     topic_cards = sum(1 for c in cards if _has_image(c)
-                      and c.get("image_origin") in ("ai", "ai_local", "self") and c.get("image_scope") == "topic"
+                      and c.get("image_origin") in ("ai", "ai_local", "poster", "self")
+                      and c.get("image_scope") == "topic"
                       and str(c.get("image_caption") or "").startswith("专题图"))
+    poster_topic_cards = [c.get("id") for c in cards if _has_image(c)
+                          and c.get("image_origin") == "poster" and c.get("image_scope") == "topic"]
     ai_topic_cards = [c.get("id") for c in cards if _has_image(c)
                       and c.get("image_origin") == "ai" and c.get("image_scope") == "topic"]
     ai_card_cards = [c.get("id") for c in cards if _has_image(c)
@@ -1174,32 +1419,41 @@ def check(argv=None, media_base=None):
     if cards and topic_required and topic_cards < 1:
         bad("topic_illustration_required", "-",
             "每次生成 Anki 笔记至少要有一条笔记带专题总结图"
-            "（image_scope=topic、image_origin=self / ai / ai_local、图注以「专题图：」开头）："
-            "累计交付 prepare 前用一条本地非 AI 命令直出并写回："
-            "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`（draw.io 优先、Pillow 兜底，0 积分）；"
-            "也可 `--provider ai` 生成专题总结图（默认本机离线模型可用就直接调本机，image_origin=ai_local、0 公网积分；"
-            "本机不可用则退回旧三步、公网 AI 每专题配额 1 张；显式 --ai-backend online 才跳过本机直走公网 AI）；"
+            "（image_scope=topic、image_origin=poster / ai_local / ai / self、图注以「专题图：」开头）："
+            "累计交付 prepare 前用一条 0 积分命令直出并写回："
+            "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`"
+            "（默认本机 Chrome 可用就排字合成 poster（文字 100% 正确、约 1–2 秒）；无 Chrome 才本机离线模型 ai_local；"
+            "都不行降级 draw.io/Pillow 自绘；显式 --provider ai 走纯模型 AI，每专题公网配额 1 张）；"
             "已有 gen/cards.json 的旧式独立 merge 流程用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
-    # 本机离线模型可用时，专题总结图必须是 ai_local：禁止绕过 card_illustration.py 手绘 self 或走公网 ai。
-    # 用户明确要求非 AI（或本机不可用）时才允许降级；显式 --allow-local-ai-fallback 可放行。
+    # 本机可用时（Chrome 可排字合成 poster，或本机离线模型可出 ai_local），专题总结图不能是旧 self 自绘或公网 ai：
+    # 禁止绕过 card_illustration.py 手绘 self。用户明确要求非 AI（或本机不可用）时才允许降级；
+    # 显式 --allow-local-ai-fallback 可放行。
     if cards and topic_required and topic_cards >= 1 and ai_policy != "off" \
-            and not getattr(args, "allow_local_ai_fallback", False) and not local_ai_topic_cards:
+            and not getattr(args, "allow_local_ai_fallback", False) \
+            and not local_ai_topic_cards and not poster_topic_cards:
         try:
             import local_image_backend as _local_ai
             _local_info = _local_ai.probe()
         except Exception as _exc:  # 探测失败按不可用处理，不阻断旧流程
             _local_info = {"available": False, "reasons": [str(_exc)]}
         if _local_info.get("available"):
+            _try_poster = ""
+            try:
+                import topic_poster as _tp
+                if _tp.chrome_available():
+                    _try_poster = "（本机 Chrome 可用：默认命令即走排字合成 poster，0 积分、文字 100% 正确）"
+            except Exception:
+                pass
             bad("topic_illustration_local_required", "-",
-                "本机离线模型当前可用（%s），但专题总结图不是 image_origin=ai_local（当前为 %s）："
-                "请在 prepare 前执行 `python3 scripts/card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json --force` "
-                "调用本机模型重画专题图（0 公网积分，写回 ai_local）；如用户明确要求非 AI 绘制才加 "
+                "本机离线模型当前可用（%s），但专题总结图既不是 image_origin=poster（排字合成）也不是 ai_local"
+                "（当前为 %s）：请在 prepare 前执行 `python3 scripts/card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json --force` "
+                "本机重画专题图（0 公网积分，写回 poster 或 ai_local）%s；如用户明确要求非 AI 绘制才加 "
                 "--allow-local-ai-fallback，或把 illustration.ai_policy 设为 off。"
                 % (_local_info.get("model") or "qwen-image-2.1-turbo",
                    ",".join(sorted({str(c.get("image_origin")) for c in cards
-                                    if _has_image(c) and c.get("image_scope") == "topic"}))))
+                                    if _has_image(c) and c.get("image_scope") == "topic"})), _try_poster))
 
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
@@ -1215,6 +1469,7 @@ def check(argv=None, media_base=None):
                             "max_per_topic": ai_max_per_topic, "exceeded": ai_exceeded},
               "local_ai_images": {"total": local_ai_total, "topic": len(local_ai_topic_cards),
                                   "card": len(local_ai_card_cards)},
+              "typeset_images": {"total": len(poster_topic_cards), "topic": len(poster_topic_cards)},
               "decks": {"parent": parent_deck, "declared": sorted(n for n in declared_decks if n),
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,
@@ -1224,7 +1479,12 @@ def check(argv=None, media_base=None):
     result["claims"] = claims_result
     # 页面配图（page_live / page_mock）：存在 plan/pages.json 时校验覆盖、哈希、来源与图注一致
     result["page_shots"] = check_page_shots(
+        cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn,
+        code_root=code_root, code_map=code_map)
+    # 代码截图（code_shot）：报告/哈希/行区间与 code_ref/源码过期/重复与用量
+    code_shot_stats = check_code_shots(
         cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn, code_root=code_root)
+    result["code_shots"] = code_shot_stats
     result["ok"] = not problems
     # 配图比例：默认按需配图，按 profile 建议区间告警；只有显式 --require-all-images 才逐卡必配
     img_ratio = round(img_cards / max(1, len(cards)), 3)
@@ -1338,6 +1598,11 @@ def check(argv=None, media_base=None):
                          "msg": "代码卡只占 %.1f%%；技术精讲类建议 12%%–25%%（8–12 张/60 张）"
                                 % snippet_stats["ratio"]})
 
+    code_result["code_shots"] = {
+        "total": code_shot_stats.get("total", 0),
+        "stale": code_shot_stats.get("stale", 0),
+        "cards": code_shot_stats.get("cards", []),
+    }
     result["code"] = code_result
 
     # 内嵌示例代码统计：技术类精读看这几个数就够了

@@ -1,0 +1,33 @@
+{
+  "title": "订单域 UML 类图",
+  "type": "class",
+  "theme": "paper",
+  "rankdir": "LR",
+  "classes": [
+    {"id": "base", "name": "BaseEntity", "stereotype": "<<abstract>>",
+     "attrs": ["id: Long", "createTime: LocalDateTime"]},
+    {"id": "order", "name": "Order", "stereotype": "<<Entity>>",
+     "attrs": ["orderNo: String", "status: OrderStatus", "amount: BigDecimal"],
+     "methods": ["pay()", "cancel()", "isPayable(): boolean"],
+     "note": "订单主对象"},
+    {"id": "items", "name": "OrderItem", "stereotype": "<<Entity>>",
+     "attrs": ["skuId: Long", "qty: int", "price: BigDecimal"],
+     "note": "订单明细"},
+    {"id": "svc_if", "name": "IOrderService", "stereotype": "<<interface>>",
+     "methods": ["create(dto): Order", "pay(no): void"]},
+    {"id": "svc", "name": "OrderServiceImpl", "stereotype": "<<Service>>",
+     "attrs": ["orderMapper: OrderMapper", "stockClient: StockClient"],
+     "methods": ["create(dto): Order", "pay(no): void"]},
+    {"id": "status", "name": "OrderStatus", "stereotype": "<<enum>>",
+     "attrs": ["WAIT_PAY", "PAID", "CANCELLED", "SHIPPED"]}
+  ],
+  "relations": [
+    {"from": "order", "to": "base", "kind": "inherit"},
+    {"from": "items", "to": "base", "kind": "inherit"},
+    {"from": "svc", "to": "svc_if", "kind": "implements"},
+    {"from": "order", "to": "items", "kind": "compose", "label": "1 : *"},
+    {"from": "order", "to": "status", "kind": "associate", "label": "status"},
+    {"from": "svc", "to": "order", "kind": "depend", "label": "构造"}
+  ],
+  "footnote": "看继承树、接口实现与组合关系"
+}

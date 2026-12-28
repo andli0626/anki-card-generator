@@ -145,6 +145,43 @@ def find_archify():
     return None
 
 
+def _drawio_skill_ok(path):
+    return (path / "scripts" / "diagramctl.py").is_file() and (path / "scripts" / "validate.py").is_file()
+
+
+def find_drawio_skill():
+    """定位 drawio-skill 技能目录（含 scripts/diagramctl.py 与 scripts/validate.py），找不到返回 None。"""
+    home = Path.home()
+    cands = []
+    env = os.environ.get("DRAWIO_SKILL_HOME")
+    if env:
+        cands.append(Path(env).expanduser())
+    # 同技能根并排（安装在 .user_skills 时即 .user_skills/drawio-skill）
+    cands.append(Path(__file__).resolve().parent.parent.parent / "drawio-skill")
+    cands += [
+        home / ".user_skills" / "drawio-skill",
+        home / "DoubaoWork" / "skills" / "drawio-skill",
+        home / ".agents" / "skills" / "drawio-skill",
+        home / ".claude" / "skills" / "drawio-skill",
+        home / ".codex" / "skills" / "drawio-skill",
+        home / ".workbuddy" / "skills" / "drawio-skill",
+    ]
+    # 豆包工作区运行副本（路径形如 .../DoubaoWork/<账号>/.doubaowork/agent_mode/workspace/.user_skills）
+    base = home / "Library" / "Application Support" / "DoubaoWork"
+    try:
+        if base.is_dir():
+            cands += sorted(base.glob("*/*/agent_mode/workspace/.user_skills/drawio-skill"))
+    except OSError:
+        pass
+    for c in cands:
+        try:
+            if _drawio_skill_ok(c):
+                return str(c.resolve())
+        except OSError:
+            continue
+    return None
+
+
 def _has_pil():
     try:
         import PIL  # noqa: F401
@@ -157,6 +194,7 @@ def detect_backends():
     archify = find_archify()
     return {
         "drawio": which_drawio(),
+        "drawio_skill": find_drawio_skill(),
         "graphviz": which_graphviz(),
         "archify": archify,
         "node": shutil.which("node"),
@@ -370,6 +408,11 @@ def build_archify_candidate(dtype, spec):
     meta = {"title": title, "output": "diagram.html"}
     if spec.get("subtitle"):
         meta["subtitle"] = str(spec["subtitle"])
+    lg = spec.get("legend")
+    if lg is False or lg == "hidden":
+        meta["legend"] = {"mode": "hidden"}      # 中文卡片里英文图例是噪声，紧凑 spec 用 legend:false 关掉
+    elif isinstance(lg, dict):
+        meta["legend"] = lg
 
     if dtype == "tree":
         nodes = spec.get("nodes") or []
@@ -616,6 +659,162 @@ def render_archify(dtype, spec, out_png, work_dir, theme="light", archify_home=N
             "svg": str(svg_path), "width": w_px, "height": h_px}
 
 
+def archify_validate(dtype, candidate_path, repo_root=None, quality="showcase",
+                     archify_home=None, node_bin=None, timeout=ARCHIFY_TIMEOUT):
+    """调 archify.mjs validate 做候选校验；有未过检查直接抛 RuntimeError。"""
+    archify_home = archify_home or find_archify()
+    node_bin = node_bin or shutil.which("node")
+    if not archify_home:
+        raise RuntimeError("archify_unavailable: 未找到 archify 技能（设置 ARCHIFY_HOME 或安装 archify）")
+    if not node_bin:
+        raise RuntimeError("archify_unavailable: 未找到 node")
+    runner = str(Path(archify_home) / "bin" / "archify.mjs")
+    cmd = [node_bin, runner, "validate", str(dtype), str(candidate_path), "--json"]
+    if quality:
+        cmd += ["--quality", str(quality)]
+    if repo_root:
+        cmd += ["--repo-root", str(repo_root)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("archify_validate_timeout: validate 超过 %ss" % timeout)
+    except OSError as e:
+        raise RuntimeError("archify_exec_failed: %s" % e)
+    try:
+        rep = json.loads(proc.stdout or "{}")
+    except ValueError:
+        rep = {}
+    failed = [str(c.get("name")) for c in (rep.get("checks") or []) if c.get("ok") is False]
+    if proc.returncode != 0 or rep.get("ok") is False:
+        detail = [str(d.get("message")) for d in (rep.get("diagnostics") or [])
+                  if d.get("severity") == "error" and d.get("message")]
+        if not detail and rep.get("error"):
+            detail = [str(rep["error"]).strip().splitlines()[0]]
+        if not detail:
+            detail = failed
+        if not detail:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
+        raise RuntimeError("archify_invalid: rc=%s %s" % (proc.returncode, " ; ".join(map(str, detail[:4]))))
+    return {"ok": True, "checks": len(rep.get("checks") or []), "failed": failed}
+
+
+# ---------------------------------------------------------------- drawio-skill：IR 构建 / 校验 / 导出
+
+DRAWIO_SKILL_TIMEOUT = 90
+
+
+def _drawio_skill_script(skill_home, name):
+    return str(Path(skill_home) / "scripts" / name)
+
+
+def build_drawio_from_source(source, source_type, out_drawio, title=None, direction=None,
+                             ir_output=None, drawio_skill=None, timeout=DRAWIO_SKILL_TIMEOUT):
+    """调 drawio-skill 的 diagramctl.py build 生成可编辑 .drawio（graphviz 自动布局）。"""
+    skill = drawio_skill or find_drawio_skill()
+    if not skill:
+        raise RuntimeError("drawio_skill_unavailable: 未找到 drawio-skill 技能（设置 DRAWIO_SKILL_HOME 或安装 drawio-skill）")
+    cmd = [sys.executable, _drawio_skill_script(skill, "diagramctl.py"), "build",
+           str(source), "--from", str(source_type or "auto"), "-o", str(out_drawio)]
+    if title:
+        cmd += ["--title", str(title)]
+    if direction:
+        cmd += ["--direction", str(direction)]
+    if ir_output:
+        cmd += ["--ir-output", str(ir_output)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("drawio_build_timeout: diagramctl build 超过 %ss" % timeout)
+    except OSError as e:
+        raise RuntimeError("drawio_build_failed: %s" % e)
+    if proc.returncode != 0 or not os.path.isfile(str(out_drawio)):
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+        raise RuntimeError("drawio_build_failed: rc=%s %s" % (proc.returncode, " | ".join(detail)))
+    return {"drawio": str(out_drawio), "ir": str(ir_output) if ir_output else None}
+
+
+def validate_drawio_file(drawio_path, drawio_skill=None, timeout=DRAWIO_SKILL_TIMEOUT):
+    """用 drawio-skill 的 validate.py 做结构校验；有 error 直接抛错。返回 {errors, warnings, findings}。"""
+    skill = drawio_skill or find_drawio_skill()
+    if not skill:
+        raise RuntimeError("drawio_skill_unavailable: 未找到 drawio-skill 技能（设置 DRAWIO_SKILL_HOME 或安装 drawio-skill）")
+    cmd = [sys.executable, _drawio_skill_script(skill, "validate.py"), str(drawio_path), "--json"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("drawio_validate_timeout: validate.py 超过 %ss" % timeout)
+    try:
+        rep = json.loads(proc.stdout or "{}")
+    except ValueError:
+        rep = {}
+    errors = int(rep.get("errors") or 0)
+    warnings = int(rep.get("warnings") or 0)
+    findings = rep.get("findings") or []
+    if proc.returncode != 0 or errors:
+        msgs = ["[%s] %s" % (f.get("code"), f.get("message")) for f in findings
+                if str(f.get("severity")) == "error"][:4]
+        if not msgs:
+            msgs = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
+        raise RuntimeError("drawio_invalid: %d error(s) %s" % (errors, " ; ".join(msgs)))
+    return {"errors": errors, "warnings": warnings, "findings": findings}
+
+
+def drawio_content_size(drawio_path):
+    """读根层 mxCell 包围盒 → (w, h)；只用来预估高宽比（不算导出缩放）。解析失败返回 None。"""
+    try:
+        root = ET.parse(str(drawio_path)).getroot()
+    except Exception:
+        return None
+    w = h = 0.0
+    for cell in root.iter("mxCell"):
+        if cell.get("vertex") != "1":
+            continue
+        if cell.get("parent") not in (None, "1"):
+            continue  # 组内子节点坐标是相对父容器的，跳过
+        g = cell.find("mxGeometry")
+        if g is None:
+            continue
+        try:
+            x = float(g.get("x") or 0)
+            y = float(g.get("y") or 0)
+            gw = float(g.get("width") or 0)
+            gh = float(g.get("height") or 0)
+        except (TypeError, ValueError):
+            continue
+        w = max(w, x + gw)
+        h = max(h, y + gh)
+    return (int(round(w)), int(round(h))) if w > 0 and h > 0 else None
+
+
+def render_drawio_ir(ir, out_png, out_drawio=None, ir_path=None, width=1600, direction="TB",
+                     title=None, drawio_skill=None, drawio_bin=None, timeout=DRAWIO_SKILL_TIMEOUT):
+    """drawio-skill build --from ir → validate.py → draw.io CLI 导出 PNG。返回 meta。"""
+    drawio_skill = drawio_skill or find_drawio_skill()
+    if not drawio_skill:
+        raise RuntimeError("drawio_skill_unavailable: 未找到 drawio-skill 技能（设置 DRAWIO_SKILL_HOME 或安装 drawio-skill）")
+    drawio_bin = drawio_bin or which_drawio()
+    if not drawio_bin:
+        raise RuntimeError("drawio_unavailable: 未找到 draw.io CLI（brew install --cask drawio）")
+    out_png = str(out_png)
+    out_drawio = str(out_drawio or (os.path.splitext(out_png)[0] + ".drawio"))
+    os.makedirs(os.path.dirname(os.path.abspath(out_drawio)) or ".", exist_ok=True)
+    if isinstance(ir, (str, os.PathLike)):
+        ir_path = str(ir_path or ir)
+    else:
+        ir_path = str(ir_path or (os.path.splitext(out_drawio)[0] + ".ir.json"))
+        os.makedirs(os.path.dirname(os.path.abspath(ir_path)) or ".", exist_ok=True)
+        with open(ir_path, "w", encoding="utf-8") as f:
+            json.dump(ir, f, ensure_ascii=False, indent=2)
+    build_drawio_from_source(ir_path, "ir", out_drawio, title=title, direction=direction,
+                             drawio_skill=drawio_skill, timeout=timeout)
+    validation = validate_drawio_file(out_drawio, drawio_skill=drawio_skill, timeout=timeout)
+    export_drawio_png(drawio_bin, out_drawio, out_png, width=width)
+    size = _trim_whitespace(out_png)
+    return {"provider": "drawio", "png": out_png, "drawio": out_drawio, "ir": ir_path,
+            "validation": validation, "content": drawio_content_size(out_drawio),
+            "width": size[0] if size else None, "height": size[1] if size else None}
+
+
 def _trim_whitespace(path, pad=12, tol=10):
     """裁掉截图四周的空白边（保留 12px 留白）；需要 Pillow，失败则原样不动。"""
     try:
@@ -639,6 +838,25 @@ def _trim_whitespace(path, pad=12, tol=10):
             out = rgb.crop((l, t, r, b))
             out.save(path, "PNG", optimize=True)
             return out.size
+    except Exception:
+        return None
+
+
+def fit_png_width(path, max_width=1440):
+    """宽超过 max_width 时等比缩小（需 Pillow）；返回最终 (w, h) 或 None。"""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        with Image.open(path) as im:
+            w, h = im.size
+            if w <= max_width:
+                return (w, h)
+            nh = max(1, int(round(h * max_width / float(w))))
+            out = im.convert("RGB").resize((max_width, nh), Image.LANCZOS)
+            out.save(path, "PNG", optimize=True)
+            return (max_width, nh)
     except Exception:
         return None
 

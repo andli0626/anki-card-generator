@@ -836,22 +836,23 @@ python3 $SK/scripts/check_cards.py --cards "$TOP/gen/cards.json" \
 > 代码出处写在 atom 的 `source`/`refs`，由 check 的 `--code-root` 校验。
 > 框架教学型、要 Category/Chapter 与固定 6 子牌组的代码走读改用 `build_codewalk.py`（轨道 B）。
 
-## 页面截图（讲前端页面的卡片必须有页面图）
+## 页面截图（解读前端代码工程必含，硬门禁）
 
-固定动作：侦察页面 → 填 `plan/pages.json` → 能跑就实拍、不能跑就静态复刻 → 看总览图逐张核对 → 再挂卡写页面卡。
+固定动作：侦察页面 → 填 `plan/pages.json` → 能跑就实拍、不能跑就按现有源码做静态网页模拟 → 看总览图逐张核对 → 再挂卡写页面卡。
 
 ```bash
-# 1) 多端页面候选（Web/H5 Vue·React、小程序 WXML、Android layout、iOS XIB/Storyboard/SwiftUI）
+# 1) 多端页面候选（Web/H5 Vue·React、纯 HTML 业务页、小程序 WXML、Android layout、iOS XIB/Storyboard/SwiftUI）
 python3 $SK/scripts/page_replica.py plan --root "{root}" --out "$TOP/plan/pages.json"
-# 2) 页面跑不起来（缺私服依赖/后端/设备宿主）：按源码证据静态复刻并挂卡（page_mock）
+# 2) 页面跑不起来（缺私服依赖/后端/设备宿主）：按源码证据静态模拟并挂卡（page_mock）
 python3 $SK/scripts/page_replica.py render --plan "$TOP/plan/pages.json" \\
   --out "$TOP/gen/figs/pages" --attach "$TOP/gen/cards.json" --image-prefix figs/pages/
 #    页面能在本机真实运行：改用 page_shots.py 实拍（page_live，图注「页面实拍：」开头）
 ```
 
+- 静态模拟两种写法：`blocks` 声明式；或 `source_html` 块直接指向 `.vue`/`.wxml`（+同名 `.wxss`）/`.html`（+内联或 link CSS）/`.jsx` 源码文件并给 `data`，工具静态展开 `v-for`/`v-if`/模板插值/JSX `map`/三元 并离线净化，无需 npm 或手写 HTML；`data` 里的字符串值须同时写进 `sample_texts` 且能在源码行区间找到。
 - `page_mock` 图注必须以「页面复刻（静态）：」开头，图注/正文都不得写「实拍 / 真机截图 / 运行截图」；图片顶部自带「页面静态复刻（非真机）· 依据源码绘制」标识条。
-- 每页在 `plan/pages.json` 里写 `sources`（源码文件 + 行号），画面文案必须能在源码里找到，示例数据只能走 `sample_texts`；渲染完先打开 `_contact-sheet.jpg` 逐张核对再写页面卡。
-- 检查与交付：`check_cards.py` 会自动校验 `plan/pages.json` 与 `_report.json`（缺图、哈希不符、来源不一致、把静态复刻标成实拍都会被拦）；确实没有前端页面的工程写空清单加 `reason`。
+- 每页在 `plan/pages.json` 里写 `sources`（源码文件 + 行号），画面文案必须能在源码里找到，示例数据只能走 `sample_texts`；渲染完报告记 `render_mode`/`source_parts`/`sample_texts_used`，先打开 `_contact-sheet.jpg` 逐张核对再写页面卡。
+- 检查与交付：`check_cards.py` 自动校验 `plan/pages.json` 与 `_report.json`（缺图、哈希不符、来源不一致、把静态复刻标成实拍都会被拦）。前端工程 `code-map` 有页面候选时必须有非空清单：缺清单报 `page_plan_missing`，空清单（即使写了 `reason`）报 `page_plan_empty_despite_frontend`，`delivery.py` 同样拒绝；确实没有前端页面的工程才写空清单加 `reason`（旧专题用 `--allow-missing-page-shots` 放宽）。
 
 ## 维护
 

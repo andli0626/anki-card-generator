@@ -1,6 +1,8 @@
 # 内置 AI 绘图风格库（illustration-styles）
 
-供 `card_illustration.py` 的 AI 绘图路径（本机离线模型 / 公网 AI）读取：**决定画面长什么样、提示词怎么写、参考图在哪**。
+供 `card_illustration.py` 的纯模型 AI 绘图路径（本机离线模型 / 公网 AI）读取：**决定画面长什么样、提示词怎么写、参考图在哪**。
+
+> 专题总结图默认已改走**排字合成 `poster`**（`scripts/topic_poster.py`，HTML/CSS/SVG + 无头 Chrome 精确排字，不依赖扩散模型画字），直接套用 `cankao` 参考风格库的 `ga-chengdu` 视觉语言（浅蓝渐变+水彩绿叶/飞鸟/城市天际线+马卡龙圆图标卡片+底部胶囊，`--theme dark` 深色霓虹版）；`--bg ai` 只让本机模型画无文字底图再叠字。下面的风格库与提示词仍用于显式 `--provider ai` 的专题纯模型图与单卡 `render --provider ai-local`。
 
 默认不再是固定某一套风格，而是 `--style auto`（不传 `--style` 时的默认值）：**先按专题/单卡内容提取关键词与领域信号，动态匹配下面各版式；内置版式都不匹配时，自动为当前专题重新设计一套专属风格（落 `figs/illustrations/style_custom.json`，不写回本目录）**。显式传 `--style cankao` / `paper` / `cankao:steps` 或 `--style-file <json>` 时保持锁定，不参与动态匹配。
 
@@ -34,10 +36,11 @@
 
 ## 怎么选
 
-- 默认动态匹配：`topic` / `render --provider ai-local` 不传 `--style` 即可，输出里查看 `style_selection.style` / `source`（`variant` / `builtin` / `designed`）与 `reason`。
+- 默认动态匹配：`topic --provider ai` / `render --provider ai-local` 不传 `--style` 即可，输出里查看 `style_selection.style` / `source`（`variant` / `builtin` / `designed`）与 `reason`。
 - 想固定某套版式：`--style cankao:pitfalls`（或 `steps` / `swimlane` / `layers` / `relations` / `topology` / `checklist` / `dark`）；想用原通用参考图：`--style cankao`；旧纸张风：`--style paper`。
 - 想用自己设计的风格文件：`--style-file path/to/style.json`（不写回公共风格库）。
-- 专题总结图：`python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json --provider ai [--ai-backend auto|local|online] [--style auto|cankao|paper|cankao:steps] [--style-file <json>] [--seed N]`
+- 专题总结图（默认排字合成，不走提示词风格库）：`python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json [--theme light|dark] [--bg css|ai] [--outline outline.json]`
+- 专题总结图（显式纯模型 AI）：`python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json --provider ai [--ai-backend auto|local|online] [--style auto|cankao|paper|cankao:steps] [--style-file <json>] [--seed N]`
 - 单卡本机 AI 图：`python3 scripts/card_illustration.py render --atoms OUT/plan/atoms/part-01.json --point-id <id> --provider ai-local [--style auto|cankao|paper|cankao:steps] [--style-file <json>] [--seed N]`
 - 公网 AI 路线（显式 `--ai-backend online` 或本机不可用时退回）：按生成的 `topic-prompt.md` / `topic-spec.json` 出图后 `attach --spec`。spec 里带 `style`、`style_selection` 与 `style_examples` 相对路径，可把示例图作为参考图一起喂给支持参考图的绘图工具；`source=designed` 时没有固定示例图，按 `design_basis` 与 prompt 生成。
 

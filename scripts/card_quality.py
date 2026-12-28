@@ -85,11 +85,15 @@ def shape(card):
     if not isinstance(card, dict):
         return "卡片必须是对象"
     for field in ("front", "back", "text", "extra", "category", "deck", "chapter", "summary",
-                  "image", "image_caption", "source", "point_id", "concept", "type", "code",
+                  "image", "image_caption", "image_slot", "image_fit", "source", "point_id", "concept", "type", "code",
                   "kid", "layer", "kpoint", "code_ref", "code_lang", "image_origin", "image_scope",
                   "generated_at"):
         if field in card and not isinstance(card[field], str):
             return field + " 需要字符串"
+    if card.get("image_slot") and card["image_slot"].strip().lower() not in ("front", "back"):
+        return "image_slot 只能是 front / back"
+    if card.get("image_fit") and card["image_fit"].strip().lower() not in ("contain", "scroll"):
+        return "image_fit 只能是 contain / scroll"
     for field in ("tags", "links", "code_notes", "refs"):
         if field in card and not isinstance(card[field], list):
             return field + " 需要数组"

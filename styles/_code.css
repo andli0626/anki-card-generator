@@ -1,0 +1,423 @@
+/* ===== 代码呈现层（styles/_code.css） · 由 card_render.load_style 追加在所有样式之后，幂等替换 =====
+   目的：在不动各样式 style.css（尤其 AnkiHub 同步的 paper）的前提下，统一升级代码块/逐行注释/
+   运行结果/代码截图卡的呈现。硬约束与 _align.css 一致：单行不折、块内横滑、行号 sticky 贴左。 */
+
+/* ---------- 代码块外框 + 顶部条 ---------- */
+.codeblock {
+  margin: 8px 0 4px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--code-border, #e3d7bf);
+  border-left: 3px solid var(--code-edge, #c8a97e);
+  border-radius: 9px;
+  background: var(--code-bg, #fbf7ec);
+}
+.codeblock > .codebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 1;
+  background: var(--code-head-bg, #f4ecdc);
+  color: var(--code-head-fg, #6b5b45);
+  border-bottom: 1px solid var(--code-border, #e3d7bf);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.codeblock > .codebar.cb-empty { display: none; }
+.codebar .cb-lang {
+  flex: 0 0 auto;
+  padding: 1px 7px 2px;
+  border-radius: 999px;
+  background: var(--code-accent, #b07a2e);
+  color: var(--code-accent-fg, #ffffff);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.codebar .cb-ref {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--code-head-fg, #6b5b45);
+  font-size: 11.5px;
+}
+.codebar .cb-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--code-fg, #33291e);
+}
+.codebar .cb-range {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--code-gutter, #8a7b66);
+  font-size: 11px;
+}
+.codebar .cb-hint {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px dashed var(--code-border, #e3d7bf);
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  white-space: nowrap;
+  color: var(--code-gutter, #8a7b66);
+  opacity: 1;
+}
+
+/* ---------- 代码本体（独立 pre.code 与 codeblock 内共用） ---------- */
+pre.code {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0;
+  padding: 9px 11px;
+  background: var(--code-bg, #fbf7ec);
+  color: var(--code-fg, #33291e);
+  border: 1px solid var(--code-border, #e3d7bf);
+  border-left: 3px solid var(--code-edge, #c8a97e);
+  border-radius: 8px;
+  font-family: "SF Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  tab-size: 2;
+  -moz-tab-size: 2;
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  overflow: auto;
+  max-height: 62vh;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+.codeblock > pre.code {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-height: 58vh;
+  padding: 9px 11px 10px;
+}
+pre.code code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  background: none !important;
+  color: inherit !important;
+  padding: 0 !important;
+  font: inherit;
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+}
+pre.code .cl {
+  display: block;
+  white-space: pre;
+  width: max-content;
+  min-width: 100%;
+}
+pre.code .lc,
+pre.code .cl,
+pre.code .lc * {
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+}
+pre.code .ln {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 4.2em;
+  padding-right: 1.25em;
+  text-align: right;
+  color: var(--code-gutter, #8a7b66);
+  background: var(--code-bg, #fbf7ec);
+  opacity: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 1px 0 0 rgba(128, 128, 128, .16);
+}
+pre.code .code-skip .lc { opacity: .6; font-style: italic; }
+pre.code .code-skip .ln { color: var(--code-gutter, #8a7b66); }
+
+/* 重点行（与 code_notes 序号对应）：浅琥珀底 + 行号槽左侧色条 + 编号圆标 */
+pre.code .cl.has-note {
+  background: var(--code-line-hl, #f7e8c4);
+}
+pre.code .cl.has-note .ln {
+  color: var(--code-line-hl-edge, #b67a1f);
+  font-weight: 700;
+}
+pre.code .cl.has-note .ln::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--code-line-hl-edge, #b67a1f);
+}
+pre.code .cl.has-note .ln::after {
+  content: attr(data-n);
+  position: absolute;
+  right: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.3em;
+  height: 1.3em;
+  line-height: 1.3em;
+  border-radius: 50%;
+  background: var(--code-accent, #b07a2e);
+  color: var(--code-accent-fg, #ffffff);
+  font-size: .72em;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--code-bg, #fbf7ec);
+}
+
+/* ---------- 语法高亮 token（配色走变量，深色主题在各自 style.css 覆盖） ---------- */
+pre.code .tok-kw { color: var(--code-kw, #a4472d); font-weight: 600; }
+pre.code .tok-str { color: var(--code-str, #4f7a3a); }
+pre.code .tok-com { color: var(--code-com, #8a8474); font-style: italic; }
+pre.code .tok-num { color: var(--code-num, #9a5b1f); }
+pre.code .tok-fn { color: var(--code-fn, #2f5d8a); }
+pre.code .tok-type { color: var(--code-type, #6b4b8a); }
+pre.code .tok-ann { color: var(--code-ann, #8a5a2b); }
+
+/* ---------- 逐行注释（与代码重点行序号/行号一一对应） ---------- */
+.codenotes { margin: 8px 0 4px; }
+.codenotes-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: .06em;
+  color: var(--code-head-fg, #756d60);
+  opacity: 1;
+}
+.codenotes-h::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--code-accent, #b07a2e);
+}
+.codenote {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 4px 0;
+  padding: 5px 9px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--note-bg, #fbf8f0);
+  border: 1px solid var(--note-border, #ece2cf);
+  border-left: 3px solid var(--code-edge, #c8a97e);
+  border-radius: 6px;
+}
+.codenote-no {
+  flex: 0 0 auto;
+  width: 1.45em;
+  height: 1.45em;
+  line-height: 1.45em;
+  margin-top: .12em;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--code-accent, #b07a2e);
+  color: var(--code-accent-fg, #ffffff);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.codenote-ln {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--note-line-bg, #f4ead2);
+  color: var(--note-line-fg, #7a5a22);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.codenote-tx { min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- 运行结果块（type:code 的 code_result） ---------- */
+.coderesult {
+  margin: 8px 0;
+  border: 1px solid var(--out-border, #cfe3cf);
+  border-left: 3px solid var(--out-edge, #5b8c5a);
+  border-radius: 8px;
+  background: var(--out-bg, #f2f8ef);
+  overflow: hidden;
+}
+.coderesult-h {
+  padding: 4px 10px 1px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--out-fg, #3f6b45);
+}
+.coderesult > pre.out {
+  margin: 0;
+  padding: 2px 10px 8px;
+  max-width: 100%;
+  background: transparent;
+  color: var(--out-text, #2f4632);
+  border: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+  word-break: normal !important;
+  overflow-x: auto;
+  max-height: 40vh;
+  box-sizing: border-box;
+}
+
+/* ---------- 正文行内 code（与代码框同一套色系变量） ---------- */
+.q code:not([class]), .a code:not([class]), .back code:not([class]),
+.front code:not([class]), .answer code:not([class]), .extra code:not([class]) {
+  padding: 1px 5px;
+  border: 1px solid var(--code-border, #e6d9bf);
+  border-radius: 4px;
+  background: var(--code-head-bg, #f3ecdc);
+  color: var(--code-kw, #7a4b12);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: .88em;
+}
+
+/* ---------- 代码截图卡（image_origin=code_shot） ---------- */
+.figure.code-shot {
+  max-width: 100%;
+  margin: 8px 0 4px;
+  padding: 4px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--code-bg, #fbf7ec);
+  border: 1px solid var(--code-border, #e3d7bf);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+.figure.code-shot img {
+  display: block;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 5px;
+}
+.figure.code-shot.wide img {
+  max-width: none;
+  width: auto;
+}
+.figure.code-shot .hint {
+  display: block;
+  margin: 4px 2px 1px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--code-gutter, #756d60);
+  font-style: normal;
+}
+
+/* ---------- 深色/夜间主题 ---------- */
+.nightMode {
+  --code-head-bg: #20262d;
+  --code-head-fg: #b9c2cd;
+  --code-gutter: #9aa4b1;
+  --code-line-hl: #3a3222;
+  --code-line-hl-edge: #d6b16b;
+  --code-kw: #ff9d7a;
+  --code-str: #a5d6a7;
+  --code-com: #7f8c99;
+  --code-num: #f2c46d;
+  --code-fn: #79c0ff;
+  --code-type: #d2a8ff;
+  --code-ann: #ffd580;
+  --code-accent: #d6b16b;
+  --code-accent-fg: #1b1f24;
+  --note-bg: #2b3138;
+  --note-border: #3b434c;
+  --note-line-bg: #3d3421;
+  --note-line-fg: #e0c084;
+  --out-bg: #1f2a22;
+  --out-border: #355240;
+  --out-edge: #6aa06f;
+  --out-fg: #9fd3a8;
+  --out-text: #d7e6d8;
+}
+.nightMode .codeblock { background: #1c2127; border-color: #3b434c; border-left-color: #8b6f3f; }
+.nightMode .codeblock > .codebar { background: #20262d; border-bottom-color: #3b434c; color: #b9c2cd; }
+.nightMode .codebar .cb-file { color: #e6e1d5; }
+.nightMode pre.code,
+.nightMode .codeblock > pre.code { background: #1c2127; color: #e6e1d5; }
+.nightMode pre.code .ln { background: #1c2127; color: #9aa4b1; }
+.nightMode .figure.code-shot { background: #1c2127; border-color: #3b434c; }
+.nightMode .figure.code-shot .hint { color: #b9c2cd; }
+
+/* ---------- 手机端 ---------- */
+@media (max-width: 480px) {
+  pre.code { font-size: 12.5px; line-height: 1.5; padding: 8px 9px; }
+  .codeblock > pre.code { padding: 8px 8px 9px; }
+  .codeblock > .codebar { padding: 4px 8px; font-size: 11.5px; }
+  .codebar .cb-ref { font-size: 11px; }
+  .codenote { font-size: 13.5px; padding: 4px 7px; }
+  .codenote-no { font-size: 11px; }
+  .coderesult > pre.out { font-size: 12px; }
+  .figure.code-shot .hint { font-size: 11.5px; }
+}
+
+/* @theme:code */
+.card {
+  --code-head-bg: #161b22; --code-head-fg: #8b949e; --code-gutter: #6e7681;
+  --code-line-hl: #1f2a1f; --code-line-hl-edge: #39d353;
+  --code-kw: #ff7b72; --code-str: #a5d6ff; --code-com: #8b949e; --code-num: #79c0ff;
+  --code-fn: #d2a8ff; --code-type: #ffa657; --code-ann: #f2cc60;
+  --code-accent: #39d353; --code-accent-fg: #0d1117;
+  --note-bg: #161b22; --note-border: #30363d; --note-line-bg: #263038; --note-line-fg: #7ee787;
+  --out-bg: #12211a; --out-border: #2a4a38; --out-edge: #39d353; --out-fg: #7ee787; --out-text: #cfe9d6;
+}
+/* @end:code */
+
+/* @theme:dark */
+.card {
+  --code-head-bg: #181c22; --code-head-fg: #9aa4b1; --code-gutter: #7d8896;
+  --code-line-hl: #2a2d33; --code-line-hl-edge: #8fb4ff;
+  --code-kw: #ff9d7a; --code-str: #a5d6a7; --code-com: #7f8c99; --code-num: #f2c46d;
+  --code-fn: #8fb4ff; --code-type: #d2a8ff; --code-ann: #ffd580;
+  --code-accent: #8fb4ff; --code-accent-fg: #14171b;
+  --note-bg: #1a1e24; --note-border: #2b3038; --note-line-bg: #2a3038; --note-line-fg: #c9d1d9;
+  --out-bg: #19211c; --out-border: #2c3a30; --out-edge: #7dab8a; --out-fg: #9dbfa7; --out-text: #cdd9d0;
+}
+/* @end:dark */

@@ -37,7 +37,8 @@ PRE_BLOCK = re.compile(r"pre\.code\s*\{[^}]*\}", re.S)
 def combined_css(style):
     path = os.path.join(SKILL, "styles", style, "style.css")
     with open(path, encoding="utf-8") as f:
-        return card_format.with_align_css(f.read())
+        css = card_format.with_align_css(f.read())
+        return card_format.with_code_css(css)
 
 
 class CodeBlockCssTest(unittest.TestCase):
@@ -125,7 +126,8 @@ class RenderTest(unittest.TestCase):
         html = mobile_check.card_html(self.CARD)
         self.assertIn('<pre class="code">', html)
         self.assertIn("PriorityQueue", html)
-        self.assertIn("System.out.println", html)
+        # 高亮会把函数名包成 token span，比对纯文本时去掉标签
+        self.assertIn("System.out.println", re.sub(r"<[^>]+>", "", html))
 
     def test_mobile_check_skips_code_for_qa(self):
         qa = {"type": "qa", "front": "问题", "back": "答案",

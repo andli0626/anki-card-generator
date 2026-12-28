@@ -106,8 +106,8 @@ def load_style(key):
             meta.update(json.load(open(sj, encoding="utf-8")))
         except ValueError:
             pass
-    # 拼共享排版规范：左对齐 + 编号逐行 + 配图靠左（压住旧模板的居中 CSS）
-    return card_format.with_align_css(css), qfmt, afmt, meta
+    # 拼共享排版规范 + 代码呈现叠加层（_align.css → _code.css，后者权威覆盖代码样式）
+    return card_format.with_code_css(card_format.with_align_css(css), key), qfmt, afmt, meta
 
 
 LAYER_LABEL = {"source": "原文", "read": "转述", "mine": "我的判断"}
@@ -163,11 +163,20 @@ def prepare(cfg, base_dir, with_source=True, with_media=True, stamp_time=True):
         # 历史数据兼容：basic/vocab 归一成 qa；编号答案拆成一行一条
         typ, c2 = card_format.normalize_card(c)
         c2["_explicit_guid"] = c.get("guid")  # 旧包沿用原 guid，重导是更新不是新增
+        # 字段里手写的 <pre class="code">…</pre>（示例代码卡）统一做离线语法高亮（幂等）
+        for key in ("front", "back", "text", "extra"):
+            if isinstance(c2.get(key), str) and "<pre" in c2.get(key).lower():
+                c2[key] = card_format.highlight_pre_blocks(c2[key])[0]
+        slot = str(c2.get("image_slot") or "front").strip().lower()
+        if slot not in ("front", "back"):
+            raise ValueError("image_slot 只能是 front / back：%s" % slot)
+        c2["_image_slot"] = "back" if (typ == "cloze" or slot == "back") else "front"
         chip = TYPE_CHIP.get(typ)
         stamp = (c.get("generated_at") or stamp_at) if stamp_at else ""
         summary = ('<aside class="summary"><strong>总结</strong><div>%s</div></aside>'
                    % c2["summary"] if c2.get("summary") else "")
         footer = summary + meta_html(c2, stamp, with_source)
+        c2["_footer"] = footer
         if typ == "cloze":
             text = c2.get("text", "")
             if not quality.valid_cloze(text):
@@ -175,7 +184,7 @@ def prepare(cfg, base_dir, with_source=True, with_media=True, stamp_time=True):
             if c2.get("image"):
                 c2["_image"] = c2["image"]   # 填空卡也支持配图（渲染到 Extra 答案面）
             c2["text"] = '<div class="typetag type-cloze">%s</div><div class="q">%s</div>' % (chip, text)
-            c2["extra"] = ('<div class="a">%s</div>' % card_format.normalize_answer(c2.get("extra", ""))) + footer
+            c2["extra"] = '<div class="a">%s</div>' % card_format.normalize_answer(c2.get("extra", ""))
             guid = text
         else:
             front = card_format.normalize_front(c2.get("front", ""))
@@ -189,15 +198,14 @@ def prepare(cfg, base_dir, with_source=True, with_media=True, stamp_time=True):
                 back_src = re.sub(r"(答案\s*[:：]?\s*(?:正确|错误|对|错|[A-DＡ-Ｄ]))",
                                   r'<strong class="verdict">\1</strong>', back_src, count=1)
             if typ == "code" and c2.get("code_result") is not None:
-                back_src = ('<div class="result">运行结果</div><pre class="out">%s</pre>'
-                            % html.escape(str(c2["code_result"]))) + back_src
+                back_src = card_format.render_code_result(c2["code_result"]) + back_src
             front, back_src = card_format.with_code_block(c2, front, back_src)
             if c2.get("image"):
                 if typ == "img":
                     front = front + "<br>"
                 c2["_image"] = c2["image"]
             c2["front"] = '<div class="typetag type-%s">%s</div><div class="q">%s</div>' % (typ, chip, front)
-            c2["back"] = ('<div class="a">%s</div>' % card_format.normalize_answer(back_src)) + footer
+            c2["back"] = '<div class="a">%s</div>' % card_format.normalize_answer(back_src)
             # guid 必须用「原始 front」：旧包就是这么算的，改成包装后的 HTML
             # 会让整章重导变成 59 张重复卡
             guid = c.get("front") or c2.get("front", "")
@@ -235,21 +243,32 @@ def prepare(cfg, base_dir, with_source=True, with_media=True, stamp_time=True):
 
     def figure_html(c, name):
         cap = html.escape(c.get("image_caption") or "")
-        return ('<div class="figure"><img src="%s"%s><span class="hint">%s</span></div>'
-                % (name, ' alt="%s"' % cap if cap else "", cap or "点图放大 · 再点还原"))
+        cls = "figure code-shot" if c.get("image_origin") == "code_shot" else "figure"
+        if c.get("image_origin") == "code_shot" and str(c.get("image_fit") or "").lower() == "scroll":
+            cls += " wide"
+        default_hint = "代码截图 · 点图放大" if cls != "figure" else "点图放大 · 再点还原"
+        return ('<div class="%s"><img src="%s"%s><span class="hint">%s</span></div>'
+                % (cls, name, ' alt="%s"' % cap if cap else "", cap or default_hint))
 
     for c in prepared:
+        footer = c.get("_footer") or ""
         if (c.get("type") or "qa") == "cloze":
             c["text"] = media_util.rewrite(c["text"], mapping)
             c["extra"] = media_util.rewrite(c["extra"], mapping)
             if c.get("_image") and mapping.get(c["_image"]):
                 # 填空卡的图放答案面（Extra），不干扰挖空题干
                 c["extra"] += figure_html(c, mapping[c["_image"]])
+            c["extra"] += footer
         else:
             c["front"] = media_util.rewrite(c["front"], mapping)
             c["back"] = media_util.rewrite(c["back"], mapping)
             if c.get("_image") and mapping.get(c["_image"]):
-                c["front"] += figure_html(c, mapping[c["_image"]])
+                fig = figure_html(c, mapping[c["_image"]])
+                if c.get("_image_slot") == "back":
+                    c["back"] += fig
+                else:
+                    c["front"] += fig
+            c["back"] += footer
 
     return prepared, sources, missing, stamp_at
 

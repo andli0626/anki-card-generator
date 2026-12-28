@@ -93,7 +93,8 @@ class TestCodeBlockRender(unittest.TestCase):
     def test_line_numbers_and_skip(self):
         html = card_format.render_code_block(self.CARD)
         self.assertIn('<span class="ln">20</span>', html)
-        self.assertIn('<span class="ln">21</span>', html)
+        # 重点行带 data-n（CSS 用它显示序号圆标），行号文本保持不变
+        self.assertIn('<span class="ln" data-n="1">21</span>', html)
         self.assertIn("省略 1 行", html)
         # 省略 1 行后顺延到 23
         self.assertIn('<span class="ln">23</span>', html)

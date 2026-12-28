@@ -88,6 +88,10 @@ class NonAiTopicCommandTests(unittest.TestCase):
             ci.local_ai, "probe", return_value={"available": False, "reasons": ["test-disabled"]})
         self._local_off.start()
         self.addCleanup(self._local_off.stop)
+        # 模拟本机无 Chrome：排字合成也不可用，专门验证「排字/本机模型都不可用」时的非 AI 降级路径。
+        self._poster_off = mock.patch.object(ci.tp, "chrome_available", return_value=False)
+        self._poster_off.start()
+        self.addCleanup(self._poster_off.stop)
 
     def _run(self, *argv):
         out, err = io.StringIO(), io.StringIO()

@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card_illustration.py —— 专题总结图（必做，默认本机离线模型优先；不可用则本地非 AI 兜底）+ 按需单卡配图：topic / render / diagram / attach
+"""card_illustration.py —— 专题总结图（必做，默认排字合成优先；无 Chrome 时本机离线模型 / 本地非 AI 兜底）+ 按需单卡配图：topic / render / diagram / attach
 
 目标：每次生成 Anki 笔记，至少有一条笔记带一张「专题总结图」，让学习者一眼看懂当前专题是什么；
 其余配图仍按需，不要求每张卡都有图。**公网 AI 绘图配额：每专题最多 1 张，且只允许用于专题总结图**
 （仅显式 `topic --provider ai --ai-backend online` 或 `--ai-backend online` 才走公网 AI；config.json illustration.ai_policy=topic-only）；
 单卡配图一律 0 积分本地/原文图：draw.io 纸感图、archify 结构图、Pillow 兜底、本机离线模型，禁止单卡公网 AI 绘图。
 
-1. 专题总结图（每次必做，默认本机离线模型可用就直接直出；不可用才降级非 AI：一条命令出图并写回）：
+1. 专题总结图（每次必做，默认排字合成一条命令直出；0 积分）：
    python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json
    # 或 --cards OUT/gen/cards.json；
-   # 默认 auto：本机 ComfyUI · Qwen-Image-2.1 Turbo 可用 → ai_local（0 公网积分，默认 --style auto 动态匹配版式/无匹配自动设计）；
-   #   本机不可用 → draw.io 优先（留 .drawio 源文件）、失败降级 Pillow，写回 image_origin=self；
-   # 显式 --provider drawio/pillow 可强制非 AI；--provider ai 保持本机优先，不可用退回公网三步；
-   # 显式 --ai-backend online（可单用或配 --provider ai）才走公网 AI 三步（image_origin=ai，每专题 1 张）
+   # 默认 auto：本机 Chrome 可用 → 排字合成（scripts/topic_poster.py，GA成都/参考风格版式，文字/卡片/图标 HTML+CSS 渲染，
+   #   文字 100% 正确、约 1–2 秒，image_origin=poster；可选 --bg ai 让本机模型只画无文字底图，默认 --bg css 纯矢量）；
+   #   无 Chrome → 本机 ComfyUI · Qwen-Image-2.1 Turbo 可用 → ai_local（0 公网积分）；
+   #   都不可用 → draw.io 优先（留 .drawio 源文件）、失败降级 Pillow，写回 image_origin=self；
+   # 显式 --provider poster 强制排字合成；--provider drawio/pillow 强制非 AI；--provider ai 走纯模型 AI 路线
+   #   （本机优先，不可用退回公网三步；显式 --ai-backend online 才走公网 AI 三步，image_origin=ai，每专题 1 张）；
    # 手工定板块：--outline outline.json
 
 2. 按需单卡图（0 积分，禁止 AI）：
@@ -27,8 +29,8 @@
 
 口径：
 - 专题总结图（必做）：每次生成一个专题至少 1 条笔记带专题总结图（image_scope=topic，
-  image_origin=self 本地绘制（默认）或 ai（AI 专题总结图，每专题最多 1 张），图注「专题图：」开头；self 还须含「自绘」），
-  挂在一条已有笔记上，不新建总览卡；
+  image_origin=poster 排字合成（默认）/ self 本地绘制 / ai_local 本机离线模型 / ai 公网 AI（每专题最多 1 张），
+  图注「专题图：」开头；仅 self 须含「自绘」），挂在一条已有笔记上，不新建总览卡；
 - 按需配图：只给结构、流程、对比、空间关系等真正需要图解的卡配图；简单定义/命令/数值卡可不配；
 - 每张卡一张主题图，画面围绕卡片主题（正面问题/陈述，或 concept），不写答案要点，避免正面剧透；
 - 填空卡配图显示在答案面，可适度强化答案；
@@ -58,6 +60,7 @@ sys.path.insert(0, HERE)
 import card_format as cf  # noqa: E402  config.json 配图 AI 策略
 import diagram_render as dr  # noqa: E402  非 AI 确定性绘图后端（draw.io / archify / Pillow 兜底）
 import local_image_backend as local_ai  # noqa: E402  本机离线绘图后端（ComfyUI · Qwen-Image-2.1 Turbo）
+import topic_poster as tp  # noqa: E402  专题总结图排字合成（HTML/CSS 排字 + Chrome 无头截图，文字 100% 正确）
 
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断",
               "mcq": "选择", "code": "代码", "img": "看图"}
@@ -697,19 +700,19 @@ def build_styled_topic_prompt(profile, width, height, st):
 
 
 def build_styled_card_prompt(view, branches, width, height, st):
-    """用内置风格模板生成单卡主题图提示词（只读卡面主题，不含答案）。"""
+    """用内置风格模板生成单卡主题图提示词（只读卡面主题，不含答案；本机模型对中文小字易乱码，限制文字量）。"""
     title = trim(view["title"], 16) or "知识主题"
     labels = []
     for b in branches or []:
-        c = _clip_label(b.get("value") or b.get("tag") or "", 6)
+        c = _clip_label(b.get("value") or b.get("tag") or "", 4)
         if c and c not in labels:
             labels.append(c)
     if len(labels) < 2:
         for extra in (view.get("category"), view.get("type_label"), "核心概念"):
-            c = _clip_label(extra, 6)
+            c = _clip_label(extra, 4)
             if c and c not in labels:
                 labels.append(c)
-    labels = labels[:4]
+    labels = labels[:3]
     if view["type"] == "cloze":
         side = "这张填空题的配图显示在答案面（Extra），可适度强化答案记忆，但主体仍是主题结构。"
     else:
@@ -723,7 +726,9 @@ def build_styled_card_prompt(view, branches, width, height, st):
         labels="".join("「%s」" % s for s in labels),
         constraints=_style_constraints(st),
     )
-    return "\n".join([body, "【显示位置】" + side])
+    return "\n".join([body, "【本机模型文字限制】除主标题外，画面只允许 %d 个短词卡片（%s），每张卡片只写这一个短词；"
+                            "不要额外的灰色小字说明、不要英文长句、不要编号圆圈——本机扩散模型画小字中文易乱码。"
+                      % (len(labels), "、".join("「%s」" % s for s in labels)), "【显示位置】" + side])
 
 
 def build_card_prompt(view, branches, width, height, style=None):
@@ -1427,7 +1432,7 @@ def overall_ratio(entries):
 # ---------------------------------------------------------------- 专题总结图（必做）
 
 def build_topic_caption(title, origin="ai"):
-    """专题总览图图注：AI 版「专题图：…——…」；自绘版标「（自绘）」不冒充 AI。"""
+    """专题总览图图注：自绘版标「（自绘）」不冒充 AI；排字合成（poster）/ai_local/ai 均不带「自绘」。"""
     if origin == "self":
         return "专题图：%s（自绘）——一图看懂本专题的板块与核心概念" % title
     return "专题图：%s——一图看懂本专题的板块与核心概念" % title
@@ -1601,7 +1606,7 @@ def pick_topic_anchor(entries, args):
         r = e["record"]
         if (str(r.get("image") or "").strip()
                 and r.get("image_scope") == "topic"
-                and r.get("image_origin") in ("ai", "ai_local", "self")):
+                and r.get("image_origin") in ("ai", "ai_local", "self", "poster")):
             return e, "existing_topic"
     for e in entries:
         if not str(e["record"].get("image") or "").strip():
@@ -1733,9 +1738,12 @@ def cmd_topic(args):
         ai_backend = "auto"
     style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
     local_info = None
-    # 默认/auto 路由：本机离线模型可用且 AI 策略允许时优先直出 ai_local（0 公网积分）；
-    # 本机不可用才降级 draw.io/Pillow 非 AI。显式 --provider drawio/pillow 强制非 AI；
-    # 显式 --ai-backend online 视为用户明确要求公网 AI，不探测本机。
+    # 排字合成（poster）：本机 Chrome/Chromium 可用即可（秒出、文字 100% 正确、0 积分）；
+    # ANKI_TOPIC_POSTER_DISABLE=1 可临时关闭（测试/强制走旧的纯模型或 draw.io 路线）
+    poster_ok = bool(tp.chrome_available()) and os.environ.get("ANKI_TOPIC_POSTER_DISABLE") != "1"
+    # 默认/auto 路由：先排字合成 → 无 Chrome 再探本机离线模型（ai_local，0 公网积分）→ 都不行才降级 draw.io/Pillow 非 AI。
+    # 显式 --provider poster 强制排字合成（无 Chrome 报错退出）；显式 --provider drawio/pillow 强制非 AI；
+    # 显式 --provider ai 或 --ai-backend online 视为用户明确要走纯模型 AI 路线，不参与排字。
     if provider == "auto":
         if ai_backend == "online":
             if not ai_allowed:
@@ -1743,11 +1751,20 @@ def cmd_topic(args):
                                  "（ai_policy=%s, ai_max_per_topic=%s）：专题总结图请用本地 auto/drawio/pillow。"
                                  % (policy["ai_policy"], policy["ai_max_per_topic"]))
             provider = "ai"
+        elif poster_ok:
+            provider = "poster"
         elif ai_allowed:
             local_info = local_ai.probe()
             if (local_info or {}).get("available"):
                 provider = "ai"
                 ai_backend = "local"
+    if provider == "poster" and not poster_ok:
+        print(json.dumps({"ok": False, "error": "poster_unavailable",
+                          "message": "排字合成需要本机 Chrome/Chromium（未找到，或 ANKI_TOPIC_POSTER_DISABLE=1）",
+                          "hint": "安装 Chrome/Chromium 或设置 CHROME_BIN；也可改用 --provider drawio/pillow（非 AI）"
+                                  "或 --provider ai（本机模型优先 / --ai-backend online 公网 AI）"},
+                         ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
     if provider == "ai" and not ai_allowed:
         raise SystemExit("当前 config.json 的 illustration 策略不允许 AI 绘图"
                          "（ai_policy=%s, ai_max_per_topic=%s）：专题总结图请用本地 auto/drawio/pillow。"
@@ -1757,6 +1774,7 @@ def cmd_topic(args):
     style_id = "none"
     example_rels = []
     route_local = False
+    poster_theme = "light"
     if provider == "ai":
         if ai_backend in ("auto", "local") and local_info is None:
             local_info = local_ai.probe()
@@ -1770,6 +1788,16 @@ def cmd_topic(args):
                              ensure_ascii=False), file=sys.stderr)
             sys.exit(1)
         route_local = (ai_backend == "local") or (ai_backend == "auto" and bool((local_info or {}).get("available")))
+    if provider == "poster":
+        # 排字合成版式固定为参考风格（GA成都基准横排卡；深色用 --theme dark 或 --style cankao:dark / dark）
+        th = str(getattr(args, "theme", None) or "").strip().lower()
+        if not th:
+            th = "dark" if (style.lower() == "dark" or style.lower().endswith(":dark")) else "light"
+        poster_theme = "dark" if th == "dark" else "light"
+        style_id = "cankao:dark" if poster_theme == "dark" else "cankao"
+        style_sel = {"mode": "poster", "style": style_id, "variant": "dark" if poster_theme == "dark" else "",
+                     "source": "typeset", "score": None, "matched_signals": [],
+                     "reason": "排字合成：参考风格 GA成都基准版式（文字/卡片/图标由 HTML+CSS 渲染，100% 正确）"}
 
     outline = None
     if getattr(args, "outline", None):
@@ -1808,19 +1836,21 @@ def cmd_topic(args):
     existing = str(rec.get("image") or "").strip()
     existing_ok = bool(existing) and resolve_image_ref(existing, ctx, anchor) is not None
     existing_is_topic = (existing_ok and rec.get("image_scope") == "topic"
-                         and rec.get("image_origin") in ("ai", "ai_local", "self"))
+                         and rec.get("image_origin") in ("ai", "ai_local", "self", "poster"))
     # 旧专题的专题图若是非 AI 自绘（image_origin=self），只要本次默认/显式路由确定
-    # 本机模型可用，就默认升级重画为 ai_local，而不是一直 keep 在旧自绘图上；
-    # 已是 ai/ai_local 的专题图仍默认保留，重画需 --force（避免重复出图/扣积分）。
+    # 走排字合成或本机模型，就默认升级重画（poster / ai_local），而不是一直 keep 在旧自绘图上；
+    # 已是 ai/ai_local/poster 的专题图仍默认保留，重画需 --force（避免重复出图/扣积分）。
+    route_poster = (provider == "poster")
     upgrade_legacy_self = (existing_is_topic and rec.get("image_origin") == "self"
-                           and route_local and not args.force)
+                           and (route_local or route_poster) and not args.force)
     status = "need"
     if existing_is_topic and not args.force and not upgrade_legacy_self:
         status = "keep"
     slug = safe_name(title, 24)
     filename = "topic-%s-%s.png" % (slug, fp)
     abs_out = str((out_dir / filename).resolve())
-    origin = "ai_local" if route_local else ("ai" if provider == "ai" else "self")
+    origin = ("ai_local" if route_local else
+              ("ai" if provider == "ai" else ("poster" if route_poster else "self")))
     caption = build_topic_caption(title, origin)
     item = {
         "id": anchor["id"], "index": anchor["index"],
@@ -1839,7 +1869,11 @@ def cmd_topic(args):
     if provider == "ai":
         item["prompt"] = build_topic_prompt(profile, args.width, args.height, style=style_obj)
         item["style_selection"] = style_sel
-    if route_local:
+    if route_poster:
+        instructions = ("排字合成（非 AI）：topic 已用 HTML/CSS 排字渲染并写回"
+                        "（image_origin=poster、image_scope=topic，0 积分，文字 100% 正确）；"
+                        "如需重画加 --force；深色版加 --theme dark；底图可加 --bg ai（本机模型只画无文字底图）。")
+    elif route_local:
         instructions = ("本机离线模型直出：topic 已调用本机 ComfyUI（Qwen-Image-2.1 Turbo）生成并写回"
                         "（image_origin=ai_local、image_scope=topic，0 公网积分）；如需重画加 --force 或换 --seed。")
     elif provider == "ai":
@@ -1870,7 +1904,99 @@ def cmd_topic(args):
         spec["ai_backend"] = "local" if route_local else ("online" if ai_backend == "online" else "online_pending")
         if example_rels:
             spec["style_examples"] = example_rels
+    if route_poster:
+        spec["style"] = style_id
+        spec["style_variant"] = "dark" if poster_theme == "dark" else ""
+        spec["style_source"] = "typeset"
+        spec["style_reason"] = (style_sel or {}).get("reason") or ""
+        spec["style_selection"] = style_sel
+        spec["poster"] = {"template": "ga-chengdu", "theme": poster_theme,
+                          "bg": str(getattr(args, "bg", None) or "css")}
     spec_path = out_dir / "topic-spec.json"
+
+    if route_poster:
+        if status == "keep":
+            print(json.dumps({
+                "status": "keep", "provider": rec.get("image_origin") or "poster",
+                "topic": title, "anchor": {"id": item["id"], "kid": item["kid"],
+                                           "point_id": item["point_id"], "selection": how,
+                                           "replaces_image": item["replaces_image"]},
+                "out": existing, "image_ref": existing, "origin": rec.get("image_origin") or "self",
+                "scope": "topic", "caption": rec.get("image_caption") or caption,
+                "fingerprint": fp, "spec": str(spec_path), "style": style_id,
+                "ai_backend": "none", "ai_used": rec.get("image_origin") in ("ai", "ai_local"),
+                "ai_credit_used": False,
+                "ai_quota": ("1/%d" if rec.get("image_origin") == "ai" else "0/%d") % policy["ai_max_per_topic"],
+            }, ensure_ascii=False, separators=(",", ":")))
+            return
+        bg_mode = str(getattr(args, "bg", None) or "css").strip().lower()
+        if bg_mode not in ("css", "ai"):
+            bg_mode = "css"
+        poster_warnings = []
+        if bg_mode == "ai" and policy["ai_policy"] == "off":
+            poster_warnings.append("ai_policy=off：--bg ai 已回退为纯 CSS 矢量背景")
+            bg_mode = "css"
+        try:
+            spoiler_terms = dr.spoiler_fragments([e["record"] for e in all_entries])
+            overview = build_topic_overview(profile, outline=outline, spoiler_terms=spoiler_terms)
+            hits = dr.find_spoiler_hits(overview_texts(overview), spoiler_terms)
+            if hits:
+                raise ValueError("illustration_spoiler_risk: 总览图文字包含疑似答案片段：%s；"
+                                 "请改用概念/分类词，或用 --outline 指定板块关键词"
+                                 % "、".join(hits[:3]))
+            pres = tp.render_topic_poster(
+                overview, abs_out, width=args.width, height=args.height, theme=poster_theme,
+                bg=bg_mode, bg_seed=getattr(args, "seed", None),
+                bg_timeout=getattr(args, "timeout", None), log_fn=_local_log)
+            poster_warnings.extend(pres.get("warnings") or [])
+            info = image_info(abs_out)
+            if info.get("width") and info["width"] > 1440:
+                info, _ = shrink_to_width(abs_out, info, 1440)
+        except Exception as e:
+            _print_error_and_exit(str(e))
+        rec["image"] = make_image_ref(abs_out, ctx)
+        rec["image_caption"] = caption
+        rec["image_origin"] = "poster"
+        rec["image_scope"] = "topic"
+        backup_file(anchor["file"])
+        write_json_atomic(anchor["file"], ctx["containers"][anchor["file"]])
+        meta = {"provider": "topic-poster", "template": pres.get("template") or "ga-chengdu",
+                "theme": poster_theme, "background": pres.get("background") or "css-vector",
+                "html": pres.get("html") or "", "render_s": pres.get("render_s")}
+        manifest = update_manifest(out_dir, [{
+            "id": anchor["id"], "kid": anchor["kid"], "point_id": item["point_id"],
+            "image": abs_out, "image_ref": rec["image"], "origin": "poster", "scope": "topic",
+            "caption": caption, "topic": title, "fingerprint": fp,
+            "provider": "topic-poster", "template": meta["template"], "style": style_id,
+            "theme": poster_theme, "background": meta["background"], "render_s": meta["render_s"],
+            "source": meta["html"], "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "width": info.get("width"), "height": info.get("height"),
+        }])
+        item.update({"status": "rendered", "provider": "topic-poster", "out": abs_out,
+                     "image_ref": rec["image"], "origin": "poster"})
+        spec["status"] = "rendered"
+        spec["overview"] = overview
+        spec["poster"].update({"html": meta["html"], "render_s": meta["render_s"],
+                               "background": meta["background"]})
+        write_json_atomic(spec_path, spec)
+        print(json.dumps({
+            "status": "rendered", "provider": "topic-poster", "fallback": None,
+            "upgrade_from": item.get("upgrade_from") or "",
+            "existing_image": item.get("existing_image") or "",
+            "topic": title, "anchor": {"id": item["id"], "kid": item["kid"],
+                                       "point_id": item["point_id"], "selection": how,
+                                       "replaces_image": item["replaces_image"]},
+            "out": abs_out, "image_ref": rec["image"], "origin": "poster", "scope": "topic",
+            "caption": caption, "fingerprint": fp, "source": meta["html"],
+            "html": meta["html"], "template": meta["template"], "theme": poster_theme,
+            "background": meta["background"], "render_s": meta["render_s"],
+            "width": info.get("width"), "height": info.get("height"),
+            "spec": str(spec_path), "manifest": manifest, "warnings": poster_warnings,
+            "style": style_id, "style_selection": style_sel,
+            "ai_backend": "none", "ai_used": False, "ai_credit_used": False,
+            "ai_quota": "0/%d" % policy["ai_max_per_topic"],
+        }, ensure_ascii=False, separators=(",", ":")))
+        return
 
     if provider != "ai":
         if status == "keep":
@@ -2391,9 +2517,9 @@ def cmd_attach(args):
                 info = info2
         scope = str(item.get("scope") or "card").strip() or "card"
         if scope == "topic":
-            # 专题总览图：尊重 item.origin（ai=公网文生图 / ai_local=本机模型 / self=本地自绘）
+            # 专题总览图：尊重 item.origin（ai=公网文生图 / ai_local=本机模型 / poster=排字合成 / self=本地自绘）
             origin = str(item.get("origin") or "ai").strip()
-            if origin not in ("ai", "self", "ai_local"):
+            if origin not in ("ai", "self", "ai_local", "poster"):
                 origin = "ai"
             title = item.get("title") or item.get("topic") or ""
             caption = item.get("caption") or build_topic_caption(title, origin)
@@ -2536,16 +2662,23 @@ def main(argv=None):
         p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
                        help="只处理指定 kid 的卡片（可多个）")
 
-    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图；默认本机离线模型可用就直出 ai_local，不可用降级 draw.io/Pillow；显式 --provider drawio/pillow 强制非 AI，显式 --ai-backend online 走公网 AI）")
+    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图；默认 auto：本机 Chrome 可用就排字合成 poster（文字 100%% 正确、秒出、0 积分）；无 Chrome 才本机模型 ai_local；都不可用降级 draw.io/Pillow；显式 --provider poster 强制排字合成，--provider ai 走纯模型 AI 路线，--ai-backend online 走公网 AI）")
     add_target(tp)
     tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
-    tp.add_argument("--provider", choices=["auto", "drawio", "pillow", "ai"], default=None,
+    tp.add_argument("--provider", choices=["auto", "poster", "drawio", "pillow", "ai"], default=None,
                     help="绘图后端：不传取 config.json illustration.topic_provider（默认 auto）；"
-                         "auto=本机离线模型可用就直出 ai_local（0 公网积分），不可用才降级 draw.io→Pillow；"
-                         "drawio/pillow=强制非 AI；"
-                         "ai=AI 专题总结图（每专题最多 1 张）：默认 --ai-backend auto，本机可用就调本机"
+                         "auto=本机 Chrome 可用先用排字合成 poster（GA成都/参考风格版式，文字由 HTML+CSS 渲染、约 1–2 秒、"
+                         "image_origin=poster、0 积分）；无 Chrome 再本机离线模型直出 ai_local；都不行降级 draw.io→Pillow；"
+                         "poster=强制排字合成（无 Chrome 报错退出）；drawio/pillow=强制非 AI 纸感图（self）；"
+                         "ai=纯模型 AI 专题总结图（每专题最多 1 张）：默认 --ai-backend auto，本机可用就调本机"
                          "（image_origin=ai_local，0 公网积分），本机不可用才退回旧三步出 prompt 等公网 AI 出图；"
-                         "已有 ai/ai_local 专题总结图且未 --force 时保留；旧 self 自绘专题图在本机可用时自动升级为 ai_local")
+                         "已有 ai/ai_local/poster 专题总结图且未 --force 时保留；旧 self 自绘专题图在排字/本机可用时自动升级")
+    tp.add_argument("--bg", choices=["css", "ai"], default="css",
+                    help="排字合成（poster）底图：css=纯 CSS+SVG 矢量装饰（默认，秒出，0 积分）；"
+                         "ai=本机离线模型只生成无文字底图（约 3–4 分钟，缓存到 _bg/，失败自动回退 css）")
+    tp.add_argument("--theme", choices=["light", "dark"], default=None,
+                    help="排字合成（poster）主题：light（默认，浅蓝白底）/ dark（深藏青霓虹版）；"
+                         "不传时按 --style（cankao:dark / dark）推断")
     tp.add_argument("--ai-backend", dest="ai_backend", choices=["auto", "local", "online"], default="auto",
                     help="AI 绘图后端：auto=本机可用就本机直出、否则退回公网三步（默认）；"
                          "local=只走本机（不可用报错退出）；online=用户明确要求公网 AI，不探测本机直接出 prompt/spec"

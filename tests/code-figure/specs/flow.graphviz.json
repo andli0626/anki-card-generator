@@ -1,0 +1,19 @@
+{
+  "title": "登录请求处理流程",
+  "type": "flow",
+  "theme": "paper",
+  "rankdir": "TB",
+  "nodes": [
+    {"id": "start", "label": "收到登录请求", "shape": "terminal"},
+    {"id": "check", "label": "参数校验", "shape": "process"},
+    {"id": "ok", "label": "校验通过？", "shape": "decision"},
+    {"id": "token", "label": "签发 Token", "shape": "process"},
+    {"id": "fail", "label": "返回 400", "shape": "terminal"}
+  ],
+  "edges": [
+    {"from": "start", "to": "check"},
+    {"from": "check", "to": "ok"},
+    {"from": "ok", "to": "token", "label": "是"},
+    {"from": "ok", "to": "fail", "label": "否"}
+  ]
+}

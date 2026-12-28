@@ -74,6 +74,15 @@ def main():
         ingest_dir = os.path.join(out, "ingest")
         chunks_path = os.path.join(ingest_dir, "chunks.json")
 
+        # 轨道 D 工程图统一入口：只读探测（不渲图不落文件），断言 7 个后端键都在
+        doc = run_step("code_figure doctor", [PY, os.path.join(SCRIPTS, "code_figure.py"), "doctor", "--json"])
+        info = json.loads(doc.stdout)
+        missing = [k for k in ("drawio", "drawio_skill", "graphviz", "archify", "node", "chrome", "pillow")
+                   if k not in info]
+        if missing:
+            print("[FAIL] code_figure doctor 缺键：%s" % missing)
+            return 1
+
         run_step("ingest_source", [PY, os.path.join(SCRIPTS, "ingest_source.py"), "--in", src, "--out", ingest_dir])
         with open(chunks_path, encoding="utf-8") as f:
             chunks = json.load(f)
@@ -99,8 +108,9 @@ def main():
         ])
         cards_path = os.path.join(out, "gen", "cards.json")
 
-        # 每次生成 Anki 笔记必做：专题总结图。冒烟不依赖本机模型，显式禁用后验证降级非 AI
-        # （draw.io 优先、Pillow 兜底）；默认本机可用优先走 ai_local 由单元测试覆盖。
+        # 每次生成 Anki 笔记必做：专题总结图。冒烟不依赖本机模型，显式禁用本机模型：
+        # 本机有 Chrome 时默认走排字合成 poster（image_origin=poster）；无 Chrome 时降级非 AI
+        # （draw.io 优先、Pillow 兜底，image_origin=self）。默认本机模型/排字合成细则由单元测试覆盖。
         prev_disable = os.environ.get("ANKI_LOCAL_IMAGE_DISABLE")
         os.environ["ANKI_LOCAL_IMAGE_DISABLE"] = "1"
         try:
@@ -116,11 +126,12 @@ def main():
         with open(cards_path, encoding="utf-8") as f:
             topic_cards = json.load(f)["cards"]
         topic_marked = [c for c in topic_cards
-                        if c.get("image_origin") == "self" and c.get("image_scope") == "topic"
+                        if c.get("image_origin") in ("poster", "self")
+                        and c.get("image_scope") == "topic"
                         and str(c.get("image_caption") or "").startswith("专题图：")
-                        and "自绘" in str(c.get("image_caption") or "")]
+                        and (("自绘" in str(c.get("image_caption") or "")) == (c.get("image_origin") == "self"))]
         if len(topic_marked) != 1:
-            print("[FAIL] 应恰好 1 条笔记带本地自绘专题总结图，实际 %d" % len(topic_marked))
+            print("[FAIL] 应恰好 1 条笔记带专题总结图（排字合成 poster 或非 AI 自绘 self），实际 %d" % len(topic_marked))
             return 1
         topic_png = os.path.join(out, topic_marked[0]["image"])
         if not (os.path.isfile(topic_png) and os.path.getsize(topic_png) > 1000):
@@ -129,6 +140,9 @@ def main():
         run_step("check_cards", [
             PY, os.path.join(SCRIPTS, "check_cards.py"),
             "--cards", cards_path, "--chunks", chunks_path,
+            # 冒烟禁用本机模型：有 Chrome 走排字合成 poster（无需放行）；无 Chrome 降级 draw.io/Pillow
+            # 的 self 专题图，若本机模型恰好可用需显式放行 self 专题图
+            "--allow-local-ai-fallback",
         ])
         apkg = os.path.join(tmp, "smoke.apkg")
         run_step("build_apkg", [

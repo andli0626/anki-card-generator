@@ -204,3 +204,24 @@
 - 根因：① `stop_server()` 停服务前不看 `/queue` 是否有别的 prompt 在跑/排队；② `generate()` 轮询只看自己 prompt 的 `/history`，服务重启/队列清空后 prompt 丢失与「还在排队」无法区分，只能等超时；③ 提交瞬间若正好撞上别人停服务会直接 `submit_failed` 不重试。
 - 规则：停服务前必须查 `/queue`（`queue_running`/`queue_pending` 非空或查不到都按「忙」跳过，保留服务与 state 文件）；`generate()` 收尾时无论服务是否自己拉起，只要队列空就调用 `stop_server()`（最后完成的会话关灯，队列忙则自动跳过）；轮询时若 prompt 既不在 `/history` 也不在 `/queue` 连续 2 次即判 `prompt_lost`，对 `prompt_lost`/`submit_failed`/`server_lost` 自动用同一 seed 重提一次（`retries=1`），不空等超时。`local-image-gen` 同源脚本（`comfy.py`/`genimage.py`）同步同一口径。
 - 已固化为检查：`tests/code/test_local_image_backend.py` 新增 `test_stop_server_skips_when_queue_busy`、`test_stop_server_stops_when_queue_idle`、`test_queue_has_work_true_when_queue_unreachable`、`test_generate_prompt_lost_retries_once`、`test_generate_prompt_lost_without_retry_errors_fast`。
+
+## 2026-12-28 · 前端页面截图可被「纯 HTML 0 候选 / 空清单 + reason / 缺清单」绕过
+
+- 现象：解读纯 HTML 多页站点（jQuery/layui/原生）时，`page_replica.py plan` 给出 0 个候选，清单写空数组加 `reason: 无前端页面` 即可通过卡检；Vue 工程即使 `code-map.json` 里有页面候选，只要不建 `plan/pages.json`，`delivery.py` 也照样放行；静态模拟只能手写 `blocks`，复杂页面失真。
+- 根因：① `code_scan.scan_pages` 只扫 `.vue/.jsx/.tsx/.wxml` 与原生 layout/XIB，没有 `.html/.htm` 业务页候选，`frontend_pages` 标记缺失；② `check_cards`/`delivery` 只看「有没有清单」，不核对 `code-map` 的 `page_candidates`，空清单只校验是否有字符串 `reason`；③ `page_replica` 只支持声明式 `blocks`，不复用源码模板与样式。
+- 规则：解读前端代码工程页面截图是必含项而非按需配图。`code_scan` 要为纯 HTML 业务页产出 `web/html` 候选并汇报 `frontend_pages{has_pages,candidate_count,by_platform}`（排除挂载壳/打包产物/docs/第三方）；静态网页模拟新增 `source_html` 块，直接读 `.vue`/`.wxml`(+`.wxss`)/`.html`(+内联或 link CSS)/`.jsx` 源码，静态展开指令并离线净化，`data` 字符串值必须进 `sample_texts` 且能在源码行区间找到，不支持的表达式报错并提示改用 `data`/`blocks`；`code-map` 有页面候选时，缺 `plan/pages.json` 报 `page_plan_missing`，空清单（带 reason 也算）报 `page_plan_empty_despite_frontend`，`delivery.py` 同步拒绝，仅 `--allow-missing-page-shots` 降为告警；静态模拟永不冒充实拍。
+- 已固化为检查：`tests/code/test_page_replica.py`（HTML 业务页候选与挂载壳/打包产物/docs/第三方排除、Vue/WXML/HTML/JSX 四类 `source_html` 渲染与离线净化、不支持表达式/缺 data/SCSS 报错、data 文案须进 `sample_texts`、端到端 Chrome 渲染挂 `page_mock`、缺计划/空清单/无候选放行/`--allow-missing-page-shots` 放宽、`delivery` 拒绝空清单）；全量 345 项 + `SMOKE OK`（本机 ComfyUI 在线时加 `ANKI_LOCAL_IMAGE_DISABLE=1`）。
+
+## 2026-12-28 · 工程图路由（drawio/archify/graphviz）：分组标题丢 label、单链扁条、测试目录与脚本撞名
+
+- 现象：① 直接写 drawio-skill IR 把 `group` 放进 `properties` 时，生成的 `.drawio` 没有分层容器、即使手写 `groupLabel` 容器标题也显示成 group id（如 `access`）；② drawio-skill 自动布局把 6 节点单链排成一行/一列，TB 出 214×694、LR 导出 1440×142 的「扁条」，字偏小；③ 冒烟在 `check_cards` 报 `topic_illustration_local_required`（本机离线模型恰好在线）；④ `tests/code_figure/` 包被 `scripts/code_figure.py` 在 `sys.path` 上遮蔽，`unittest discover` 报 `'code_figure' is not a package`。
+- 根因：① `diagram_ir.ir_to_graph` 只透传顶层 `group` 不透传 `groupLabel`；② dot 分层布局没有「折行」，单链只能一列/一行，导出宽度又按 `--width` 放大，高宽比失控；③ 冒烟本身设了 `ANKI_LOCAL_IMAGE_DISABLE=1` 走非 AI，但 `check_cards` 只看本机模型当前可用与否；④ 测试包名与 `scripts/` 模块同名且测试把 `scripts` 插进 `sys.path`。
+- 规则：`code_figure.py` 紧凑设计图 spec 把 `groups[].label` 直接写进 IR 顶层 `group`/`groupLabel`；drawio 自动布局先 TB 试建量包围盒（`drawio_content_size`），高 > 宽×1.8 自动改 LR 并告警，导出仍宽 > 高×6 报「图过扁」，路由口径把单链引向 archify/graphviz；测试目录用连字符 `tests/code-figure/` 避开与脚本同名；图片相对路径用 `os.path.abspath` 不用 `Path.resolve()`（防 `/tmp` 符号链接跑偏）；冒烟 `check_cards` 加 `--allow-local-ai-fallback`。
+- 已固化为检查：`tests/code-figure/test_code_figure.py`（设计图 spec → IR 的 group/groupLabel、provenance、kind 别名与非法输入拦阻、方言判定、失败不降级/不落半成品/不改卡、挂卡前缀与越界、真机 drawio/archify/graphviz 渲染与 keep/force、archify 坏 candidate 诊断）；`tests/smoke/run_smoke.py` 增 `code_figure doctor --json` 键断言与 `--allow-local-ai-fallback`；全量 346 项 + `SMOKE OK`。
+
+## 2026-12-28 · 本地生图“带文字就乱码”：专题总结图/海报改走排字合成（AI 只出无文字底图）
+
+- 现象：本机离线模型（Qwen-Image-2.1 Turbo）生图时主标题基本正确，但只要卡片关键词、说明小字、胶囊等多处中文同时出现，就出现错字/缺笔/乱码（批次 195 专题总结图、F10 海报都复现）；把标签缩短到 4 字也只是降低概率，无法根除。
+- 根因：扩散模型对中文小字的字形建模弱，文字越多、字号越小越不稳；这是模型能力边界，不是提示词能完全解决的。
+- 规则：带多处文字的专题总结图/信息图默认改为**排字合成**——文字、卡片、箭头、图标全部由 HTML/CSS/SVG 精确排版，再由无头 Chrome 2x 截图（`anki-card-generator/scripts/topic_poster.py`，`image_origin=poster`；`local-image-gen/scripts/poster.py` 同源）。AI 只负责“无文字底图”（`--bg ai`，prompt 明确不要任何文字/字母/数字/水印；失败/`ai_policy=off` 回退纯 CSS 背景并写 warnings）。纯模型路线保留为显式 `--provider ai`；单卡 `render --provider ai-local` 无法排字，提示词限字（除主标题外 ≤3 个 ≤4 字短词、不要小字说明/英文长句/编号圆圈），文字多的单卡优先 `diagram`/`drawio`。排字合成不算 AI 图：`image_origin=poster` 在 `ai_policy=off` 下仍允许，不计公网配额。
+- 已固化为检查：`tests/code/test_topic_poster.py`（规格映射、默认 auto 优先 poster 即使本机模型可用也不调用模型、旧 self 自动升级、keep、`--theme dark`、`--bg ai` 策略回退/无文字底图、无 Chrome `poster_unavailable`、防剧透过滤/拒绝、attach、单卡限字、`check_cards` poster 规则与 `typeset_images`、Chrome 真渲染）；旧降级链测试显式 mock `chrome_available=False`；全量 366 项 + `SMOKE OK`。

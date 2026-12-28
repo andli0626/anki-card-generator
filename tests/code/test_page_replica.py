@@ -38,6 +38,7 @@ import code_scan  # noqa: E402
 import delivery  # noqa: E402
 import page_replica  # noqa: E402
 import page_shots  # noqa: E402
+import page_source_html  # noqa: E402
 
 HAS_CHROME = browser_shot.which_chrome() is not None
 BASE = "src/page.vue"
@@ -605,6 +606,54 @@ class TestOriginGuardNoChrome(unittest.TestCase):
             self.assertFalse(rep["ok"])
             self.assertIn("page_origin_conflict", codes(rep))
 
+    def _write_code_map(self, root, candidates=None):
+        write(root / "gen/code-map.json", {
+            "page_candidates": (candidates if candidates is not None
+                                else [{"platform": "web", "page_file": "web/src/views/order/index.vue", "score": 30}]),
+            "page_candidate_counts": {"web": 1} if candidates is None else {},
+            "frontend_pages": {"has_pages": bool(candidates is None), "candidate_count": 1 if candidates is None else 0},
+        })
+
+    def test_code_map_frontend_candidates_without_plan_rejected(self):
+        """code-map 有前端页面候选但连 pages.json 都没有：前端代码工程必须含页面截图。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "gen/cards.json", {"title": "前端回归", "deck": "前端回归", "cards": [base_card()]})
+            self._write_code_map(root)
+            rep = run_check(root / "gen/cards.json")
+            self.assertFalse(rep["ok"])
+            self.assertIn("page_plan_missing", codes(rep))
+            self.assertEqual(rep["page_shots"]["frontend_candidates"], 1)
+            rep2 = run_check(root / "gen/cards.json", "--allow-missing-page-shots")
+            self.assertTrue(rep2["ok"], codes(rep2))
+            self.assertIn("page_plan_missing", [w["code"] for w in rep2["warnings"]])
+
+    def test_code_map_frontend_candidates_with_empty_plan_rejected(self):
+        """清单存在但 selected 为空（哪怕写了 reason）：只要 code-map 有页面候选就拦。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "gen/cards.json", {"title": "前端回归", "deck": "前端回归", "cards": [base_card()]})
+            write(root / "plan/pages.json", {"schema": page_replica.SCHEMA, "root": "..", "pages": [],
+                                             "reason": "本次只讲后端接口，无前端页面"})
+            self._write_code_map(root)
+            rep = run_check(root / "gen/cards.json")
+            self.assertFalse(rep["ok"])
+            self.assertIn("page_plan_empty_despite_frontend", codes(rep))
+            rep2 = run_check(root / "gen/cards.json", "--allow-missing-page-shots")
+            self.assertTrue(rep2["ok"], codes(rep2))
+            self.assertIn("page_plan_empty_despite_frontend", [w["code"] for w in rep2["warnings"]])
+
+    def test_empty_plan_allowed_when_code_map_has_no_frontend_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "gen/cards.json", {"title": "后端回归", "deck": "后端回归", "cards": [base_card()]})
+            write(root / "plan/pages.json", {"schema": page_replica.SCHEMA, "root": "..", "pages": [],
+                                             "reason": "纯后端接口工程，无前端页面"})
+            self._write_code_map(root, candidates=[])
+            rep = run_check(root / "gen/cards.json")
+            self.assertTrue(rep["ok"], codes(rep))
+            self.assertEqual(rep["page_shots"]["frontend_candidates"], 0)
+
 
 # --------------------------------------------------------------------------- 页面扫描
 class TestPageScan(unittest.TestCase):
@@ -681,6 +730,267 @@ class TestPageScan(unittest.TestCase):
             self.assertEqual(plan["pages"], [])
             self.assertTrue(plan.get("reason"))
 
+    def test_scan_pages_detects_html_pages_and_skips_shells_bundles_docs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "web/index.html",
+                  "<!DOCTYPE html><html><head><title>订单管理</title>"
+                  "<link rel='stylesheet' href='css/app.css'></head><body>"
+                  "<nav><a href='index.html'>首页</a><a href='list.html'>订单</a></nav>"
+                  "<table><tr><td>订单号</td><td>状态</td></tr></table>"
+                  "<button>查询</button></body></html>")
+            write(root / "web/css/app.css", ".top{display:flex}")
+            write(root / "web/list.html",
+                  "<html><body><nav><a href='index.html'>首页</a><a href='list.html'>订单</a></nav>"
+                  "<form><input placeholder='关键词'><button>搜索</button></form>"
+                  "<table><tr><td>订单号</td><td>客户名称</td><td>订单状态</td><td>下单时间</td></tr></table>"
+                  "<section>订单列表</section></body></html>")
+            # 挂载壳 / 打包产物 / 文档站 / 第三方目录：都不该进候选
+            write(root / "web/public/index.html",
+                  "<html><body><div id='app'></div><script src='/js/app.js'></script></body></html>")
+            write(root / "web/bundle.html",
+                  "<html><body><div id='root'></div><script type='module' crossorigin "
+                  "src='/assets/index-a1b2c3d4.js'></script></body></html>")
+            write(root / "docs/guide.html",
+                  "<html><body><nav>目录</nav><ul><li><a href='a.html'>章节</a></li></ul>"
+                  "<table><tr><td>说明</td></tr></table></body></html>")
+            write(root / "node_modules/pkg/index.html", "<html><body><button>第三方</button></body></html>")
+            res = code_scan.scan_pages(str(root))
+            files = [c["page_file"] for c in res["candidates"] if c["platform"] == "web"]
+            self.assertIn("web/index.html", files)
+            self.assertIn("web/list.html", files)
+            self.assertNotIn("web/public/index.html", files)
+            self.assertNotIn("web/bundle.html", files)
+            self.assertFalse(any("docs/" in f or "node_modules" in f for f in files), files)
+            idx = [c for c in res["candidates"] if c["page_file"] == "web/index.html"][0]
+            self.assertEqual(idx["kind"], "html")
+            self.assertEqual(idx["title"], "订单管理")
+            self.assertIn("web/css/app.css", idx["related_files"])
+            scanned = code_scan.scan(str(root), "HTML页面测试", 800, 256, 1800000000100)
+            self.assertTrue(scanned["frontend_pages"]["has_pages"])
+            self.assertGreaterEqual(scanned["frontend_pages"]["by_platform"].get("web", 0), 2)
+
+
+# --------------------------------------------------------------------------- source_html 源码直出
+VUE_LIST_SRC = """<template>
+  <div class="page">
+    <h2 class="title">订单列表</h2>
+    <div v-if="loading" class="loading">加载中</div>
+    <ul v-else class="list">
+      <li v-for="(row, i) in rows" :key="row.id" class="row" :class="{active: row.active}">
+        <span class="name">{{ row.name }}</span>
+        <span class="st" v-show="row.active">进行中</span>
+      </li>
+    </ul>
+    <button class="btn" @click="submit">提交审核</button>
+  </div>
+</template>
+<style scoped>
+.page { padding: 12px; }
+.title { color: #333; font-size: 18px; }
+.btn { width: 100%; height: 44px; }
+</style>
+"""
+
+
+class TestSourceHtmlUnit(unittest.TestCase):
+    def _render(self, tmp, rel, block, platform="h5", vp_w=390):
+        ctx = page_replica.Ctx(platform)
+        html = page_source_html.render_block(dict(block, file=rel), ctx, str(tmp), vp_w, platform)
+        return html, ctx
+
+    def test_vue_directives_interpolation_and_scoped_css(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "src/views/list.vue", VUE_LIST_SRC)
+            html, ctx = self._render(tmp, "src/views/list.vue", {
+                "data": {"loading": False, "rows": [
+                    {"id": 1, "name": "示例订单A", "active": True},
+                    {"id": 2, "name": "示例订单B", "active": False}]}})
+            self.assertIn("订单列表", html)
+            self.assertIn("示例订单A", html)
+            self.assertIn('class="row active"', html)
+            self.assertIn("进行中", html)
+            self.assertNotIn("加载中", html)          # v-if=False 分支不渲染
+            self.assertIn("<button", html)
+            self.assertNotIn("onclick", html.lower())  # @click 被剥离
+            self.assertNotIn("v-for", html)
+            self.assertNotIn("{{", html)
+            self.assertTrue(any(".page" in c for c in ctx.extra_css))
+            self.assertEqual(ctx.source_parts[0]["kind"], "vue")
+            self.assertEqual(ctx.source_parts[0]["part"], "template")
+            texts = [t for t, _ in ctx.texts]
+            self.assertIn("订单列表", texts)
+            self.assertIn("示例订单A", texts)
+
+    def test_wxml_wxss_and_static_html_and_jsx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "mp/pages/order/index.wxml",
+                  '<view class="page"><view class="tab">全部</view>'
+                  '<view wx:if="{{empty}}" class="empty">暂无记录</view>'
+                  '<view wx:else class="list"><view wx:for="{{items}}" wx:key="id" class="row">'
+                  '<text>{{item.title}}</text></view></view>'
+                  '<button class="btn" bindtap="go">新增</button></view>')
+            write(root / "mp/pages/order/index.wxss", ".page{padding:24rpx}.row{font-size:28rpx}")
+            html, ctx = self._render(tmp, "mp/pages/order/index.wxml", {
+                "data": {"empty": False, "items": [{"id": 1, "title": "示例事项"}]}},
+                platform="miniprogram", vp_w=375)
+            self.assertIn("全部", html)
+            self.assertIn("示例事项", html)
+            self.assertIn("<button", html)
+            self.assertNotIn("暂无记录", html)
+            self.assertNotIn("wx:for", html)
+            self.assertNotIn("bindtap", html)
+            self.assertTrue(any("12.00px" in c for c in ctx.extra_css), ctx.extra_css)  # 24rpx→12px
+
+            write(root / "web/pages/order.html",
+                  '<!DOCTYPE html><html><head><title>订单管理</title>'
+                  '<link rel="stylesheet" href="../css/app.css"><style>.x{color:red}</style>'
+                  '<script>alert(1)</script></head><body>'
+                  '<nav class="top"><a href="index.html">首页</a><a href="order.html">订单</a></nav>'
+                  '<table><tr><td>订单号</td><td>状态</td></tr></table>'
+                  '<button onclick="x()">查询</button><img src="a.png" alt="图标"></body></html>')
+            write(root / "web/css/app.css",
+                  "body{background:#f5f5f5}.top{display:flex}@import 'x.css';.bg{background:url(http://x/a.png)}")
+            html, ctx = self._render(tmp, "web/pages/order.html", {}, platform="web", vp_w=1440)
+            self.assertIn("订单号", html)
+            self.assertIn("查询", html)
+            self.assertNotIn("<script", html.lower())
+            self.assertNotIn("onclick", html.lower())
+            self.assertIn('class="src-img"', html)       # 图片走占位块，不引外链
+            self.assertNotIn("src=", html)
+            self.assertEqual(ctx.source_parts[0]["kind"], "html")
+            css = "\n".join(ctx.extra_css)
+            self.assertIn(".src-page{background:#f5f5f5}", css)  # body 规则改写到画架内
+            self.assertNotIn("@import", css)
+            self.assertNotIn("http://", css)
+            self.assertEqual(page_replica.browser_shot.audit_offline_html(html), [])
+
+            write(root / "react/src/pages/OrderList.jsx",
+                  'export default function OrderList() {\n'
+                  '  const rows = [];\n'
+                  '  return (\n'
+                  '    <div className="page">\n'
+                  '      <h2>订单列表</h2>\n'
+                  '      {rows.map((row, i) => (\n'
+                  '        <div key={row.id} className={row.active ? "row active" : "row"}>\n'
+                  '          <span>{row.name}</span>\n'
+                  '          {row.active && <em>进行中</em>}\n'
+                  '        </div>\n'
+                  '      ))}\n'
+                  '      <button onClick={() => alert(1)}>提交</button>\n'
+                  '    </div>\n'
+                  '  );\n'
+                  '}')
+            html, ctx = self._render(tmp, "react/src/pages/OrderList.jsx", {
+                "data": {"rows": [{"id": 1, "name": "示例A", "active": True},
+                                  {"id": 2, "name": "示例B", "active": False}]}},
+                platform="web", vp_w=1440)
+            self.assertIn('class="row active"', html)
+            self.assertIn("示例A", html)
+            self.assertIn("进行中", html)
+            self.assertNotIn("onclick", html.lower())
+            self.assertEqual(html.count("进行中"), 1)   # active 才渲染
+            self.assertEqual(ctx.source_parts[0]["kind"], "jsx")
+
+    def test_unsupported_expr_or_missing_data_fails_with_blocks_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "src/page.vue",
+                  '<template><div><p>{{ rows.filter(x => x.ok).length }} 条</p></div></template>')
+            with self.assertRaises(page_source_html.SourceHtmlError) as cm:
+                self._render(tmp, "src/page.vue", {"data": {"rows": []}})
+            self.assertIn("blocks", str(cm.exception))
+            write(root / "src/page2.vue",
+                  '<template><div><p>{{ title }}</p></div></template>')
+            with self.assertRaises(page_source_html.SourceHtmlError) as cm2:
+                self._render(tmp, "src/page2.vue", {"data": {}})
+            self.assertIn("data", str(cm2.exception))
+
+    def test_scss_style_requires_ignore_style_or_css_from(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "src/page.vue",
+                  '<template><div><p>企业服务</p></div></template>'
+                  '<style lang="scss">.a { .b { color: red; } }</style>')
+            with self.assertRaises(page_source_html.SourceHtmlError) as cm:
+                self._render(tmp, "src/page.vue", {})
+            self.assertIn("ignore_style", str(cm.exception))
+            html, ctx = self._render(tmp, "src/page.vue", {"ignore_style": True})
+            self.assertIn("企业服务", html)
+            self.assertEqual(ctx.extra_css, [])
+
+
+class TestSourceHtmlEvidence(unittest.TestCase):
+    def _page(self, **kw):
+        page = {"name": "h5-orders", "platform": "h5", "title": "订单列表", "state": "data",
+                "capture_kind": "page_mock", "selected": True, "viewport": [390, 844],
+                "caption": "页面复刻（静态）：订单列表",
+                "sources": [{"file": "src/views/list.vue", "lines": "1-17"}],
+                "sample_texts": ["示例订单A"],
+                "blocks": [{"type": "source_html", "file": "src/views/list.vue", "lines": "1-17",
+                            "data": {"loading": False, "rows": [{"id": 1, "name": "示例订单A", "active": True}]}}]}
+        page.update(kw)
+        return page
+
+    def _build(self, root, page):
+        sources = page_replica.load_sources(str(root), page["sources"], page["name"])
+        return page_replica.build_page_html(page, sources, root=str(root))
+
+    def test_source_html_data_value_must_be_in_sample_texts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "src/views/list.vue", VUE_LIST_SRC)
+            page = self._page(sample_texts=[])
+            with self.assertRaises(page_replica.ReplicaError) as cm:
+                self._build(root, page)
+            self.assertIn("示例订单A", str(cm.exception))
+            self.assertIn("sample_texts", str(cm.exception))
+
+    def test_source_html_fills_sample_texts_used_and_render_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "src/views/list.vue", VUE_LIST_SRC)
+            html, info = self._build(root, self._page())
+            self.assertEqual(info["render_mode"], "source_html")
+            self.assertEqual(info["sample_texts_used"], ["示例订单A"])
+            self.assertEqual(info["source_parts"][0]["file"], "src/views/list.vue")
+            self.assertIn("示例订单A", html)
+            self.assertIn(page_replica.LABEL_TEXT, html)
+            self.assertEqual(page_replica.browser_shot.audit_offline_html(html), [])
+
+    def test_source_html_file_must_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "src/views/list.vue", VUE_LIST_SRC)
+            page = self._page(blocks=[{"type": "source_html", "file": "src/views/nope.vue", "data": {}}])
+            with self.assertRaises(page_replica.ReplicaError) as cm:
+                self._build(root, page)
+            self.assertIn("源码文件不存在", str(cm.exception))
+
+    @unittest.skipUnless(HAS_CHROME, "本机没有可用 Chrome/Chromium/Edge")
+    def test_render_cli_source_html_report_and_attach(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "code/src/views/list.vue", VUE_LIST_SRC)
+            page = self._page(cards=[1], root=None)
+            page.pop("root", None)
+            write(root / "topic/plan/pages.json", {"schema": page_replica.SCHEMA, "root": "../../code",
+                                                    "pages": [page]})
+            write(root / "topic/gen/cards.json", {"cards": [base_card()]})
+            out = root / "topic/gen/figs/pages"
+            rc, so, se = run_main(["render", "--plan", str(root / "topic/plan/pages.json"), "--out", str(out),
+                                   "--attach", str(root / "topic/gen/cards.json"),
+                                   "--image-prefix", "figs/pages/", "--no-contact-sheet"])
+            self.assertEqual(rc, 0, se)
+            rep = json.loads((out / "_report.json").read_text(encoding="utf-8"))
+            shot = rep["shots"][0]
+            self.assertEqual(shot["render_mode"], "source_html")
+            self.assertEqual(shot["capture_kind"], "page_mock")
+            self.assertEqual(shot["source_parts"][0]["file"], "src/views/list.vue")
+            self.assertIn("示例订单A", (out / "h5-orders.html").read_text(encoding="utf-8"))
+            card = json.loads((root / "topic/gen/cards.json").read_text(encoding="utf-8"))["cards"][0]
+            self.assertEqual(card["image_origin"], "page_mock")
+
 
 # --------------------------------------------------------------------------- 实拍口径与交付
 class TestLiveCaptionAndDelivery(unittest.TestCase):
@@ -722,6 +1032,37 @@ class TestLiveCaptionAndDelivery(unittest.TestCase):
             buf = io.StringIO()
             with redirect_stdout(buf), redirect_stderr(io.StringIO()):
                 delivery.main(argv)
+            out = json.loads(buf.getvalue())
+            self.assertIn("pending", out)
+
+    def test_delivery_rejects_empty_plan_when_code_map_has_frontend_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "ingest/chunks.json", {"chunks": [
+                dict(id="b", rel="b.md", text="订单列表包含订单号与状态。", heading=["b"], chars=500, loc={}, kind="text", images=[])]})
+            write(root / "plan/atoms/part-01.json", [{
+                "point_id": "order-list", "chunk_id": "b", "type": "qa", "category": "页面",
+                "front": "订单列表页包含哪两列？",
+                "back": "<ul><li>订单号</li><li>状态</li></ul>"}])
+            code = root / "code"
+            write(code / "web/src/views/order/index.vue", "<template><div>订单列表</div></template>")
+            write(root / "gen/code-map.json", {
+                "page_candidates": [{"platform": "web", "page_file": "web/src/views/order/index.vue", "score": 30}],
+                "frontend_pages": {"has_pages": True, "candidate_count": 1}})
+            write(root / "plan/pages.json", {"schema": page_replica.SCHEMA, "root": "..", "pages": [],
+                                             "reason": "本次只讲后端接口，无前端页面"})
+            argv = ["prepare", "--out", str(root), "--deck", "页面回归", "--category", "页面",
+                    "--code-root", str(code), "--allow-no-topic-image"]
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                with self.assertRaises(ValueError) as cm:
+                    delivery.main(argv)
+            msg = str(cm.exception)
+            self.assertIn("前端页面候选", msg)
+            self.assertIn("source_html", msg)
+            # 旧专题显式放宽才放行（继续走卡检）
+            buf = io.StringIO()
+            with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+                delivery.main(argv + ["--allow-missing-page-shots"])
             out = json.loads(buf.getvalue())
             self.assertIn("pending", out)
 

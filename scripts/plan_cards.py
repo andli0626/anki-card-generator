@@ -112,7 +112,7 @@ SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
 {{"atoms":[{{"point_id":"build-mem","chunk_id":"DOC-0001","type":"qa","category":"构建","front":"构建内存溢出先调哪个参数？","back":"<ul><li>先调 NODE_OPTIONS</li><li>不够再调 JAVA_OPTS</li></ul>"}}]}}
 ```
 - 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（默认本地非 AI 一条命令直出，见 SKILL.md），写单批 atoms 时不必为每张卡找图。单卡配图可用原文图或本地绘制（`diagram`/`render`，`image_origin=self`），或本机离线模型可用时 `render --provider ai-local`（`image_origin=ai_local`，0 公网积分）；**单卡禁止公网 AI 绘图**，公网 AI 仅允许显式 `topic --provider ai --ai-backend online` 生成每专题最多 1 张专题总结图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
-- 前端页面卡（代码解读）：讲具体页面时必须给页面图，不能只给结构图/流程图。页面在本机能真实运行 → `page_shots.py` 实拍（`image_origin=page_live`，图注必须以「页面实拍：」开头）；缺私服依赖/后端/设备宿主跑不起来 → `page_replica.py` 按源码证据做静态复刻（`image_origin=page_mock`，图注必须以「页面复刻（静态）：」开头，图注和正文都不得写成「实拍/真机截图/运行截图」）。页面清单在 `plan/pages.json`（先用 `page_replica.py plan --root <工程> --out plan/pages.json` 侦察），静态复刻必须填源码文件+行号，画面文案要能在源码里找到，示例数据只能走 `sample_texts` 并在报告单列。
+- 前端页面卡（代码解读）：讲具体页面时必须给页面图，不能只给结构图/流程图。页面在本机能真实运行 → `page_shots.py` 实拍（`image_origin=page_live`，图注必须以「页面实拍：」开头）；缺私服依赖/后端/设备宿主跑不起来 → `page_replica.py` 按源码证据做静态网页模拟（`image_origin=page_mock`，图注必须以「页面复刻（静态）：」开头，图注和正文都不得写成「实拍/真机截图/运行截图」）。页面清单在 `plan/pages.json`（先用 `page_replica.py plan --root <工程> --out plan/pages.json` 侦察，纯 HTML 业务页也是候选），画面写法可用声明式 `blocks`，也可用 `source_html` 块直接指向 `.vue`/`.wxml`/`.html`/`.jsx` 源码并给 `data`（字符串值须同时进 `sample_texts`）；静态模拟必须填源码文件+行号，画面文案要能在源码里找到，示例数据只能走 `sample_texts` 并在报告单列。前端工程 `code-map` 有页面候选时必须有非空清单（缺 `plan/pages.json` 报 `page_plan_missing`，空清单报 `page_plan_empty_despite_frontend`），只有确实无前端页面才写空清单加 `reason`。
 """
 
 PROFILE_RULES = {
@@ -731,7 +731,7 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
     # 解读层字段：原文/转述/我的判断分层、知识点类型、事实条目 id、图片来源。
     # 代码示例卡：code=真实片段、code_ref=file:start-end、code_notes=逐行注释、code_lang=语言。
     # 有才写——不带这些字段的旧 atoms 产出的 cards.json 与改动前逐字段一致。
-    for key in ("layer", "kpoint", "claim", "image_origin", "image_scope",
+    for key in ("layer", "kpoint", "claim", "image_origin", "image_scope", "image_slot", "image_fit",
                 "code", "code_lang", "code_ref", "code_notes", "guid", "point_id", "code_result"):
         val = a.get(key)
         if val or (key == "code_result" and val is not None):

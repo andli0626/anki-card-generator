@@ -80,6 +80,10 @@ class LocalAiCommandTests(unittest.TestCase):
         self.atoms = self.root / "plan" / "atoms" / "part-01.json"
         self.atoms.write_text(json.dumps({"atoms": [_atom()]}, ensure_ascii=False), encoding="utf-8")
 
+    def _poster_off(self):
+        """模拟本机无 Chrome/排字合成不可用（默认 auto 才会落到纯模型 / draw.io 旧路线）。"""
+        return mock.patch.object(ci.tp, "chrome_available", return_value=False)
+
     def _run(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -227,7 +231,8 @@ class LocalAiCommandTests(unittest.TestCase):
         _write_png(self.root / "figs/illustrations/topic-legacy-self.png")
         self.atoms.write_text(json.dumps({"atoms": rows}, ensure_ascii=False), encoding="utf-8")
 
-        with mock.patch.object(ci.local_ai, "probe", return_value=AVAIL), \
+        with self._poster_off(), \
+                mock.patch.object(ci.local_ai, "probe", return_value=AVAIL), \
                 mock.patch.object(ci.local_ai, "generate", side_effect=_fake_generate):
             out, _ = self._run("topic", "--atoms", str(self.atoms))
         res = json.loads(out)
@@ -253,7 +258,7 @@ class LocalAiCommandTests(unittest.TestCase):
                         "image_scope": "topic"})
         _write_png(self.root / "figs/illustrations/topic-legacy-self.png")
         self.atoms.write_text(json.dumps({"atoms": rows}, ensure_ascii=False), encoding="utf-8")
-        with mock.patch.object(ci.local_ai, "probe", return_value=UNAVAIL):
+        with self._poster_off(), mock.patch.object(ci.local_ai, "probe", return_value=UNAVAIL):
             out, _ = self._run("topic", "--atoms", str(self.atoms))
         keep = json.loads(out)
         self.assertEqual(keep["status"], "keep")
@@ -269,7 +274,8 @@ class LocalAiCommandTests(unittest.TestCase):
             captured["prompt"] = prompt
             return _fake_generate(prompt, out_path, seed=seed)
 
-        with mock.patch.object(ci.local_ai, "probe", return_value=AVAIL), \
+        with self._poster_off(), \
+                mock.patch.object(ci.local_ai, "probe", return_value=AVAIL), \
                 mock.patch.object(ci.local_ai, "generate", side_effect=fake_gen):
             out, _ = self._run("topic", "--atoms", str(self.atoms), "--seed", "88")
         res = json.loads(out)
@@ -288,7 +294,8 @@ class LocalAiCommandTests(unittest.TestCase):
         self.assertTrue(row["image_caption"].startswith("专题图："))
 
     def test_topic_default_auto_local_unavailable_falls_back_non_ai(self):
-        with mock.patch.object(ci.local_ai, "probe", return_value=UNAVAIL), \
+        with self._poster_off(), \
+                mock.patch.object(ci.local_ai, "probe", return_value=UNAVAIL), \
                 mock.patch.object(ci.local_ai, "generate") as gen:
             out, _ = self._run("topic", "--atoms", str(self.atoms))
         gen.assert_not_called()

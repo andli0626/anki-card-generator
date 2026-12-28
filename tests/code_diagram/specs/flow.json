@@ -1,0 +1,23 @@
+{
+  "title": "下单库存扣减逻辑",
+  "type": "flow",
+  "theme": "paper",
+  "rankdir": "TB",
+  "nodes": [
+    {"id": "s", "label": "开始", "shape": "start"},
+    {"id": "chk", "label": "库存足够？", "shape": "decision", "note": "查询可用库存"},
+    {"id": "lock", "label": "锁定库存", "shape": "process", "note": "Redis 预扣"},
+    {"id": "ret", "label": "返回缺货", "shape": "io", "note": "code=STOCK_LOW"},
+    {"id": "save", "label": "写订单记录", "shape": "process"},
+    {"id": "e", "label": "结束", "shape": "end"}
+  ],
+  "edges": [
+    {"from": "s", "to": "chk"},
+    {"from": "chk", "to": "lock", "label": "是"},
+    {"from": "chk", "to": "ret", "label": "否", "kind": "no"},
+    {"from": "lock", "to": "save"},
+    {"from": "save", "to": "e"},
+    {"from": "ret", "to": "e"}
+  ],
+  "footnote": "看判断分支与两个出口"
+}

@@ -1,0 +1,18 @@
+{
+  "title": "下单主流程",
+  "legend": false,
+  "nodes": [
+    {"id": "req", "label": "提交订单", "lane": "user", "col": 0, "type": "frontend"},
+    {"id": "auth", "label": "登录校验", "lane": "gateway", "col": 1, "type": "cloud"},
+    {"id": "lock", "label": "Redis 预占库存", "lane": "service", "col": 2, "type": "database"},
+    {"id": "save", "label": "落库订单", "lane": "service", "col": 3, "type": "backend"},
+    {"id": "pay", "label": "拉起支付", "lane": "pay", "col": 4, "type": "external"}
+  ],
+  "lane_labels": {"user": "用户", "gateway": "网关", "service": "订单服务", "pay": "支付"},
+  "edges": [
+    {"from": "req", "to": "auth", "label": "POST /order"},
+    {"from": "auth", "to": "lock", "label": "放行"},
+    {"from": "lock", "to": "save", "label": "扣减成功"},
+    {"from": "save", "to": "pay", "label": "返回单号"}
+  ]
+}

@@ -30,6 +30,21 @@ def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _frontend_candidates(args, root):
+    """从 --code-map 或 <gen>/code-map.json 取前端页面候选（没有就空列表）。"""
+    paths = []
+    if getattr(args, "code_map", None):
+        paths.append(Path(args.code_map))
+    paths += [root / "gen/code-map.json", root / "code-map.json"]
+    for p in paths:
+        try:
+            if p.is_file():
+                return check_cards.frontend_page_candidates(read(p))
+        except (ValueError, OSError):
+            continue
+    return []
+
+
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -203,6 +218,21 @@ def merge(args, root, stage, old, chunks):
     is_code = bool(getattr(args, "code_root", None) or getattr(args, "code_map", None))
     if plan_path.exists():
         argv.extend(["--pages-plan", str(plan_path), "--page-report", str(root / "gen/figs/pages")])
+        if is_code and not getattr(args, "allow_missing_page_shots", False):
+            cands = _frontend_candidates(args, root)
+            if cands:
+                try:
+                    plan_data = read(plan_path)
+                except ValueError as e:
+                    raise ValueError("plan/pages.json 不是合法 JSON：%s（%s）" % (plan_path, e))
+                selected = [p for p in (plan_data.get("pages") or [])
+                            if isinstance(p, dict) and p.get("selected")]
+                if not selected:
+                    raise ValueError(
+                        "code-map 扫描到 %d 个前端页面候选（如 %s），但 plan/pages.json 没有 selected 页面："
+                        "前端代码工程的笔记必须包含前端页面截图——选核心页面后能运行就 page_shots.py 实拍，"
+                        "跑不起来就用 page_replica.py 的 source_html 源码直出（或 blocks）静态模拟并挂卡"
+                        % (len(cands), check_cards._cand_examples(cands)))
     elif is_code:
         raise ValueError(
             "代码解读交付缺少 plan/pages.json：先跑 `page_replica.py plan --root <工程> --out plan/pages.json` 侦察页面，"
@@ -219,8 +249,8 @@ def merge(args, root, stage, old, chunks):
     if getattr(args, "allow_local_ai_fallback", False):
         argv.append("--allow-local-ai-fallback")
     old_cards = old.get("cards", [])
-    # 累计交付/重导：历史账本里已有专题总结图（AI 文生图/本机模型/本地非 AI 自绘）时，本批只新增其它卡不重报缺专题图
-    inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "ai_local", "self")
+    # 累计交付/重导：历史账本里已有专题总结图（排字合成 poster/本机模型/公网 AI/本地自绘）时，本批只新增其它卡不重报缺专题图
+    inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "ai_local", "self", "poster")
                           and c.get("image_scope") == "topic" for c in old_cards)
     if (getattr(args, "allow_no_topic_image", False) or getattr(args, "allow_no_self_image", False)
             or inherited_topic):
@@ -457,10 +487,12 @@ def review_brief_md(report, tasks, pending, changes, kp):
         origins = report.get("image_origins") or {}
         lai = report.get("local_ai_images") or {}
         lines.append("- 配图来源：ai %d（专题 %d / 普通卡 %d，配额 %d/专题），self %d，book %d，code %d，web %d；"
-                     "ai_local %d（专题 %d / 普通卡 %d，本机离线模型，0 公网积分）" % (
+                     "ai_local %d（专题 %d / 普通卡 %d，本机离线模型，0 公网积分）；"
+                     "poster %d（排字合成专题图，0 积分）" % (
             ai.get("total", 0), ai.get("topic", 0), ai.get("card", 0), ai.get("max_per_topic", 1),
             origins.get("self", 0), origins.get("book", 0), origins.get("code", 0), origins.get("web", 0),
-            lai.get("total", 0), lai.get("topic", 0), lai.get("card", 0)))
+            lai.get("total", 0), lai.get("topic", 0), lai.get("card", 0),
+            (report.get("typeset_images") or {}).get("total", 0)))
         lines.append("- 页面图：page_live 实拍 %d 张，page_mock 静态复刻 %d 张（静态复刻非真机/非运行截图，图注以「页面复刻（静态）：」开头）" % (
             origins.get("page_live", 0), origins.get("page_mock", 0)))
         ps = report.get("page_shots") or {}
@@ -586,11 +618,12 @@ def run(args, root, stage):
         "# %s\n\n第 %d 次累计交付，共 %d 张。新增 %d 张，更新 %d 张，保留 %d 张。\n\n"
         "本次待处理 %d 条，详情见 ../review/待处理.md。请只导入 cards.apkg，TSV 仅供查阅。\n\n"
         "本专题配图：AI %d/%d 张（公网 AI，仅专题总结图可用），本机离线模型 %d 张（ai_local，0 公网积分），"
-        "其余为原文图/本地非 AI 绘制（0 AI 积分）。\n"
+        "排字合成 %d 张（poster，专题总结图，0 积分），其余为原文图/本地非 AI 绘制（0 AI 积分）。\n"
         "页面图：page_live 实拍 %d 张，page_mock 静态复刻 %d 张（静态复刻按源码绘制，非真机/非运行截图）。\n" %
         (cfg["deck"], ledger["generation"], len(approved), len(changes["added"]), len(changes["updated"]),
          len(changes["retained"]), len(pending),
          ai.get("total", 0), ai.get("max_per_topic", 1), lai.get("total", 0),
+         (report.get("typeset_images") or {}).get("total", 0),
          porig.get("page_live", 0), porig.get("page_mock", 0)), encoding="utf-8")
     assets = {gen / path for c in cfg["cards"] for path in c.get("media_snapshot", {}).values()}
     for p in [*assets, gen / "cards.json", gen / "deck.json", *out.iterdir(), gen / "identity.json"]:
@@ -640,14 +673,14 @@ def main(argv=None):
     parser.add_argument("--allow-no-topic-image", "--allow-no-self-image",
                         dest="allow_no_topic_image", action="store_true",
                         help="旧专题兼容：允许没有专题总结图（默认每个专题至少需要一条带专题总结图的笔记："
-                             "本地非 AI 自绘 image_origin=self，AI 专题总结图 image_origin=ai / ai_local + "
+                             "排字合成 image_origin=poster（默认，0 积分）/ 本机离线模型 ai_local / 公网 AI / 自绘 self + "
                              "image_scope=topic）；--allow-no-self-image 为同义别名")
     parser.add_argument("--ai-policy", dest="ai_policy", choices=("topic-only", "off", "allow"), default=None,
                         help="透传 check_cards --ai-policy：默认取 config.json illustration.ai_policy（topic-only）")
     parser.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                         help="旧专题兼容：把历史单卡 AI 图/超配额 AI 图从硬错误降为告警（新专题不要加）")
     parser.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
-                        help="显式允许本机离线模型可用时仍用非 AI 专题图（默认不允许：本机可用就必须 ai_local）；"
+                        help="显式允许本机/排字合成为可用时仍保留旧 self 自绘专题图（默认不允许：本机 Chrome 可排字合成或本机模型可用就必须 poster/ai_local）；"
                              "仅在用户明确要求非 AI 绘制时开启")
     parser.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                         help="旧专题兼容：存在 plan/pages.json 但缺页面图/缺报告/图没被引用时降为告警；"

@@ -81,17 +81,21 @@ def sample_config():
         {
             "type": "code",
             "category": "代码解读",
-            "source": "src/styles/apply.rs §写入样式与重试（file:12-18）",
+            "source": "src/styles/apply.rs §写入样式与重试（file:12-17）",
             "front": "下面 Rust 代码中，写入样式失败后最多重试几次？",
             "code_lang": "Rust",
-            "code_ref": "apply.rs:12-18",
+            "code_ref": "apply.rs:12-17",
             "code": ("for attempt in 0..2 {\n"
                      "    match update_model_css(&p.name, &css).await {\n"
                      "        Ok(()) => break,\n"
                      "        Err(e) => last_err = e,\n"
                      "    }\n"
                      "}"),
-            "code_notes": [{"line": 16, "text": "共尝试 2 次（首次 + 1 次重试，重试前等待 250ms）。"}],
+            "code_notes": [
+                {"line": 13, "text": "每次尝试都会整段重写该模型的 CSS，而不是增量修改。"},
+                {"line": 16, "text": "失败时保留错误并进入下一轮：循环最多跑 2 次（首次 + 1 次重试）。"},
+            ],
+            "code_result": "第 1 次写入成功，直接 break；最坏情况共调用 update_model_css 2 次。",
             "back": "共尝试 <b>2</b> 次（首次 + 1 次重试，重试前等待 250ms）。",
         },
         {

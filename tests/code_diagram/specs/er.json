@@ -1,0 +1,32 @@
+{
+  "title": "订单域 ER 图",
+  "type": "er",
+  "theme": "paper",
+  "rankdir": "LR",
+  "entities": [
+    {"id": "order", "name": "t_order", "note": "订单主表", "attrs": [
+      {"name": "id", "type": "bigint", "key": "PK"},
+      {"name": "order_no", "type": "varchar(32)", "key": "UK"},
+      {"name": "user_id", "type": "bigint", "key": "FK"},
+      {"name": "status", "type": "tinyint"},
+      {"name": "amount", "type": "decimal(12,2)"}
+    ]},
+    {"id": "item", "name": "t_order_item", "note": "订单明细", "attrs": [
+      {"name": "id", "type": "bigint", "key": "PK"},
+      {"name": "order_id", "type": "bigint", "key": "FK"},
+      {"name": "sku_id", "type": "bigint"},
+      {"name": "qty", "type": "int"},
+      {"name": "price", "type": "decimal(10,2)"}
+    ]},
+    {"id": "user", "name": "t_user", "note": "用户表", "attrs": [
+      {"name": "id", "type": "bigint", "key": "PK"},
+      {"name": "nickname", "type": "varchar(64)"},
+      {"name": "phone", "type": "varchar(20)", "key": "UK"}
+    ]}
+  ],
+  "relations": [
+    {"from": "order", "to": "item", "label": "包含明细", "card": "1 : N"},
+    {"from": "user", "to": "order", "label": "下单", "card": "1 : N"}
+  ],
+  "footnote": "看主外键与一对多关系"
+}

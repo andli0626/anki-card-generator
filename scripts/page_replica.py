@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import browser_shot  # noqa: E402
+import page_source_html  # noqa: E402
 
 SCHEMA = "page_replica/v1"
 REPORT_SCHEMA = "page_report/v2"
@@ -286,6 +287,9 @@ body{width:__W__px;height:__TOTAL_H__px;overflow:hidden;font-family:-apple-syste
 .tb.on{color:#2f6bff;font-weight:600}
 .tb.on i{background:#2f6bff}
 .divider{flex:0 0 auto;height:8px;background:#f2f3f5}
+/* ---- 源码直出（source_html） ---- */
+.src-page{width:100%;min-height:100%;flex:1 1 auto;background:#fff}
+.src-img{display:inline-block;width:24px;height:24px;background:#e5e8ef;border-radius:4px;vertical-align:middle}
 """
 
 
@@ -294,6 +298,10 @@ class Ctx:
     def __init__(self, platform):
         self.platform = platform
         self.texts = []
+        self.extra_css = []
+        self.source_parts = []
+        self.root = None
+        self.viewport_w = 0
 
     def T(self, s, where=""):
         s = "" if s is None else str(s)
@@ -579,12 +587,24 @@ def r_html(b, ctx):
     return ("<style>%s</style>" % css if css else "") + frag
 
 
+def r_source_html(b, ctx):
+    """源码直出块：抽 .vue/.wxml/.html/.jsx 的模板+样式做离线静态网页模拟（见 page_source_html.py）。"""
+    if not ctx.root:
+        _fail("source_html 块需要工程根目录才能读取源码（必须通过 page_replica.py render --plan 调用）")
+    try:
+        return page_source_html.render_block(b, ctx, ctx.root, ctx.viewport_w, ctx.platform)
+    except page_source_html.SourceHtmlError as e:
+        raise ReplicaError(str(e))
+
+
 RENDERERS = {
     "navbar": r_navbar, "sidebar": r_sidebar, "tabs": r_tabs, "search": r_search, "filters": r_filters,
     "banner": r_banner, "section": r_section, "cards": r_cards, "list": r_list, "grid": r_grid,
     "form": r_form, "buttons": r_buttons, "text": r_text, "notice": r_notice, "profile": r_profile,
     "empty": r_empty, "tabbar": r_tabbar, "spacer": r_spacer, "divider": r_divider, "html": r_html,
+    "source_html": r_source_html,
 }
+SOURCE_WRAPPER_TYPES = {"source_html", "navbar", "sidebar", "tabbar", "spacer", "divider"}
 
 
 def render_block(b, ctx):
@@ -604,7 +624,7 @@ def page_viewport(page):
     return int(vp[0]), int(vp[1])
 
 
-def build_page_html(page, sources):
+def build_page_html(page, sources, root=None):
     """生成自包含 HTML。返回 (html_text, info)。可见文案在构建时收集并立刻做源码证据校验。"""
     name = page.get("name") or "?"
     platform = page.get("platform")
@@ -613,8 +633,10 @@ def build_page_html(page, sources):
     w, h = page_viewport(page)
     blocks = page.get("blocks") or []
     if not blocks:
-        _fail("[%s] blocks 为空：没有可复刻的界面结构（先按源码填写声明式页面块）" % name)
+        _fail("[%s] blocks 为空：没有可复刻的界面结构（先按源码填写声明式页面块，或放一个 source_html 块源码直出）" % name)
     ctx = Ctx(platform)
+    ctx.root = root
+    ctx.viewport_w = w
     side_w = 208
     if platform == "web":
         sidebar = next((b for b in blocks if isinstance(b, dict) and b.get("type") == "sidebar"), None)
@@ -654,8 +676,11 @@ def build_page_html(page, sources):
     cap_html = ('<div class="wx-cap"><span class="d"><i></i><i class="m"></i><i></i></span>'
                 '<span class="sep"></span><span class="o"></span></div>') if platform == "miniprogram" else ""
     total_h = LABEL_BAR_H + h
-    css = (BASE_CSS.replace("__W__", str(w)).replace("__H__", str(h)).replace("__TOTAL_H__", str(total_h))
-           .replace("__LABEL_H__", str(LABEL_BAR_H)).replace("__SIDE_W__", str(side_w)))
+    base_css = (BASE_CSS.replace("__W__", str(w)).replace("__H__", str(h)).replace("__TOTAL_H__", str(total_h))
+                .replace("__LABEL_H__", str(LABEL_BAR_H)).replace("__SIDE_W__", str(side_w)))
+    # 源码直出的项目 CSS 放在 BASE_CSS 之前：画架/外壳规则（body 尺寸、overflow）永远由 BASE_CSS 兜底
+    extra_css = "\n".join(x for x in ctx.extra_css if x)
+    css = (extra_css + "\n" + base_css) if extra_css else base_css
     html_text = (
         "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
         "<title>%s · 页面静态复刻</title><style>%s</style></head>\n<body>\n"
@@ -673,8 +698,16 @@ def build_page_html(page, sources):
     if missing:
         _fail("[%s] 这些渲染文案在声明的源码行区间里找不到，也没有写进 sample_texts：%s"
               % (name, "、".join("「%s」" % m for m in missing[:8])))
+    block_types = {b.get("type") for b in blocks if isinstance(b, dict)}
+    if "source_html" not in block_types:
+        render_mode = "blocks"
+    elif block_types <= SOURCE_WRAPPER_TYPES:
+        render_mode = "source_html"
+    else:
+        render_mode = "mixed"
     info = {"texts": [t for t, _ in ctx.texts], "sample_texts_used": used,
-            "viewport": [w, h], "total_size": [w, total_h]}
+            "viewport": [w, h], "total_size": [w, total_h],
+            "render_mode": render_mode, "source_parts": list(ctx.source_parts)}
     return html_text, info
 
 
@@ -850,7 +883,7 @@ def cmd_render(args):
         for p in selected:
             name = p["name"]
             sources = load_sources(root, p.get("sources"), name)
-            html_text, info = build_page_html(p, sources)
+            html_text, info = build_page_html(p, sources, root=root)
             html_file = staging / (name + ".html")
             png_file = staging / (name + ".png")
             html_file.write_text(html_text, encoding="utf-8")
@@ -877,6 +910,8 @@ def cmd_render(args):
                 "state": p.get("state") or "default", "route": p.get("route") or "",
                 "file": name + ".png", "html": name + ".html",
                 "caption": p["caption"], "capture_kind": "page_mock",
+                "render_mode": info.get("render_mode") or "blocks",
+                "source_parts": info.get("source_parts") or [],
                 "viewport": info["viewport"], "size": actual or list(exp),
                 "kb": round(png_file.stat().st_size / 1024.0, 1),
                 "png_sha256": browser_shot.file_sha256(str(png_file)),
@@ -921,11 +956,12 @@ def cmd_render(args):
         md.append("- 截图驱动：%s（网络阻断：%s）" % (report["driver"], report["network_blocked"]))
         md.append("- 浏览器：`%s`" % report["browser"])
         md.append("- 生成：%s\n" % report["generated_at"])
-        md.append("| 图 | 平台 | 状态 | 视口 | 尺寸 | 体积 | 图注 | 挂卡 |")
-        md.append("|---|---|---|---|---|---|---|---|")
+        md.append("| 图 | 平台 | 状态 | 方式 | 视口 | 尺寸 | 体积 | 图注 | 挂卡 |")
+        md.append("|---|---|---|---|---|---|---|---|---|")
         for s in shots:
-            md.append("| %s | %s | %s | %sx%s | %sx%s | %sKB | %s | %s |" % (
-                s["name"], s["platform"], s["state"], s["viewport"][0], s["viewport"][1],
+            md.append("| %s | %s | %s | %s | %sx%s | %sx%s | %sKB | %s | %s |" % (
+                s["name"], s["platform"], s["state"], s.get("render_mode") or "blocks",
+                s["viewport"][0], s["viewport"][1],
                 s["size"][0], s["size"][1], s["kb"], s["caption"].replace("|", "\\|"),
                 ",".join(str(c) for c in s["cards"]) or "—"))
         md.append("\n## 源码证据与哈希\n")
@@ -1041,8 +1077,9 @@ def cmd_plan(args):
         "schema": SCHEMA, "project": root.name,
         "root": os.path.relpath(str(root), str(out.parent)),
         "generated_at": time.strftime("%Y-%m-%d %H:%M"),
-        "note": ("由 page_replica.py plan 从代码扫描生成。selected=true 的页面要人工补齐 blocks/sample_texts/cards 并核对 sources 行号；"
-                 "页面能在本机真实运行就改用 page_shots.py 实拍（capture_kind=page_live），确实无前端页面就保留空 pages 并写 reason。"),
+        "note": ("由 page_replica.py plan 从代码扫描生成。selected=true 的页面优先用 source_html 块（file=页面源码，data=示例数据）"
+                 "做源码直出静态模拟；交互复杂/模板无法静态化时再补声明式 blocks，并核对 sources 行号；"
+                 "页面能在本机真实运行就改用 page_shots.py 实拍（capture_kind=page_live）；确实无前端页面才写空 pages 并写 reason。"),
         "candidates_scanned": len(cands),
         "candidates_by_platform": result.get("counts") or {},
         "pages": pages,

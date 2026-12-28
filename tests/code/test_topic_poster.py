@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""anki-card-generator 专题总结图「排字合成」（image_origin=poster）回归测试。
+
+覆盖：
+  - topic_poster.overview_to_spec：板块→卡片（板块名 + 关键词）、图标不重复、单板块兜底、>7 板块截断、深色主题
+  - topic_poster.build_html：标题/板块/关键词/胶囊原样出现在 HTML，带溢出检测脚本
+  - topic 默认 auto：本机 Chrome 可用 → 排字合成 poster（0 积分、不探测/不调用本机模型，即使本机模型可用）；
+    写回 atoms（image_origin=poster / image_scope=topic / 图注「专题图：」不带自绘）、spec.json、manifest；
+    check_cards 通过且 typeset_images=1；二次运行 keep；旧 self 专题图自动升级；--theme dark 生效
+  - --provider poster 无 Chrome → 退出 1（poster_unavailable）；spoiler 文案撞答案被拒；ai_policy=off 时 --bg ai 回退 css
+  - 单卡 render --provider ai-local 提示词限字（≤3 个 ≤4 字短词 + 本机模型文字限制）
+  - check_cards：poster 单卡告警、poster 图注标「自绘」告警
+  - Chrome 可用时真渲染一张（CI 无 Chrome 自动跳过）
+
+运行：
+  python3 -m unittest discover -s tests -p "test_*.py"
+"""
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SKILL = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(SKILL, "scripts"))
+
+import card_illustration as ci  # noqa: E402
+import check_cards  # noqa: E402
+import topic_poster as tp  # noqa: E402
+
+AVAIL = {"available": True, "reasons": [], "generator": "qwen-image-2.1-turbo", "model": "turbo_int8"}
+
+
+def _write_png(path, size=(1200, 900)):
+    from PIL import Image
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, (232, 238, 244)).save(str(path), "PNG")
+
+
+def _atom(**over):
+    a = {"point_id": "p1", "chunk_id": "DOC-0001", "type": "qa", "category": "业务语义",
+         "concept": "Ontology", "front": "什么是业务语义？", "back": "<ul><li>对象与关系</li></ul>"}
+    a.update(over)
+    return a
+
+
+def _card(kid, **kw):
+    c = {"kid": kid, "point_id": "p" + kid[-1], "type": "qa", "category": "分类",
+         "source": "a.md §1", "generated_at": "2026-12-28 10:00",
+         "front": "问题%s？" % kid, "back": "<ul><li>一</li><li>二</li></ul>"}
+    c.update(kw)
+    return c
+
+
+def _overview():
+    return {"title": "企业级 AI Agent 四块协同架构", "subtitle": "共 4 张 · 问答 3、填空 1",
+            "sections": [{"label": "业务语义", "items": ["Ontology", "对象与关系"]},
+                         {"label": "知识工程", "items": ["LLM Wiki", "RAG 互补"]},
+                         {"label": "可靠执行", "items": ["Agent Harness", "长任务机制"]},
+                         {"label": "现场交付", "items": ["FDE", "经验回流"]}]}
+
+
+class PosterSpecTests(unittest.TestCase):
+    def test_overview_to_spec_maps_sections_to_cards_and_distinct_icons(self):
+        spec = tp.overview_to_spec(_overview(), 1200, 900)
+        self.assertEqual(spec["template"], "ga-chengdu")
+        self.assertEqual(spec["size"], [1200, 900])
+        self.assertEqual(spec["theme"], "light")
+        self.assertEqual(spec["title"], "企业级 AI Agent 四块协同架构")
+        self.assertEqual(spec["subtitle"], tp.ANKI_SUBTITLE)
+        self.assertEqual(spec["pills"], tp.ANKI_PILLS)
+        cards = spec["cards"]
+        self.assertEqual([c["title"] for c in cards], ["业务语义", "知识工程", "可靠执行", "现场交付"])
+        self.assertEqual(cards[0]["desc"], "Ontology · 对象与关系")
+        self.assertEqual(cards[1]["desc"], "LLM Wiki · RAG 互补")
+        icons = [c["icon"] for c in cards]
+        self.assertEqual(len(set(icons)), len(icons), icons)
+        for ic in icons:
+            self.assertIn(ic, tp.ICONS)
+
+    def test_single_section_expands_items_and_dark_theme(self):
+        ov = {"title": "单一板块兜底", "sections": [{"label": "核心", "items": ["要点一", "要点二", "要点三"]}]}
+        spec = tp.overview_to_spec(ov, 1200, 900, theme="dark")
+        self.assertEqual(spec["theme"], "dark")
+        self.assertEqual([c["title"] for c in spec["cards"]], ["要点一", "要点二", "要点三"])
+        self.assertEqual(spec["cards"][0]["desc"], "核心")
+        self.assertEqual(spec["subtitle"], tp.ANKI_SUBTITLE)
+
+    def test_no_sections_falls_back_to_title_only(self):
+        spec = tp.overview_to_spec({"title": "空大纲专题", "sections": []}, 1200, 900)
+        self.assertEqual(len(spec["cards"]), 1)
+        self.assertEqual(spec["cards"][0]["title"], "空大纲专题")
+        self.assertEqual(spec["subtitle"], "")
+        self.assertEqual(spec["pills"], [])
+
+    def test_caps_at_seven_cards(self):
+        ov = {"title": "很多板块", "sections": [{"label": "板块%d" % i, "items": ["词%d" % i]} for i in range(9)]}
+        spec = tp.overview_to_spec(ov, 1200, 900)
+        self.assertEqual(len(spec["cards"]), 7)
+
+    def test_build_html_renders_exact_text_and_fit_script(self):
+        spec = tp.overview_to_spec(_overview(), 1200, 900)
+        doc = tp.build_html(spec, {"kind": "css"})
+        self.assertIn("企业级 AI Agent 四块协同架构", doc)
+        self.assertIn("业务语义", doc)
+        self.assertIn("Ontology · 对象与关系", doc)
+        self.assertIn("一图看懂", doc)
+        self.assertIn("data-overflow", doc)
+        self.assertIn("data-fit-done", doc)
+        self.assertNotIn("@@", doc.replace("var LINKS", ""))
+
+    def test_icon_hints_pick_semantic_icons(self):
+        cards = [{"title": "安全防护", "desc": "权限隔离 · 加密存储"},
+                 {"title": "数据模型", "desc": "实体 · 字段"},
+                 {"title": "部署上线", "desc": "发布 · 版本"}]
+        icons = tp.guess_icons(cards)
+        self.assertEqual(icons[0], "shield")
+        self.assertEqual(icons[1], "db")
+        self.assertEqual(icons[2], "rocket")
+
+
+class TopicPosterCommandTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "out"
+        (self.root / "plan" / "atoms").mkdir(parents=True)
+        (self.root / "plan" / "part-01.json").write_text(
+            json.dumps({"part": "01", "topic": "企业级 AI Agent 四块协同架构"}, ensure_ascii=False),
+            encoding="utf-8")
+        self.atoms = self.root / "plan" / "atoms" / "part-01.json"
+        self.atoms.write_text(json.dumps({"atoms": [
+            _atom(point_id="p1", front="题一？", back="答案一"),
+            _atom(point_id="p2", category="知识工程", concept="LLM Wiki", front="题二？", back="答案二"),
+            _atom(point_id="p3", category="可靠执行", concept="Harness", front="题三？", back="答案三"),
+            _atom(point_id="p4", category="现场交付", concept="FDE", front="题四？", back="答案四"),
+        ]}, ensure_ascii=False), encoding="utf-8")
+        self.outline = self.root / "plan" / "topic-outline.json"
+        self.outline.write_text(json.dumps({
+            "title": "企业级 AI Agent 四块协同架构",
+            "sections": [{"label": "业务语义", "items": ["Ontology", "对象与关系"]},
+                         {"label": "知识工程", "items": ["LLM Wiki", "RAG 互补"]},
+                         {"label": "可靠执行", "items": ["Agent Harness", "长任务机制"]},
+                         {"label": "现场交付", "items": ["FDE", "经验回流"]}],
+        }, ensure_ascii=False), encoding="utf-8")
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            ci.main(list(argv))
+        return out.getvalue(), err.getvalue()
+
+    def _fake_poster(self, captured=None):
+        def _render(overview, out_png, width=1200, height=900, theme="light", bg="css",
+                    bg_seed=None, bg_timeout=None, log_fn=None, pills=None):
+            if captured is not None:
+                captured.update(overview=overview, width=width, height=height, theme=theme, bg=bg)
+            _write_png(out_png, (width, height))
+            html_path = os.path.splitext(out_png)[0] + ".html"
+            Path(html_path).write_text("<html>poster</html>", encoding="utf-8")
+            return {"ok": True, "provider": "topic-poster", "template": "ga-chengdu", "theme": theme,
+                    "png": out_png, "html": html_path, "png_px": [width * 2, height * 2], "render_s": 0.8,
+                    "background": "css-vector", "overflow": [], "warnings": []}
+        return _render
+
+    def test_topic_default_auto_prefers_poster_even_when_local_ai_available(self):
+        captured = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)), \
+                mock.patch.object(ci.local_ai, "probe") as probe, \
+                mock.patch.object(ci.local_ai, "generate") as gen:
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--outline", str(self.outline))
+        probe.assert_not_called()
+        gen.assert_not_called()
+        res = json.loads(out)
+        self.assertEqual(res["status"], "rendered")
+        self.assertEqual(res["provider"], "topic-poster")
+        self.assertEqual(res["origin"], "poster")
+        self.assertEqual(res["scope"], "topic")
+        self.assertEqual(res["template"], "ga-chengdu")
+        self.assertEqual(res["theme"], "light")
+        self.assertEqual(res["background"], "css-vector")
+        self.assertEqual(res["ai_backend"], "none")
+        self.assertFalse(res["ai_used"])
+        self.assertEqual(res["ai_quota"], "0/1")
+        self.assertTrue(res["caption"].startswith("专题图："))
+        self.assertNotIn("自绘", res["caption"])
+        self.assertEqual(res["topic"], "企业级 AI Agent 四块协同架构")
+        self.assertEqual(captured["bg"], "css")
+        self.assertEqual(captured["theme"], "light")
+        self.assertEqual([s["label"] for s in captured["overview"]["sections"]],
+                         ["业务语义", "知识工程", "可靠执行", "现场交付"])
+        self.assertIn("poster-preview", res["provider"].replace("-", "-") + "-preview")
+
+        row = json.loads(self.atoms.read_text(encoding="utf-8"))["atoms"][0]
+        self.assertEqual(row["image_origin"], "poster")
+        self.assertEqual(row["image_scope"], "topic")
+        self.assertTrue(row["image_caption"].startswith("专题图："))
+        self.assertNotIn("自绘", row["image_caption"])
+        self.assertEqual(row["image"], res["image_ref"])
+
+        spec = json.loads(Path(res["spec"]).read_text(encoding="utf-8"))
+        self.assertEqual(spec["style"], "cankao")
+        self.assertEqual(spec["style_source"], "typeset")
+        self.assertEqual(spec["poster"]["template"], "ga-chengdu")
+        self.assertEqual(spec["poster"]["theme"], "light")
+        self.assertEqual(spec["items"][0]["origin"], "poster")
+        self.assertEqual(spec["overview"]["sections"][0]["label"], "业务语义")
+        manifest = json.loads(Path(res["manifest"]).read_text(encoding="utf-8"))
+        m = manifest["images"][-1]
+        self.assertEqual(m["provider"], "topic-poster")
+        self.assertEqual(m["origin"], "poster")
+        self.assertEqual(m["template"], "ga-chengdu")
+        self.assertEqual(m["theme"], "light")
+
+        # 卡检：poster 专题图合格，且即使本机模型可用也不要求 ai_local
+        cfile = self.root / "gen" / "cards.json"
+        cfile.parent.mkdir(parents=True, exist_ok=True)
+        cfile.write_text(json.dumps({
+            "deck": "企业级 AI Agent 四块协同架构", "generated_at": "2026-12-28 10:00",
+            "model": {"fields": ["正面", "背面"]}, "cloze_model": {"fields": ["Text", "Extra"]},
+            "cards": [_card("K-0001", point_id=row["point_id"], image=row["image"],
+                            image_caption=row["image_caption"], image_origin=row["image_origin"],
+                            image_scope=row["image_scope"])],
+        }, ensure_ascii=False), encoding="utf-8")
+        with mock.patch.object(ci.local_ai, "probe", return_value=AVAIL):
+            checked = check_cards.check(["--cards", str(cfile)])
+        self.assertTrue(checked["ok"], checked["problems"])
+        self.assertEqual(checked["typeset_images"], {"total": 1, "topic": 1})
+        self.assertEqual(checked["image"]["topic"], 1)
+        self.assertEqual(checked["ai_images"]["total"], 0)
+
+        # 二次运行默认保留（keep），不重画
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster") as render2:
+            out2, _ = self._run("topic", "--atoms", str(self.atoms), "--outline", str(self.outline))
+        render2.assert_not_called()
+        keep = json.loads(out2)
+        self.assertEqual(keep["status"], "keep")
+        self.assertEqual(keep["origin"], "poster")
+        self.assertEqual(keep["provider"], "poster")
+
+    def test_topic_poster_upgrades_legacy_self_and_honors_dark_theme(self):
+        rows = [_atom(point_id="p1", front="题一？", back="答案一"),
+                _atom(point_id="p2", front="题二？", back="答案二")]
+        rows[0].update({"image": "figs/illustrations/topic-legacy-self.png",
+                        "image_caption": "专题图：旧自绘图（自绘）", "image_origin": "self",
+                        "image_scope": "topic"})
+        _write_png(self.root / "figs/illustrations/topic-legacy-self.png")
+        self.atoms.write_text(json.dumps({"atoms": rows}, ensure_ascii=False), encoding="utf-8")
+        captured = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)), \
+                mock.patch.object(ci.local_ai, "probe", return_value=AVAIL):
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--theme", "dark",
+                               "--outline", str(self.outline))
+        res = json.loads(out)
+        self.assertEqual(res["provider"], "topic-poster")
+        self.assertEqual(res["origin"], "poster")
+        self.assertEqual(res["theme"], "dark")
+        self.assertEqual(res["style"], "cankao:dark")
+        self.assertEqual(res["upgrade_from"], "self")
+        self.assertEqual(res["anchor"]["point_id"], "p1")
+        self.assertEqual(res["existing_image"], "figs/illustrations/topic-legacy-self.png")
+        self.assertEqual(captured["theme"], "dark")
+        after = {a["point_id"]: a for a in json.loads(self.atoms.read_text(encoding="utf-8"))["atoms"]}
+        self.assertEqual(after["p1"]["image_origin"], "poster")
+        self.assertNotIn("自绘", after["p1"]["image_caption"])
+        self.assertFalse(after["p2"].get("image"))
+
+    def test_provider_poster_without_chrome_exits_1(self):
+        with mock.patch.object(ci.tp, "chrome_available", return_value=False):
+            with self.assertRaises(SystemExit) as cm:
+                self._run("topic", "--atoms", str(self.atoms), "--provider", "poster")
+        self.assertEqual(cm.exception.code, 1)
+
+    def _spoiler_atoms(self):
+        path = self.root / "plan" / "atoms" / "spoiler.json"
+        path.write_text(json.dumps({"atoms": [_atom(
+            point_id="p1", front="题一？", back="<ul><li>对象关系图谱</li></ul>")]},
+            ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_poster_spoiler_guard_filters_answer_fragment_from_outline(self):
+        # 大纲关键词撞上背面答案（≥4 字片段）→ 自动过滤，不出现在排字文本里
+        atoms = self._spoiler_atoms()
+        outline2 = self.root / "bad-outline.json"
+        outline2.write_text(json.dumps({
+            "title": "撞答案专题",
+            "sections": [{"label": "板块甲", "items": ["对象关系图谱"]}, {"label": "板块乙", "items": ["其他"]}],
+        }, ensure_ascii=False), encoding="utf-8")
+        captured = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)):
+            out, _ = self._run("topic", "--atoms", str(atoms), "--outline", str(outline2))
+        res = json.loads(out)
+        self.assertEqual(res["origin"], "poster")
+        sec = {x["label"]: x["items"] for x in captured["overview"]["sections"]}
+        self.assertEqual(sec.get("板块甲"), [])
+        self.assertEqual(sec.get("板块乙"), ["其他"])
+        self.assertNotIn("对象关系图谱", json.dumps(captured["overview"], ensure_ascii=False))
+        self.assertNotIn("对象关系图谱", json.dumps(res, ensure_ascii=False))
+
+    def test_poster_spoiler_guard_rejects_when_overview_still_contains_answer(self):
+        # 兜底：若总览文字仍含答案片段（过滤失效/标题撞答案），直接拒绝并退出 1，不渲染
+        atoms = self._spoiler_atoms()
+        outline2 = self.root / "bad-outline.json"
+        outline2.write_text(json.dumps({"title": "撞答案专题", "sections": [
+            {"label": "板块甲", "items": ["对象关系图谱"]}, {"label": "板块乙", "items": ["其他"]}]},
+            ensure_ascii=False), encoding="utf-8")
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci, "build_topic_overview", return_value={
+                    "title": "撞答案专题", "subtitle": "",
+                    "sections": [{"label": "板块甲", "items": ["对象关系图谱"]}]}), \
+                mock.patch.object(ci.tp, "render_topic_poster") as render:
+            err = io.StringIO()
+            with self.assertRaises(SystemExit) as cm, redirect_stderr(err):
+                ci.main(["topic", "--atoms", str(atoms), "--outline", str(outline2)])
+        render.assert_not_called()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("illustration_spoiler_risk", err.getvalue())
+
+    def test_poster_bg_ai_falls_back_to_css_when_ai_policy_off(self):
+        captured = {}
+        policy = {"ai_policy": "off", "ai_max_per_topic": 1, "topic_provider": "auto", "card_provider": "local"}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)), \
+                mock.patch.object(ci.cf, "illustration_policy", return_value=policy):
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--provider", "poster", "--bg", "ai")
+        res = json.loads(out)
+        self.assertEqual(res["origin"], "poster")
+        self.assertEqual(captured["bg"], "css")
+        self.assertTrue(any("ai_policy=off" in w for w in res["warnings"]))
+
+    def test_poster_bg_ai_passes_ai_mode_when_allowed(self):
+        captured = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)), \
+                mock.patch.object(ci.cf, "illustration_policy", return_value={
+                    "ai_policy": "topic-only", "ai_max_per_topic": 1,
+                    "topic_provider": "auto", "card_provider": "local"}):
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--bg", "ai")
+        res = json.loads(out)
+        self.assertEqual(res["provider"], "topic-poster")
+        self.assertEqual(captured["bg"], "ai")
+
+    def test_attach_accepts_poster_topic_spec(self):
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster()):
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--outline", str(self.outline))
+        res = json.loads(out)
+        # 清掉写回的字段，再用 attach --spec 按 spec 写回 poster 专题图
+        data = json.loads(self.atoms.read_text(encoding="utf-8"))
+        for k in ("image", "image_caption", "image_origin", "image_scope"):
+            data["atoms"][0].pop(k, None)
+        self.atoms.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        out2, _ = self._run("attach", "--atoms", str(self.atoms), "--spec", res["spec"])
+        att = json.loads(out2)
+        self.assertEqual(att["attached"], 1)
+        row = json.loads(self.atoms.read_text(encoding="utf-8"))["atoms"][0]
+        self.assertEqual(row["image_origin"], "poster")
+        self.assertEqual(row["image_scope"], "topic")
+        self.assertTrue(row["image_caption"].startswith("专题图："))
+        self.assertNotIn("自绘", row["image_caption"])
+
+
+class SingleCardLocalAiTextLimitTests(unittest.TestCase):
+    def test_build_styled_card_prompt_clamps_text_for_local_model(self):
+        view = {"title": "Agent Harness 的可靠执行机制", "type": "qa", "category": "可靠执行",
+                "type_label": "问答", "question": "为什么需要 Harness？"}
+        branches = [{"tag": "板块1", "value": "任务编排与状态持久化"}, {"tag": "板块2", "value": "失败恢复与重试"},
+                    {"tag": "板块3", "value": "长任务监控"}, {"tag": "板块4", "value": "审计追踪"},
+                    {"tag": "板块5", "value": "权限隔离"}]
+        st = ci.load_style("cankao")
+        prompt = ci.build_styled_card_prompt(view, branches, 1200, 900, st)
+        self.assertIn("【本机模型文字限制】", prompt)
+        self.assertIn("「任务编排」", prompt)
+        self.assertNotIn("「权限隔离」", prompt)
+        self.assertLessEqual(prompt.count("」「"), 2)  # 最多 3 个短词
+        self.assertIn("不要额外的灰色小字说明", prompt)
+
+
+class PosterCheckCardsTests(unittest.TestCase):
+    def _check(self, card):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        _write_png(root / "figs" / "illustrations" / "t.png")
+        c = _card("K-0001", image="figs/illustrations/t.png", **card)
+        cfile = root / "cards.json"
+        cfile.write_text(json.dumps({"deck": "测试", "cards": [c]}, ensure_ascii=False), encoding="utf-8")
+        return check_cards.check(["--cards", str(cfile)])
+
+    def test_poster_topic_passes(self):
+        res = self._check({"image_caption": "专题图：测试——一图看懂本专题的板块与核心概念",
+                           "image_origin": "poster", "image_scope": "topic"})
+        self.assertTrue(res["ok"], res["problems"])
+        self.assertEqual(res["typeset_images"], {"total": 1, "topic": 1})
+        self.assertEqual([w["code"] for w in res["warnings"] if w["code"].startswith(("topic_", "image_origin"))], [])
+
+    def test_poster_topic_with_selfdrawn_caption_warns(self):
+        res = self._check({"image_caption": "专题图：测试（自绘）——一图看懂本专题的板块与核心概念",
+                           "image_origin": "poster", "image_scope": "topic"})
+        codes = [w["code"] for w in res["warnings"]]
+        self.assertIn("topic_image_origin_mismatch", codes)
+
+    def test_poster_single_card_warns(self):
+        res = self._check({"image_caption": "自绘：主题图「测试」", "image_origin": "poster",
+                           "image_scope": "card"})
+        codes = [w["code"] for w in res["warnings"]]
+        self.assertIn("image_origin_mismatch", codes)
+
+
+@unittest.skipUnless(tp.chrome_available(), "本机无 Chrome/Chromium，跳过真实排字渲染")
+class RealChromeRenderTests(unittest.TestCase):
+    def test_real_render_produces_png_with_expected_text(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name) / "topic.png"
+        res = tp.render_topic_poster(_overview(), str(out), width=1200, height=900)
+        self.assertTrue(res["ok"], res["warnings"])
+        self.assertEqual(res["overflow"], [])
+        self.assertEqual(res["png_px"], [2400, 1800])
+        self.assertTrue(out.is_file() and out.stat().st_size > 20000)
+        html_text = Path(res["html"]).read_text(encoding="utf-8")
+        self.assertIn("企业级 AI Agent 四块协同架构", html_text)
+        self.assertIn("业务语义", html_text)
+        self.assertIn("Ontology · 对象与关系", html_text)
+        self.assertLess(res["render_s"], 60)
+
+    def test_real_render_with_ai_bg_calls_local_backend_only_for_background(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name) / "topic_ai.png"
+
+        def fake_gen(prompt, out_path, width=1216, height=688, seed=None, timeout=None,
+                     model=None, keep_server=False, log=None, retries=1):
+            self.assertIn("不要出现任何文字", prompt)
+            _write_png(out_path, (1200, 900))
+            return {"status": "success", "seed": seed if seed is not None else 7,
+                    "elapsed_s": 1.0, "width": 1200, "height": 900}
+
+        import local_image_backend as local_ai
+        with mock.patch.object(local_ai, "generate", side_effect=fake_gen):
+            res = tp.render_topic_poster(_overview(), str(out), width=1200, height=900, bg="ai")
+        self.assertTrue(res["ok"], res["warnings"])
+        self.assertTrue(res["background"].startswith("_bg/bg_"))
+        self.assertIn("class=\"bgimg\"", Path(res["html"]).read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,7 +22,7 @@
 | 图片显示成破图但 `media.count` 正常 | 两个源文件同名被覆盖，或引用名与包内名不一致 | 脚本已用「哈希前缀-原名」防重名；手改过 `front/back` 就别再手写文件名，重跑脚本 |
 | 图片点不动 / 放不大 | ① 模型模板里没有放大脚本（旧包导入的模型）② 字段里手写了 `<img>` 且被 CSS 裁掉 | 用 `build_apkg.py` 重出包并重导（同 deck+front 只更新字段）；脚本在 `qfmt/afmt` 末尾注入点击放大逻辑，点图全屏、再点/按 Esc 还原 |
 | 想画工程目录/模块/包结构图，手画太乱 | 没有绘图能力 | 用 `scripts/tree_diagram.py --from-dir <根> --depth 2` 自动扫描；要把关键文件写进图里用 `--spec tree.json`；画完 `--attach cards.json --cards 3,7` 直接挂卡 |
-| 想画架构图/UML 类图/时序图/流程图/ER/状态机 | 目录树与概念图画不了正式代码结构 | 用 `scripts/code_diagram.py --spec`（type=architecture/class/sequence/flow/er/state），从 `tests/code_diagram/specs/` 改写；`code-map.json` 的 `symbols/relations` 给类图候选；字段见 `references/code-diagrams.md` |
+| 想画架构图/设计图/流程图/时序图/ER/类图/状态机 | 目录树与概念图画不了正式代码结构 | 用 `scripts/code_figure.py render --type ... --spec ... --out ...`：按 dialect 路由 drawio（设计图 `groups`+`nodes`+`edges`，可编辑 `.drawio`+校验；`--from python <pkg>` 建源码依赖图）/ archify（泳道图，`legend:false` 关英文图例）/ graphviz（`code_diagram.py` 六类 spec，从 `tests/code_diagram/specs/` 改写）；先 `code_figure.py doctor --json`；样例在 `tests/code-figure/specs/`；路由表与坑见 `references/code-diagrams.md` |
 | 组合/聚合箭头方向画反 | 菱形要在「整体」端 | `code_diagram` 类图把整体写在 `from`、部分写在 `to`；`inherit/implements` 三角指向父/接口 |
 | 时序图消息错位、note 斜穿生命线 | actors id 与 messages 对不上 / note 未同行 | `from/to` 必须是 `actors[].id`（脚本会报错）；note 用 `after` 指消息序号，脚本自动水平挂到该行 |
 | 状态图终态不显示文字 | `kind=end` 的 `label` 留空 | 填 `label` 自动用「◉+粗边框」画法；要纯终止符才留空 |

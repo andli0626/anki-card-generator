@@ -476,10 +476,57 @@ def parse_sql(text, relp, entities):
                          "line": line_of(text, m.start())})
 
 
+def _html_page_like(root, rp):
+    """判断一个 .html/.htm 是不是业务页面候选。返回 (title, related, bonus) 或 None。
+
+    排除：生成式文档站目录、打包产物（/assets/<hash>.js）、只有挂载壳的模板页
+    （public/index.html 这种正文为空的 <div id="app"></div>）、纯文本页面。
+    """
+    segs = rp.lower().split("/")[:-1]
+    if any(s in HTML_CAND_SKIP_SEGS for s in segs):
+        return None
+    path = os.path.join(root, rp)
+    try:
+        if os.path.getsize(path) > HTML_CAND_MAX_BYTES:
+            return None
+        with open(path, "rb") as fh:
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    if not text.strip() or HTML_BUNDLE_RE.search(text):
+        return None
+    body = text
+    m = re.search(r"<body\b[^>]*>(.*?)</body\s*>", text, re.S | re.I)
+    if m:
+        body = m.group(1)
+    visible = re.sub(r"(?is)<(script|style|noscript|template)\b.*?</\1\s*>|<!--.*?-->", " ", body)
+    visible = re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", visible)).strip()
+    if len(visible) < 15:
+        return None
+    tagset = {t.lower() for t in re.findall(r"<\s*([a-zA-Z][\w-]*)\b", body)}
+    controls = len(tagset & HTML_CONTROL_TAGS)
+    struct = len(tagset & HTML_STRUCT_TAGS)
+    base = os.path.splitext(os.path.basename(rp))[0].lower()
+    is_index = base in ("index", "home", "main", "welcome")
+    if not is_index and controls < 1 and struct < 2:
+        return None
+    tm = re.search(r"(?is)<title\b[^>]*>(.*?)</title\s*>", text)
+    title = re.sub(r"\s+", " ", tm.group(1)).strip() if tm else ""
+    related = []
+    for href in HTML_ASSET_RE.findall(text):
+        if "://" in href or href.startswith("//"):
+            continue
+        cand = os.path.normpath(os.path.join(os.path.dirname(rp), href)).replace(os.sep, "/")
+        if not cand.startswith("../") and os.path.isfile(os.path.join(root, cand)):
+            related.append(cand)
+    bonus = (12 if is_index else 0) + min(controls, 3) * 3 + min(struct, 3) * 2
+    return title, related[:3], bonus
+
+
 def scan_pages(root, exclude=None, only=None):
     """多端页面候选侦察（page_replica.py plan 的数据来源，只读）。
 
-    覆盖五端：Web/H5（Vue/React 页面）、微信小程序（WXML + app.json 路由）、
+    覆盖五端：Web/H5（Vue/React 页面 + 纯 HTML 业务页）、微信小程序（WXML + app.json 路由）、
     Android（res/layout/*.xml + 引用它的 Activity/Fragment + strings.xml）、
     iOS（XIB/Storyboard + 所属 ViewController；以及可识别的 SwiftUI View）。
     第三方库/示例/测试/构建产物目录不参与候选；结果只是启发式候选，需人工核对后再写进 pages.json。
@@ -488,7 +535,7 @@ def scan_pages(root, exclude=None, only=None):
     root = os.path.abspath(root)
     only_tops = {x.strip("/").split("/")[0] for x in (only or []) if x and x.strip()}
     vue_pages, react_pages, wxmls, layouts, xibs, boards, swift_files = [], [], [], [], [], [], []
-    java_like, appjsons, strings_xml, objc_files = [], [], [], []
+    java_like, appjsons, strings_xml, objc_files, htmls = [], [], [], [], []
     for rp, fn in _page_walk(root, exclude):
         if only_tops and rp.split("/")[0] not in only_tops:
             continue
@@ -500,6 +547,8 @@ def scan_pages(root, exclude=None, only=None):
             vue_pages.append(rp)
         elif ext in (".jsx", ".tsx") and _react_page_like(rp):
             react_pages.append(rp)
+        elif ext in HTML_EXTS:
+            htmls.append(rp)
         elif ext == ".xib":
             xibs.append(rp)
         elif ext == ".storyboard":
@@ -571,6 +620,14 @@ def scan_pages(root, exclude=None, only=None):
         add(platform, rp, "react" if rp.endswith((".jsx", ".tsx")) else "vue",
             title=_vue_title(rp), route=route)
 
+    for rp in htmls:
+        info = _html_page_like(root, rp)
+        if not info:
+            continue
+        title, related, bonus = info
+        add("web", rp, "html", related=related, title=title or os.path.splitext(os.path.basename(rp))[0],
+            route=rp, score=bonus)
+
     for rp in wxmls:
         if any(seg.lower() in ("components", "component", "custom-tab-bar", "template", "templates")
                for seg in rp.split("/")[:-1]):
@@ -625,6 +682,15 @@ PAGE_TOP_SKIP = {"example", "examples", "Example", "Examples", "sample", "sample
 PAGE_SKIP_SEG_RE = re.compile(r"(^|/)(third[-_]?party|external|vendor/bundle)(/|$)", re.I)
 VUE_IMPORT_ROUTE_RE = re.compile(
     r"path\s*:\s*[\"']([^\"']+)[\"'][^{}]*?component\s*:\s*\(?\)?\s*=>\s*import\(\s*[\"']([^\"']+)[\"']")
+# ---- 纯 HTML/静态前端页面候选（jQuery / layui / 原生多页站点，无 .vue 可扫）----
+HTML_CAND_SKIP_SEGS = {"docs", "doc", "documentation", "site", "coverage", "reports", "manual", "wiki"}
+HTML_CAND_MAX_BYTES = 300 * 1024
+# Vite/webpack 打包产物（dist 已被 SKIP_DIRS 排除，这里兜底散落的 bundles）
+HTML_BUNDLE_RE = re.compile(
+    r"""<script[^>]+type=["']module["'][^>]+src=["'][^"']*/assets/[^"']+-[A-Za-z0-9_-]{6,}\.js""", re.I)
+HTML_CONTROL_TAGS = {"button", "input", "select", "textarea", "form", "table"}
+HTML_STRUCT_TAGS = {"nav", "header", "aside", "main", "section", "footer", "ul", "ol"}
+HTML_ASSET_RE = re.compile(r"""<(?:link[^>]+href|script[^>]+src)=["']([^"'#?]+\.(?:css|js))["']""", re.I)
 
 
 def _page_walk(root, exclude=None):
@@ -1264,6 +1330,9 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
         "deck_plan": suggestion,
         "page_candidates": page_scan["candidates"][:200],
         "page_candidate_counts": page_scan["counts"],
+        "frontend_pages": {"has_pages": bool(page_scan["candidates"]),
+                           "candidate_count": len(page_scan["candidates"]),
+                           "by_platform": page_scan["counts"]},
         "heuristic": True,
         "note": "正则/约定式扫描结果，接口路径、表名、继承实现关系需结合源码复核；未做编译级解析。",
     }

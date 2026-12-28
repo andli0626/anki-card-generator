@@ -1,0 +1,24 @@
+{
+  "title": "订单模块设计图",
+  "subtitle": "Controller → Service → Mapper → MySQL",
+  "groups": [
+    {"id": "access", "label": "接入层"},
+    {"id": "biz", "label": "业务层"},
+    {"id": "data", "label": "数据层"}
+  ],
+  "nodes": [
+    {"id": "h5", "label": "H5 页面", "group": "access", "kind": "frontend", "source": "web/src/order/list.js:12"},
+    {"id": "api", "label": "API 网关", "group": "access", "kind": "gateway"},
+    {"id": "ctrl", "label": "OrderController", "group": "access", "kind": "controller", "note": "接口入口层"},
+    {"id": "svc", "label": "OrderService", "group": "biz", "kind": "service", "note": "下单/取消/查询"},
+    {"id": "mapper", "label": "OrderMapper", "group": "data", "kind": "service", "source": "dao/OrderMapper.java:20"},
+    {"id": "db", "label": "MySQL", "group": "data", "kind": "database"}
+  ],
+  "edges": [
+    {"from": "h5", "to": "api", "label": "HTTPS"},
+    {"from": "api", "to": "ctrl", "label": "路由"},
+    {"from": "ctrl", "to": "svc", "label": "调用"},
+    {"from": "svc", "to": "mapper", "label": "持久化"},
+    {"from": "mapper", "to": "db", "label": "读写", "kind": "data"}
+  ]
+}

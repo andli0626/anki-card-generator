@@ -73,8 +73,13 @@ class TestPaperCssCompat(unittest.TestCase):
     def test_restyle_paper_sha_matches_source_css(self):
         import hashlib
         import anki_restyle
-        css = card_render.load_style("paper")[0]
+        # PAPER_SHA 只针对 AnkiHub 同步的 styles/paper/style.css 本体；
+        # load_style 额外追加了 _align.css 与 _code.css 叠加层，不能直接拿拼接结果算哈希。
+        raw = Path(card_render.__file__).resolve().parent.parent / "styles" / "paper" / "style.css"
+        css = raw.read_text(encoding="utf-8")
         self.assertEqual(anki_restyle.PAPER_SHA, hashlib.sha1(css.encode("utf-8")).hexdigest()[:8])
+        loaded = card_render.load_style("paper")[0]
+        self.assertIn(card_format.CODE_CSS_BANNER, loaded)
 
 
 # C 方案补丁只在临时副本应用；回归并入已有受版本控制的测试。

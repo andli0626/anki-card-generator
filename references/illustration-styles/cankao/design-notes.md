@@ -1,6 +1,8 @@
 # 参考风格 · 业务图文卡 · 图片风格说明
 
 > 整理日期：2026-12-28 · 来源：本机 Anki 笔记（只读快照）筛出的同系列参考图片，经统一脱敏整理为 14 张示例
+>
+> 落地说明（2026-12-28）：专题总结图默认由 `scripts/topic_poster.py` 按本风格**排字合成**（`ga-chengdu` 模板：CSS/SVG 画背景装饰与卡片/图标，真实文字由 HTML 排版 + 无头 Chrome 截图，逐字准确；支持 `--theme dark` 与 `--bg ai` 无文字底图）；本文件与 `style.json` 的提示词/示例仍用于显式 `--provider ai` 的纯模型路线与单卡 `render --provider ai-local`。
 
 ---
 
