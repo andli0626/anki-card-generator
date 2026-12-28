@@ -21,13 +21,15 @@ agent_created: true
 | 本地文档/文件夹纯拆点 | 直接走下述主流程 | 只有抓取网页/公众号链接才读 `track-documents.md` 的 A0 节，长图 OCR 读 A0.5 节（Grep `^### A0` 定位行号） |
 | 文章/公众号「解读」 | [文章解读](references/article-interpretation.md) | 仅解读而非纯拆点时读；`plan`/`prepare`/`publish` 全程带 `--profile article` |
 | 微信读书或书籍 | 已导出正文直接主流程；需选入口/截图/OCR/页码/书籍介绍才读 `track-weread.md` 对应小节（C0/C0.5/C0.6/C1–C3） | 需要全书/章节解读稿时再按需读 `weread-interpretation.md` 对应小节 |
-| 代码工程 | [代码解读](references/code-interpretation.md) · [代码截图](references/code-shots.md) | 文件较大，先 Grep `^## D` 定位，只读当前 D0–D4 所需小节；不再叠读 `track-projects.md`；代码呈现按需选文字代码块/代码截图/结构图，代码截图命令、清单与校验见 `code-shots.md` |
+| 代码工程 | [代码解读](references/code-interpretation.md) · [代码截图](references/code-shots.md) · [提示词库](references/code-prompts.md) · [质量清单](references/code-reading-checklist.md) · [语法卡](references/code-syntax-cards.md) | 文件较大，先 Grep `^## D` 定位，只读当前 D0–D4 所需小节；不再叠读 `track-projects.md`；解读内容默认覆盖**功能（含前端页面截图）/架构（架构图）/代码（代码卡/代码截图/详细解读）/语法（编码基础）/库表/接口/逻辑**七维，某维不适用必须写依据；代码呈现按需选文字代码块/代码截图/结构图 |
 | 技能工程 | [技能解读](references/skill-interpretation.md) | 扫描排除输出目录与第三方库，记录路径与行号 |
 | 续写、累计交付、迁移、样式验收 | [交付说明](references/delivery.md) | 普通续写不读 `repo-mode.md`；新专题 ID 直接跑 `id_alloc.py` |
 | 历史五字段代码精讲 | [旧格式](references/track-legacy.md) + `references/repo-mode.md` | 仅限原有五字段工程，独立维护 |
 | 涉密词缩写 / 笔记脱敏 | [涉密缩写规则](references/desensitization-abbreviations.md) | 仅用户明确要求脱敏时读；只改 `notes.flds`，项目与地名不改，非涉密内容不调整 |
 
 专题配图标准命令已内嵌在第 2 步，无需先读配图参考；仅排查配图校验或定制细节时查 [专题配图](references/topic-illustrations.md) 对应小节。不要把示例中的个人路径或示例 ID 用作新专题默认值。
+
+**代码工程解读最短链路（三命令）**：`code_scan.py --root <repo> --out "$OUT/gen"`（默认带工程画像：类型/子应用边界/路由/开关/凭据位置/语法候选）→ `code_pack.py --root <repo> --out "$OUT/plan/context-pack" --theme <主题>`（脱敏 Context Pack）→ `code_audit.py --out "$OUT" --code-root <repo> [--strict]`（七维覆盖 + 反幻觉 + 分类型验收；`delivery.py prepare/publish --code-root` 也会自动调用，可 `--no-code-audit` 关闭）。解读前先读 [质量清单](references/code-reading-checklist.md)，七维产出、语法卡与提示词分别见 [语法卡](references/code-syntax-cards.md) 与 [提示词库](references/code-prompts.md)。
 
 ## 1. 核对环境并规划
 

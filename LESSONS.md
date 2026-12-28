@@ -246,3 +246,10 @@
 - 根因：`page_replica.py`/`page_shots.py`/`code_shots.py` 写 `gen/cards.json` 用 `indent=1` 无结尾换行，而 `delivery.py` 规范是 `indent=2` + `\n`，字节级 `cards_hash` 对不上；`freeze` 只要 raw 路径在 `saved` 里就直接复用冻结资产，不比较原文件是否已变。
 - 规则：`--attach` 写回 cards.json 必须与 delivery 同格式；已交付专题重渲染同名图片后要能按新内容重新冻结并进入语义审核（原始文件缺失才沿用旧快照）。
 - 已固化为检查：`TestSourceHtmlFidelity.test_cards_writer_keeps_delivery_canonical_format`、`test_delivery_freeze_refreshes_changed_image_in_place`。
+
+## 2026-12-28 · 新专题首次 delivery 两处卡点：atoms 备份通配重名丢卡 / prepare 页面门禁与 --cards
+
+- 现象：① `card_illustration topic --atoms "$OUT"/plan/atoms/part-*.json` 写回后，re-merge 卡片数 63→62，专题图那卡消失，`check_cards` 报 `topic_illustration_required`；② 新专题先手工 `plan_cards.py merge` 产出 `gen/cards.json`，再跑 `delivery.py prepare` 报「已有 gen/cards.json，首次迁移须提供 --baseline-apkg」；③ 带 `--code-root/--code-map` 跑 `prepare` 时，即使加了 `--allow-missing-page-shots`，缺 `plan/pages.json` 仍被 `elif is_code: raise` 拦住。
+- 根因：① 备份文件命名 `part-01.json.before-illustration.json` 仍匹配 `part-*.json` 通配，与正式原子 `point_id` 重复，merge 去重静默丢一张且专题图卡丢失；② `delivery.baseline` 只把既有 `gen/cards.json` 当历史迁移身份输入；SKILL 第 57 行建议的 `--cards` 在 `delivery.py` argparse 中并未定义（文档与实现不一致）；③ `allow_missing_page_shots` 只作用于 `plan/pages.json` 已存在的分支，缺失分支未放行。
+- 规则：atoms 备份放 `plan/atoms-backup/`（不放 `plan/atoms/` 且不以 `.json` 结尾）；新专题首次交付前不要手工 merge 到 `gen/`，把 `gen/code-map.{json,md}` 放好、写好 `plan/pages.json`（架构图类专题可 `pages=[]` + `reason`），直接让 `delivery.py prepare` 合并 atoms；`prepare/publish` 同带 `--allow-missing-page-shots`。已在 `宁企通·工程架构图` 专题实测通过（63 卡、6 图、5 子牌组）。
+- 待固化：`delivery.py` 补 `--cards` 兼容参数或移除 SKILL 该指引；缺失 `plan/pages.json` 分支支持 `--allow-missing-page-shots` 降级；补对应回归测试。

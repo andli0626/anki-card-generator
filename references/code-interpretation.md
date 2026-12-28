@@ -17,11 +17,12 @@
 
 1. 确认模式：`business`（业务承接）/ `tech`（技术精讲）/ `inventory`（资产盘点）。用户没说就按 `business`。
 2. 确认范围：大仓只选 **3–6 个核心业务模块/链路**先做，其余在全景笔记里列「未覆盖/二期」。不要试图一次读完几百个文件。
-3. 确认产出位置：
+3. **先判工程类型与子应用边界（P1）**：用 `code_scan.py` 输出的 `project_profile`（类型、子应用边界、路由真实来源、构建矩阵、调试开关、凭据位置）确认本轮读哪类工程、哪个子应用/端/版本；混合 OA 多子应用、多端矩阵、工作空间套示例工程必须写 `00-scope.md` 边界表，不能跨子应用混读。未知类型返回 `unknown` 时先人工确认，不猜。
+4. 确认产出位置：
    - 被解读工程内：`<代码根>/anki/<主题>/`（默认，随仓库走）；
    - 或 anki 笔记仓库：`/Volumes/SanDis1TB/anki笔记/10-牌组/<分类>/<主题>-业务模块精讲/`
      （业务承接默认分类 `06-业务与解决方案`，技术/框架放 `02-公司框架与平台` 或 `05-全栈与后端`，工具盘点放 `04-AI与智能体`）。
-4. 用 `id_alloc.py` 分配 deck_id 段，避免复制旧 `deck.json` 撞 ID；模型 ID 全库共用，不要新造。
+5. 用 `id_alloc.py` 分配 deck_id 段，避免复制旧 `deck.json` 撞 ID；模型 ID 全库共用，不要新造。
 
 产物目录约定（`interpret_init.py` 自动建骨架）：
 
@@ -55,6 +56,16 @@ python3 "$SKILL_DIR/scripts/code_scan.py" \
 - 全仓 `suggest_multi_deck`（总量过大或多业务域时建议拆成多套牌组）。
 
 侦察只解决「地图与线索」。接口清单、表名、页面路径可直接引用；**业务含义、状态流转、为什么这么做必须读码/问人确认**，禁止把类名机翻成业务结论。
+
+**工程画像 `project_profile`（默认随 `code_scan` 生成，`--no-profile` 可跳过）**：同目录写出 `project_profile.json/.md`，并嵌入 `code-map.json`。字段：
+- `project_type` / `types[]`：7 类工程 + 单文件，依据 `file:line`；无法判定为 `unknown + needs_confirm`。
+- `subapps[]`：子应用/子工程边界（路径、框架/版本、构建、路由入口、备注：注释停用/未 include/同名多版本）。
+- `routes`：小程序 `app.json` 主包+分包、uni-app `pages.json` + `modules/*/router.js`、M7/OA 页面配置、多端矩阵。
+- `build_matrix` / `risk_flags` / `secrets[]`（只出 `{file,line,kind}`，绝不输出值）。
+- `languages` / `frameworks` / `syntax_candidates[]`：D11 语法卡选点。
+- `data_model` / `api_inventory` / `logic_hints` / `content_candidates`：七维内容线索（库表/存储、接口与封装引用、逻辑校验、候选清单）。
+
+七维内容产出标准与 D11 写法见 `references/code-reading-checklist.md`、`references/code-syntax-cards.md`；提示词模板见 `references/code-prompts.md`。读码前可用 `scripts/code_pack.py` 生成脱敏 Context Pack。
 
 **多端大仓（实测：宁企通工作区 17 万文件）注意三点**：
 - `--max-files`（默认 20000）触发截断后，`code-map.json` 标 `"truncated": true`，MD 顶部与 stderr 都会告警「结果不完整」，`only_missing` 列出 `--only` 里没扫到代码的路径；看到告警就**别引用模块表**，用 `--only` 裁子路径或调大 `--max-files` 重扫（40k 仍可能被 war 内 `src/main/webapp` 静态 JS 吃满）。
@@ -343,6 +354,22 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
 
 确实存在无法静态复刻的外观（相机/相册纹理、真实地图、第三方 WebView 内容）时，在 `使用说明.md` 的「已知限制」写明「N 张图为页面静态复刻（非真机），M 张为运行实拍」+ 原因，别让读者以为是漏拍。
 
+## D2.3 七维交付物清单（读完代码后的产出核对）
+
+轨道 D 的解读内容默认覆盖七个层面，不能静默缺失；某维不适用必须写「不适用 + 依据」：
+
+| 层面 | 必须产出 | 对应脚本/字段 |
+|---|---|---|
+| 功能 | 页面清单/角色入口/交互状态/核心链路 + **前端页面截图**（`page_live` 实拍优先，跑不起来 `page_mock` 静态复刻） | `code_scan` 页面候选、`plan/pages.json`、`page_shots.py`/`page_replica.py` |
+| 架构 | 架构图/目录图/流程/时序/状态机/ER 图（`image_origin=code`，看 PNG 与 `figure.json` warnings） | `code_figure.py`、`tree_diagram.py` |
+| 代码 | 8–12 张核心文字代码卡（≤18 行 + `code_notes` + `code_ref`）+ 按需 0–5 张代码截图（20–50 行上下文/多关注点） | `code_shots.py`、atoms `code_*` |
+| 语法 | 6–12 张语法卡：语言基础/框架机制/构建配置三类，每张绑定工程真实 `file:line` 与代码片段 | `references/code-syntax-cards.md`、atoms `dim:"syntax"`/`lang`/`syntax_concept` |
+| 库表 | 表/实体/字段/索引/关联/读写路径 + ER 图；无数据库写清本地/缓存存储键与结构 | `code_profile` 的 `data_model`、`code_figure.py --type erd` |
+| 接口 | 接口清单（方法/路径/入参/出参/鉴权/错误码）、请求封装与调用链、环境差异；无接口写「纯前端/内存数据」 | `code_profile` 的 `api_inventory`、时序/数据流图 |
+| 逻辑 | 核心流程/规则表/状态机/校验矩阵/权限/异常分支/风险点，每条带 `file:line` | `code_profile` 的 `logic_hints`、流程图/状态图、`code_audit.py` |
+
+atoms 推荐带 `dim`：`function | architecture | code | syntax | data | api | logic`（语法卡另带 `lang`、`syntax_concept`、可选 `syntax_category`）。质检统一跑 `python3 scripts/code_audit.py --out "$OUT" --code-root <repo> [--strict]`，输出 `review/code-audit.json/md`；`--strict` 会拦截缺维无说明、敏感值泄露、缺少边界声明与类型硬项缺失。
+
 ## D3 拆套与子牌组（建议 + 用户确认，不自动改结构）
 
 阈值（`code_scan` 给建议，最终在 `plan/deck-plan.md` 确认）：
@@ -384,6 +411,7 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
 - `front/back` 两字段问答，背面 2–4 条要点、≤420 字，标出处；生成时间由出包统一补。
 - `deck` 是完整牌组名（最高优先）；不填则用 `chapter` 匹配或全部归父牌组。
 - `source` 可直接写 `file:line`；`refs` 是结构化代码出处，供 `check_cards --code-root` 校验。
+- **七维与语法元数据**：推荐每条 atom 写 `dim`（`function/architecture/code/syntax/data/api/logic`）；语法卡另写 `dim:"syntax"`、`lang`、`syntax_concept`、可选 `syntax_category`（`language/framework/build`）；可选 `evidence_tag`、`confidence`。这些字段会原样进入 `cards.json` 供 `code_audit.py` 统计，不改变卡片模板与字段结构。
 - **配图字段是 `image` + `image_caption`**，`image` 写相对 `OUT/gen` / `OUT` 的路径或绝对路径。每次专题至少要有 1 条带 专题总结图的笔记（`image_scope=topic`、`image_origin=self` 本地自绘（默认）或 `ai`（显式 `--provider ai`，每专题最多 1 张）、图注「专题图：」开头，缺图报 `topic_illustration_required`）；其余配图按需且禁止单卡 AI，不强制每张卡都有图。给出配图就校验路径/来源/图注。需要补单卡图时用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制（`self`，图注「自绘：」，0 积分）；一图最多挂 3 张不同问法的卡，别让同一张图在相邻两卡重复出现。
 - **chunk 从哪来**：先把写好的解读笔记（`解读笔记/` 整个目录）喂给 `ingest_source.py` 生成 `chunks.json`，
   原子的 `chunk_id` 指向笔记块；`source/refs` 再指向真实代码。这样既满足 grounding，又保留代码溯源。
@@ -454,6 +482,8 @@ python3 "$SKILL_DIR/scripts/check_cards.py" \
 - `result.code.modules[]`：每模块实际溯源到的卡数，用于判断覆盖是否偏科。
 
 其余结构、去重、数字 grounding、子牌组碎片等检查与普通专题一致；有 error（退出码 1）先修。
+
+**代码解读专项质检**：在 `check_cards` 之后运行 `code_audit.py --out "$OUT" --code-root <repo> [--strict]`，读取七维覆盖（功能/架构/代码/语法/库表/接口/逻辑）、证据覆盖/抽样行号、反幻觉与分类型验收，输出 `review/code-audit.json/md`；`delivery.py prepare/publish` 带 `--code-root` 时也会自动调用并把摘要写入 `review/brief.md`，可用 `--no-code-audit` 关闭。
 
 ### D5.1 已出过包的牌组再补一章：用 append_chapter，不要重跑 merge
 
