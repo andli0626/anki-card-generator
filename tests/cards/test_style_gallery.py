@@ -70,6 +70,7 @@ class StyleGalleryReportTest(unittest.TestCase):
 
 class StyleGalleryLiveTest(unittest.TestCase):
     def _live(self, md5, **kw):
+        state = json.loads((SKILL / "scripts" / "style_sync_state.json").read_text(encoding="utf-8"))
         d = {
             "available": True,
             "assetId": "paper-sheet-v2",
@@ -80,8 +81,8 @@ class StyleGalleryLiveTest(unittest.TestCase):
             "effectiveSha1_8": "abcd1234",
             "effectiveChars": 10,
             "effectiveLines": 2,
-            "tweakCount": 3,
-            "tweakUpdatedAt": "2026-12-27 19:30:50",
+            "tweakCount": state.get("tweakParamCount") or 3,
+            "tweakUpdatedAt": state.get("tweakUpdatedAt") or "2026-12-27 19:30:50",
             "exporter": "/fake/style_export",
         }
         d.update(kw)

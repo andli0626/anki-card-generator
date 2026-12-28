@@ -82,7 +82,7 @@ PROMPT_RULES = """# 拆点任务（第 {part} 批）
 ```
 - 为每个知识点分配稳定 point_id，改写题干时保留；每条必须有 `chunk_id`（只能用下面列出的）、`category`、`type`；qa/judge/mcq/code 用 front/back，cloze 用 text/extra。
 - `concept` 可选：填了才会生成 Obsidian 概念页；`links` 里的目标必须真实存在或本次新建。
-- `image`：专题总结图每次必做，**默认本地非 AI 绘制**（0 积分）：全部批次 atoms 写完后跑一条命令 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`，即自动 draw.io 优先、Pillow 兜底出图并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）——…」；只有显式加 `--provider ai` 才用 AI 生成 1 张专题总结图（每专题配额 1 张，消耗 1 次积分：出 `topic-prompt.md` → AI 绘图 → `attach --spec`，`image_origin=ai`）。由 `check_cards.py` 的 `topic_illustration_required` 与 AI 配额规则把关。**AI 绘图禁止用于单卡配图**。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从「本批可用配图」挑原文图（写路径 + `image_caption` + `image_origin`）；需补单卡图时只用 0 积分本地绘制：结构图/流程图用 `card_illustration.py diagram`（archify），纸感主题图用 `render --provider drawio`，兜底 `render`（Pillow）。画面只表现主题，不写答案要点，避免正面剧透。
+- `image`：专题总结图每次必做，**默认本地非 AI 绘制**（0 积分）：全部批次 atoms 写完后跑一条命令 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`，即自动 draw.io 优先、Pillow 兜底出图并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）——…」；加 `--provider ai` 时**本机离线模型可用就直接调本机**（Qwen-Image-2.1 Turbo，内置 参考风格库，写回 `image_origin=ai_local`、0 公网积分），本机不可用才退回公网三步（出 `topic-prompt.md` → 公网 AI 绘图 → `attach --spec`，`image_origin=ai`，每专题配额 1 张）；用户明确要求公网 AI 时才加 `--ai-backend online`。由 `check_cards.py` 的 `topic_illustration_required` 与 AI 配额规则把关。**公网 AI 绘图禁止用于单卡配图**（本机模型可用时单卡也可用 `render --provider ai-local`，`image_origin=ai_local`、图注「AI图：」开头）。其余配图按需：只在图片能帮助解释主题（结构、流程、对比、空间关系、原文有解释力的图等）时配；简单定义、单条命令或数值卡可不配。优先从「本批可用配图」挑原文图（写路径 + `image_caption` + `image_origin`）；需补单卡图时可用本地非 AI 绘制：结构图/流程图用 `card_illustration.py diagram`（archify），纸感主题图用 `render --provider drawio`，兜底 `render`（Pillow），或本机离线模型 `render --provider ai-local`。画面只表现主题，不写答案要点，避免正面剧透。
 - 图注写「看这张图先看什么」；同一张原文图最多挂 3 张卡且问法不同。`check_cards.py` 默认按需校验：给出配图就查文件、来源和图注，并按 `--profile` 给比例建议告警；只有专题明确要求每张卡都有图时才加 `--require-all-images`。
 
 ## 原文（带 chunk_id、章节、行号）
@@ -111,7 +111,7 @@ SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
 ```json
 {{"atoms":[{{"point_id":"build-mem","chunk_id":"DOC-0001","type":"qa","category":"构建","front":"构建内存溢出先调哪个参数？","back":"<ul><li>先调 NODE_OPTIONS</li><li>不够再调 JAVA_OPTS</li></ul>"}}]}}
 ```
-- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（默认本地非 AI 一条命令直出，见 SKILL.md），写单批 atoms 时不必为每张卡找图。单卡配图只用原文图或本地绘制（`diagram`/`render`，`image_origin=self`），**单卡禁止 AI 绘图**；AI 仅允许显式 `topic --provider ai` 生成每专题最多 1 张专题总结图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
+- 专题总结图与按需配图在全部批次 atoms 写完后统一做一次（默认本地非 AI 一条命令直出，见 SKILL.md），写单批 atoms 时不必为每张卡找图。单卡配图可用原文图或本地绘制（`diagram`/`render`，`image_origin=self`），或本机离线模型可用时 `render --provider ai-local`（`image_origin=ai_local`，0 公网积分）；**单卡禁止公网 AI 绘图**，公网 AI 仅允许显式 `topic --provider ai --ai-backend online` 生成每专题最多 1 张专题总结图。原文图确能解释主题时可直接在 atom 写 `image` / `image_caption` / `image_origin`（`book` / `web` / `code`）；正面图与图注不得剧透答案，一图最多挂 3 张不同问法的卡。
 - 前端页面卡（代码解读）：讲具体页面时必须给页面图，不能只给结构图/流程图。页面在本机能真实运行 → `page_shots.py` 实拍（`image_origin=page_live`，图注必须以「页面实拍：」开头）；缺私服依赖/后端/设备宿主跑不起来 → `page_replica.py` 按源码证据做静态复刻（`image_origin=page_mock`，图注必须以「页面复刻（静态）：」开头，图注和正文都不得写成「实拍/真机截图/运行截图」）。页面清单在 `plan/pages.json`（先用 `page_replica.py plan --root <工程> --out plan/pages.json` 侦察），静态复刻必须填源码文件+行号，画面文案要能在源码里找到，示例数据只能走 `sample_texts` 并在报告单列。
 """
 
@@ -559,7 +559,7 @@ def cmd_split(args):
                     if c["id"] not in media_chunks[m]:
                         media_chunks[m].append(c["id"])
         if part_media and args.inline_rules:
-            md += ["## 本批可用配图（按需选用；不要求每卡有图，但专题必须 1 条 AI 专题总结图）", "",
+            md += ["## 本批可用配图（按需选用；不要求每卡有图，但专题必须 1 条专题总结图）", "",
                    "共 %d 张，全部来自本批原文；只挑真正解释主题的挂卡。" % len(part_media),
                    "格式：`路径` ｜ 像素 ｜ 体积 ｜ 出现在哪些块 ｜ 提示", ""]
             for m in part_media[:60]:

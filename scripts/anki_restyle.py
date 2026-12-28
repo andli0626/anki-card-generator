@@ -43,7 +43,7 @@ PAPER_CSS_PATH = os.path.join(SKILL, "styles", "paper", "style.css")
 MN_CSS_PATH = os.path.join(SKILL, "styles", "margin-note", "style.css")
 ZOOM_SCRIPT = card_render.ZOOM_SCRIPT
 PAPER_MARK = "/* paper-sheet"
-PAPER_SHA = "849831bc"  # paper-sheet · 全端阅读优化 v2 + AnkiHub 微调覆盖层（v1.21.0：aLineHeight=1.64）。
+PAPER_SHA = "f71238ec"  # paper-sheet · 全端阅读优化 v2 + AnkiHub 微调覆盖层（v1.23.1：aFontPx=18、aLineHeight=1.5、qCardBg=#e0edd4、qLineHeight=1.43）。
 CHROME = os.path.expanduser(
     "~/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/"
     "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
@@ -141,7 +141,7 @@ REWRITES = {
 
 
 
-# 接口与流程·GA成都·问答 / 填空（零笔记，旧版带 Category/Chapter 的模板）
+# 接口与流程·参考风格·问答 / 填空（零笔记，旧版带 Category/Chapter 的模板）
 REWRITES.update({
     ('<div><span class="cat">{{Category}}</span><span class="chaptag">{{Chapter}}</span></div><div class="front">{{Front}}</div>',
      '<div><span class="cat">{{Category}}</span><span class="chaptag">{{Chapter}}</span></div><div class="front">{{Front}}</div><hr id="answer"><div class="back">{{Back}}</div><div class="src">{{Source}}</div>'):
@@ -356,6 +356,20 @@ def cmd_apply(args):
         if sha8(cur_css) != x["css_sha"]:
             log["skipped"].append({"name": x["name"], "reason": "CSS 在盘点后已变化（%s ≠ %s）" % (sha8(cur_css), x["css_sha"])})
             continue
+        # 防回写守护（2026-12-28）：当前 CSS 若带 AnkiHub 样式微调覆盖层（客户端保存的默认样式），
+        # 本脚本不得用技能默认样式把它覆盖回旧参数；必须显式 --force 才放行。
+        proposed_css = mn_css() if x.get("style") == "margin-note" else paper_css()
+        if (
+            "AnkiHub 样式微调层" in cur_css
+            and sha8(cur_css) != sha8(proposed_css)
+            and not getattr(args, "force", False)
+        ):
+            log["skipped"].append({
+                "name": x["name"],
+                "reason": "当前 CSS 含 AnkiHub 样式微调层（sha %s），技能默认样式（sha %s）会覆盖客户端默认样式；如确需覆盖请加 --force"
+                          % (sha8(cur_css), sha8(proposed_css)),
+            })
+            continue
         item = {"name": x["name"], "id": x["id"], "notes": x["notes"], "action": x["action"]}
         try:
             # 先改模板再改 CSS：旧的填空模型背面是 {{FrontSide}} 不带 cloze，
@@ -514,6 +528,7 @@ def main():
     ap.add_argument("--db", default=default_db())
     ap.add_argument("--out", default=os.path.join(os.path.dirname(HERE), "..", "restyle-20261223"))
     ap.add_argument("--execute", action="store_true")
+    ap.add_argument("--force", action="store_true", help="允许覆盖带 AnkiHub 样式微调层的类型 CSS（默认跳过并报告）")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     if args.cmd == "inventory":

@@ -110,7 +110,7 @@ class IllustrationPromptTests(unittest.TestCase):
         ]
         profile = ci.topic_profile("高效学习专题", [{"record": c} for c in cards])
         self.assertEqual(profile["total"], 3)
-        prompt = ci.build_topic_prompt(profile, 1200, 900)
+        prompt = ci.build_topic_prompt(profile, 1200, 900, style="paper")
         self.assertIn("专题总结图", prompt)
         self.assertIn("高效学习专题", prompt)
         for word in ("学习方法", "缓存", "独立判断", "检索练习"):
@@ -294,7 +294,7 @@ class IllustrationCommandTests(unittest.TestCase):
                       image_origin="web"),
             make_cloze(concept="缓存周期"),
         ])
-        res = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题", "--provider", "ai"])
+        res = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题", "--provider", "ai", "--ai-backend", "online"])
         self.assertEqual(res["topic"], "高效学习专题")
         self.assertEqual(res["anchor"]["kid"], "K-0002")  # 默认选第一条尚无配图的笔记
         self.assertEqual(res["status"], "need")
@@ -315,7 +315,7 @@ class IllustrationCommandTests(unittest.TestCase):
 
         # --point-id 可指定载体卡（即使该卡已有配图，会提示替换）
         picked = self.run_ci(["topic", "--cards", str(self.cards_path),
-                              "--topic", "高效学习专题", "--point-id", "recall", "--provider", "ai",
+                              "--topic", "高效学习专题", "--point-id", "recall", "--provider", "ai", "--ai-backend", "online",
                               "--out-dir", str(self.tmp / "picked-illu")])
         self.assertEqual(picked["anchor"]["kid"], "K-0001")
         self.assertEqual(picked["anchor"]["selection"], "specified")
@@ -346,16 +346,17 @@ class IllustrationCommandTests(unittest.TestCase):
         self.assertEqual(checked["image"]["topic"], 1)
         self.assertTrue(checked["image"]["topic_required"])
 
-        # 全部卡都有图时：默认第一条（提示会替换其配图）；指定已带专题图的载体卡则 keep
-        all_have = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题", "--provider", "ai"])
-        self.assertEqual(all_have["anchor"]["selection"], "replace_first")
-        self.assertEqual(all_have["anchor"]["kid"], "K-0001")
-        self.assertEqual(all_have["anchor"]["replaces_image"], "figs/illustrations/web.png")
+        # 已有专题图时：默认沿用原载体卡并 keep（不另挑第一张替换其它配图）；--force 才重画回原位
+        all_have = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题", "--provider", "ai", "--ai-backend", "online"])
+        self.assertEqual(all_have["status"], "keep")
+        self.assertEqual(all_have["anchor"]["selection"], "existing_topic")
+        self.assertEqual(all_have["anchor"]["kid"], "K-0002")
+        self.assertEqual(all_have["anchor"]["replaces_image"], "")
         again = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题",
-                             "--point-id", "timeout", "--provider", "ai"])
+                             "--point-id", "timeout", "--provider", "ai", "--ai-backend", "online"])
         self.assertEqual(again["status"], "keep")
         forced = self.run_ci(["topic", "--cards", str(self.cards_path), "--topic", "高效学习专题",
-                              "--point-id", "timeout", "--force", "--provider", "ai"])
+                              "--point-id", "timeout", "--force", "--provider", "ai", "--ai-backend", "online"])
         self.assertEqual(forced["status"], "need")
 
     def test_topic_atoms_standard_layout_and_attach(self):
@@ -367,7 +368,7 @@ class IllustrationCommandTests(unittest.TestCase):
         atoms_path.write_text(json.dumps({"atoms": [
             make_card(category="学习方法"), make_cloze(category="缓存")]},
             ensure_ascii=False, indent=2), encoding="utf-8")
-        res = self.run_ci(["topic", "--atoms", str(atoms_path), "--provider", "ai"])
+        res = self.run_ci(["topic", "--atoms", str(atoms_path), "--provider", "ai", "--ai-backend", "online"])
         self.assertEqual(res["topic"], "缓存与学习")
         self.assertEqual(res["image_ref"], "figs/illustrations/" + Path(res["image_ref"]).name)
         self.assertEqual(res["anchor"]["kid"], "K-0001")

@@ -99,11 +99,20 @@ def main():
         ])
         cards_path = os.path.join(out, "gen", "cards.json")
 
-        # 每次生成 Anki 笔记必做：专题总结图。默认本地非 AI 一条命令直出（0 积分，draw.io 优先、Pillow 兜底）。
-        run_step("card_illustration topic", [
-            PY, os.path.join(SCRIPTS, "card_illustration.py"), "topic",
-            "--cards", cards_path, "--topic", "冒烟测试专题",
-        ])
+        # 每次生成 Anki 笔记必做：专题总结图。冒烟不依赖本机模型，显式禁用后验证降级非 AI
+        # （draw.io 优先、Pillow 兜底）；默认本机可用优先走 ai_local 由单元测试覆盖。
+        prev_disable = os.environ.get("ANKI_LOCAL_IMAGE_DISABLE")
+        os.environ["ANKI_LOCAL_IMAGE_DISABLE"] = "1"
+        try:
+            run_step("card_illustration topic", [
+                PY, os.path.join(SCRIPTS, "card_illustration.py"), "topic",
+                "--cards", cards_path, "--topic", "冒烟测试专题",
+            ])
+        finally:
+            if prev_disable is None:
+                os.environ.pop("ANKI_LOCAL_IMAGE_DISABLE", None)
+            else:
+                os.environ["ANKI_LOCAL_IMAGE_DISABLE"] = prev_disable
         with open(cards_path, encoding="utf-8") as f:
             topic_cards = json.load(f)["cards"]
         topic_marked = [c for c in topic_cards

@@ -29,7 +29,7 @@
 | 结构图/代码图里中文变成方框 | dot 默认字体无 CJK 字形 | `--font "PingFang SC"`（macOS）/ `"Noto Sans CJK SC"`（Linux）；或装 `fonts-noto-cjk` |
 | 结构图太宽/太高，手机看不清 | 节点过多或层深 + 横向布局 | 降 `--depth`、拆成 2–3 张（总览/内部/包结构）、或 `--rankdir TB`；节点 >25 一律拆 |
 | 一张结构图挂了 5 张卡 | 图册化，不是记忆卡 | 一图最多 3 卡且问法不同（分几组/这层放什么/改动落哪）；超了就把图拆细 |
-| 卡检报 `topic_illustration_required` | 每次专题至少 1 条笔记要带 专题总结图（`image_origin=ai` + `image_scope=topic` + 图注「专题图：」开头） | 跑 `card_illustration.py topic --atoms OUT/plan/atoms/part-*.json`（旧式独立 merge 用 `--cards OUT/gen/cards.json`）默认本地非 AI 一条命令直出并写回；旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名） |
+| 卡检报 `topic_illustration_required` | 每次专题至少 1 条笔记要带 专题总结图（`image_origin=ai` + `image_scope=topic` + 图注「专题图：」开头） | 跑 `card_illustration.py topic --atoms OUT/plan/atoms/part-*.json`（旧式独立 merge 用 `--cards OUT/gen/cards.json`）默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI 并写回；旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名） |
 | 卡检报配图比例过高／过低 | 默认按需配图时仍按 `--profile` 给建议区间告警 | 按 `image.ratio` 与建议区间（tech 15–45% / book 20–50% / article 20–45%）检查；只补真正需要图解的卡，不要为凑比例加图 |
 | 卡检报 `image_required` | 只有显式开启 `--require-all-images` 才报 | 专题确实要求每张卡都有图时再补齐，否则去掉 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容 |
 | 同内容出现两张 | 更换了 `front` 文案 | 稳定 guid 依赖 `front`，改写文案即视为新卡 |

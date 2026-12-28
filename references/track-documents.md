@@ -128,7 +128,7 @@ python3 $SKILL_DIR/scripts/article_init.py \
 
 **专题总结图（每次必做）+ 按需主题配图（其余不是每张卡都要图，详见 `references/topic-illustrations.md`）**：
 
-- 默认口径：每次专题必须生成 1 张 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）」开头；显式 `--provider ai` 才用 AI 生成 1 张/专题），`check_cards.py` 缺图报 `topic_illustration_required`；其余配图按需且单卡禁止 AI，不强制每张卡都有图，并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）。
+- 默认口径：每次专题必须生成 1 张 专题总结图（`card_illustration.py topic` 默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI 并写回 `image_origin=self`、`image_scope=topic`、图注「专题图：…（自绘）」开头；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题（缺省/auto 本机可用优先本机 ai_local）），`check_cards.py` 缺图报 `topic_illustration_required`；其余配图按需且单卡禁止 AI，不强制每张卡都有图，并按 `--profile` 给比例建议告警；只有专题明确要求每卡有图时才加 `--require-all-images`。旧专题兼容可加 `--allow-no-topic-image`（`--allow-no-self-image` 同义别名）。
 - 选图顺序：先挑 `part-XX.md`「本批可用配图」里的原文图（`image_origin: web/book/code`），再自绘结构图（`concept_diagram.py`），其余真正需要图解的卡用 `card_illustration.py --point-id` 补本地图：结构图 `diagram --type … --spec …`（archify）或 `render --provider drawio`（兜底 Pillow）本地自绘（`self`，图注「自绘：」，0 积分）；单卡 AI 绘图已停用（`spec` 报错，`attach --origin ai` 写回单卡会被拒绝）；简单事实卡可不配图。
 - 配图只说明主题，**正面不剧透**：问答/判断/选择/代码卡的图显示在正面，画面与图注不写背面答案、结论或判据；填空卡图在答案面，可强化答案。
 - atoms 写 `"image": "<路径>"` + `"image_caption": "看这张图先看什么"` + `"image_origin"`；图注别写「图片」「示意图」这类空话。字段内嵌 `<img>` 也算有图，但优先用结构化 `image` 字段。

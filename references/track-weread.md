@@ -165,7 +165,7 @@ python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.j
 - 全书一页：一句话主张、作者在反对什么、三条主线、论证骨架（前提/结论/最脆一环）、我的反驳；
 - 每章一篇：主线句、3–8 条关键命题、≤3 段原文摘录、图解、我的批注、本章判据表；
 - 六类解读知识点（主张 / 论证链 / 概念 / 案例 / 前提假设 / 边界反例）与问法见 `references/weread-interpretation.md`；
-- 每次专题必须有 1 张 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出并写回（`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才用 AI 生成 1 张/专题）、图注「专题图：」开头，旧专题兼容才加 `--allow-no-topic-image`）；其余按需，每章可至少 1 张图（书中裁图或自绘），但不要求每张卡都有图；单卡禁止 AI 绘图。
+- 每次专题必须有 1 张 专题总结图（`card_illustration.py topic` 默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI 并写回（`image_origin=self`、`image_scope=topic`；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题（缺省/auto 本机可用优先本机 ai_local））、图注「专题图：」开头，旧专题兼容才加 `--allow-no-topic-image`）；其余按需，每章可至少 1 张图（书中裁图或自绘），但不要求每张卡都有图；单卡禁止 AI 绘图。
 
 出卡时：
 

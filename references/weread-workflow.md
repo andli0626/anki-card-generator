@@ -225,7 +225,7 @@ python3 $SKILL_DIR/scripts/concept_diagram.py --spec "$OUT/figs/rag-flow.json" \
 
 **③ 按需补单卡本地主题图（不是每卡必配；单卡禁止 AI）**
 
-每次专题必须先生成 1 张 专题总结图（`scripts/card_illustration.py topic --atoms ...` 默认一条命令本地非 AI 直出并写回，`image_origin=self`、`image_scope=topic`；显式 `--provider ai` 才用 AI 生成 1 张/专题，消耗 1 次积分）；书中裁图与自绘结构图未覆盖、但确实需要图解的卡，按需用 `scripts/card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地补图（`references/topic-illustrations.md`，0 积分）；不是每张卡都要有图：
+每次专题必须先生成 1 张 专题总结图（`scripts/card_illustration.py topic --atoms ...` 默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI 并写回，`image_origin=self`、`image_scope=topic`；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题（缺省/auto 本机可用优先本机 ai_local），消耗 1 次积分）；书中裁图与自绘结构图未覆盖、但确实需要图解的卡，按需用 `scripts/card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地补图（`references/topic-illustrations.md`，0 积分）；不是每张卡都要有图：
 
 ```bash
 python3 $SKILL_DIR/scripts/card_illustration.py render --cards "$OUT/gen/cards.json" --point-id 5 --provider drawio

@@ -23,7 +23,7 @@ from difflib import SequenceMatcher
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 LAYERS = {"source", "read", "mine"}
-IMAGE_ORIGINS = {"book", "self", "code", "web", "ai", "page_live", "page_mock"}
+IMAGE_ORIGINS = {"book", "self", "code", "web", "ai", "ai_local", "page_live", "page_mock"}
 IMAGE_SCOPES = {"card", "topic"}
 # 页面配图两类来源（集中口径，别处一律引用这里）：
 #   page_live = 页面在本机真实运行后截的图（page_shots.py），图注必须以「页面实拍：」开头；
@@ -494,7 +494,7 @@ def check(argv=None, media_base=None):
     ap.add_argument("--allow-no-topic-image", "--allow-no-self-image",
                     dest="allow_no_topic_image", action="store_true",
                     help="旧专题兼容：允许没有专题总结图（默认每个专题至少需要一条带专题总结图的笔记："
-                         "image_scope=topic + image_origin=self(本地非 AI 绘制, 默认)或 ai(文生图) + "
+                         "image_scope=topic + image_origin=self(本地非 AI 绘制, 默认) / ai_local(本机离线模型) / ai(公网文生图) + "
                          "图注「专题图：」开头）；--allow-no-self-image 为同义别名")
     ap.add_argument("--profile", choices=["tech", "book", "article"], default="tech",
                     help="tech=技术/教材；book=书籍解读；article=文章解读（layer 必填、"
@@ -847,6 +847,15 @@ def check(argv=None, media_base=None):
                 if not str(c.get("image_caption") or "").startswith("自绘"):
                     warn("image_origin_mismatch", kid,
                          "自绘图图注要以「自绘：」开头，别让读者以为它来自原书")
+            elif origin == "ai_local":
+                cap_ai_local = str(c.get("image_caption") or "")
+                if c.get("image_scope") != "topic" and not cap_ai_local.startswith("AI图"):
+                    warn("image_origin_mismatch", kid,
+                         "本机离线模型出图（image_origin=ai_local）单卡图注要以「AI图：」开头，"
+                         "让读者知道这是 AI 绘图而不是原书插图或自绘")
+                elif c.get("image_scope") == "topic" and "自绘" in cap_ai_local:
+                    warn("topic_image_origin_mismatch", kid,
+                         "image_origin=ai_local 但图注标了「自绘」，来源标注冲突")
             elif origin == "book" and figure_names:
                 if os.path.basename(img or "") not in figure_names:
                     warn("image_not_in_figure_map", kid,
@@ -866,16 +875,17 @@ def check(argv=None, media_base=None):
                          % (img, web_media_root))
             elif not origin:
                 warn("image_origin_missing", kid,
-                         "配图建议标 image_origin（ai/self/book/code/web/page_live/page_mock），避免来源混淆")
+                         "配图建议标 image_origin（ai/ai_local/self/book/code/web/page_live/page_mock），避免来源混淆")
             scope = c.get("image_scope")
             if scope and scope not in IMAGE_SCOPES:
                 warn("image_scope_invalid", kid,
                      "image_scope=%s 不在 card/topic（普通配图可留空或写 card，专题总结图写 topic）" % scope)
             caption = str(c.get("image_caption") or "")
             if scope == "topic":
-                if origin not in ("ai", "self"):
+                if origin not in ("ai", "ai_local", "self"):
                     warn("topic_image_origin_mismatch", kid,
-                         "image_scope=topic 的专题总结图来源须为 ai（AI 绘制）或 self（本地非 AI 绘制），当前为 %s"
+                         "image_scope=topic 的专题总结图来源须为 ai（公网 AI 绘制）、"
+                         "ai_local（本机离线模型绘制）或 self（本地非 AI 绘制），当前为 %s"
                          % (origin or "空"))
                 if not caption.startswith("专题图"):
                     warn("topic_image_caption_mismatch", kid,
@@ -898,7 +908,8 @@ def check(argv=None, media_base=None):
                 bad("image_required", kid,
                     "本专题启用了 --require-all-images：每张 Anki 笔记至少需要一张主题配图："
                     "用原文图，或跑 `card_illustration.py render` / `diagram`（本地绘制，0 AI 积分）；"
-                    "单卡禁止 AI 绘图，AI 只允许每专题 1 张专题总结图；默认按需配图时不需要强制每张卡有图")
+                    "本机离线模型可用时单卡也可用 `render --provider ai-local`（image_origin=ai_local，0 公网积分）；"
+                    "公网 AI 绘图只允许每专题 1 张专题总结图；默认按需配图时不需要强制每张卡有图")
 
         if typ == "cloze":
             text = c.get("text") or ""
@@ -1109,15 +1120,15 @@ def check(argv=None, media_base=None):
                  "转述+我的判断只占 %.0f%%（<15%%），基本是原文摘抄" % (100.0 * own / max(1, len(cards))))
 
     # 配图统计：其余按需，但每次生成 Anki 笔记至少有一条带专题总结图
-    # （image_scope=topic + image_origin=ai(文生图) 或 self(本地非 AI 绘制) + 图注「专题图：」开头；
-    #  默认本地非 AI 直出，不强制消耗 AI 绘图积分）
+    # （image_scope=topic + image_origin=ai(公网文生图) / ai_local(本机离线模型) / self(本地非 AI 绘制)
+    #  + 图注「专题图：」开头；默认本地非 AI 直出，不强制消耗 AI 绘图积分）
     def _has_image(c):
         return bool(c.get("image")) or bool(IMG_TAG_RE.search(
             "\n".join(str(c.get(k) or "") for k in ("front", "back", "text", "extra"))))
     img_cards = sum(1 for c in cards if _has_image(c))
     self_cards = sum(1 for c in cards if _has_image(c) and c.get("image_origin") == "self")
     topic_cards = sum(1 for c in cards if _has_image(c)
-                      and c.get("image_origin") in ("ai", "self") and c.get("image_scope") == "topic"
+                      and c.get("image_origin") in ("ai", "ai_local", "self") and c.get("image_scope") == "topic"
                       and str(c.get("image_caption") or "").startswith("专题图"))
     ai_topic_cards = [c.get("id") for c in cards if _has_image(c)
                       and c.get("image_origin") == "ai" and c.get("image_scope") == "topic"]
@@ -1125,6 +1136,12 @@ def check(argv=None, media_base=None):
                      and c.get("image_origin") == "ai" and c.get("image_scope") != "topic"]
     ai_total = len(ai_topic_cards) + len(ai_card_cards)
     ai_exceeded = len(ai_topic_cards) > ai_max_per_topic
+    # 本机离线模型出图（image_origin=ai_local）：不计公网 AI 配额；仅 ai_policy=off 时一并禁用
+    local_ai_topic_cards = [c.get("id") for c in cards if _has_image(c)
+                            and c.get("image_origin") == "ai_local" and c.get("image_scope") == "topic"]
+    local_ai_card_cards = [c.get("id") for c in cards if _has_image(c)
+                           and c.get("image_origin") == "ai_local" and c.get("image_scope") != "topic"]
+    local_ai_total = len(local_ai_topic_cards) + len(local_ai_card_cards)
 
     def _ai_problem(code, card, msg):
         if args.allow_legacy_ai:
@@ -1135,28 +1152,30 @@ def check(argv=None, media_base=None):
     if ai_policy in ("topic-only", "off") and ai_card_cards:
         _ai_problem(
             "ai_image_non_topic", ",".join(str(x) for x in ai_card_cards if x)[:80] or "%d 张" % len(ai_card_cards),
-            "发现 %d 张单卡 AI 配图（image_origin=ai 且非 image_scope=topic）：AI 绘图只允许每专题 1 张专题总结图；"
-            "单卡配图请改用原文图、archify `diagram`、`render --provider drawio/Pillow`（0 积分）。"
+            "发现 %d 张单卡公网 AI 配图（image_origin=ai 且非 image_scope=topic）：公网 AI 绘图只允许每专题 1 张专题总结图；"
+            "单卡配图请改用原文图、archify `diagram`、`render --provider drawio/Pillow`（0 积分），"
+            "或本机离线模型可用时 `render --provider ai-local`（image_origin=ai_local，0 公网积分）。"
             "旧专题续写可显式加 --allow-legacy-ai" % len(ai_card_cards))
-    if ai_policy == "off" and ai_total:
+    if ai_policy == "off" and (ai_total or local_ai_total):
         _ai_problem(
-            "ai_image_disabled", "%d 张" % ai_total,
-            "当前 ai_policy=off 禁用 AI 绘图，但发现 %d 张 image_origin=ai 的配图：请改为本地/原文图；"
-            "旧专题兼容可显式加 --allow-legacy-ai" % ai_total)
+            "ai_image_disabled", "%d 张" % (ai_total + local_ai_total),
+            "当前 ai_policy=off 禁用 AI 绘图，但发现 %d 张 image_origin=ai 与 %d 张 image_origin=ai_local 的配图："
+            "请改为本地非 AI/原文图；旧专题兼容可显式加 --allow-legacy-ai" % (ai_total, local_ai_total))
     if ai_exceeded:
         _ai_problem(
             "ai_image_over_budget", ",".join(str(x) for x in ai_topic_cards if x)[:80],
-            "专题 AI 图 %d 张，超过配额 %d（每专题仅允许 1 张专题总结图）：保留 1 张，其余改本地/原文图；"
+            "专题公网 AI 图 %d 张，超过配额 %d（每专题仅允许 1 张专题总结图）：保留 1 张，其余改本地/原文图；"
             "旧专题续写可显式加 --allow-legacy-ai" % (len(ai_topic_cards), ai_max_per_topic))
 
     topic_required = not args.allow_no_topic_image
     if cards and topic_required and topic_cards < 1:
         bad("topic_illustration_required", "-",
             "每次生成 Anki 笔记至少要有一条笔记带专题总结图"
-            "（image_scope=topic、image_origin=self 或 ai、图注以「专题图：」开头）："
+            "（image_scope=topic、image_origin=self / ai / ai_local、图注以「专题图：」开头）："
             "累计交付 prepare 前用一条本地非 AI 命令直出并写回："
             "`card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json`（draw.io 优先、Pillow 兜底，0 积分）；"
-            "只有显式加 `--provider ai` 才用 AI 生成专题总结图（每专题配额 1 张，消耗 1 次积分）；"
+            "也可 `--provider ai` 生成专题总结图（默认本机离线模型可用就直接调本机，image_origin=ai_local、0 公网积分；"
+            "本机不可用则退回旧三步、公网 AI 每专题配额 1 张；显式 --ai-backend online 才跳过本机直走公网 AI）；"
             "已有 gen/cards.json 的旧式独立 merge 流程用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
@@ -1172,6 +1191,8 @@ def check(argv=None, media_base=None):
               "ai_images": {"total": ai_total, "topic": len(ai_topic_cards),
                             "card": len(ai_card_cards), "policy": ai_policy,
                             "max_per_topic": ai_max_per_topic, "exceeded": ai_exceeded},
+              "local_ai_images": {"total": local_ai_total, "topic": len(local_ai_topic_cards),
+                                  "card": len(local_ai_card_cards)},
               "decks": {"parent": parent_deck, "declared": sorted(n for n in declared_decks if n),
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,

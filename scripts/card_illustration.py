@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card_illustration.py —— 专题总结图（必做，默认本地非 AI）+ 按需单卡配图：topic / render / diagram / attach
+"""card_illustration.py —— 专题总结图（必做，默认本机离线模型优先；不可用则本地非 AI 兜底）+ 按需单卡配图：topic / render / diagram / attach
 
 目标：每次生成 Anki 笔记，至少有一条笔记带一张「专题总结图」，让学习者一眼看懂当前专题是什么；
-其余配图仍按需，不要求每张卡都有图。**AI 绘图配额：每专题最多 1 张，且只允许用于专题总结图**
-（显式 `topic --provider ai` 才消耗 1 次积分；config.json illustration.ai_policy=topic-only）；
-单卡配图一律 0 积分本地/原文图：draw.io 纸感图、archify 结构图、Pillow 兜底，禁止单卡 AI 绘图。
+其余配图仍按需，不要求每张卡都有图。**公网 AI 绘图配额：每专题最多 1 张，且只允许用于专题总结图**
+（仅显式 `topic --provider ai --ai-backend online` 或 `--ai-backend online` 才走公网 AI；config.json illustration.ai_policy=topic-only）；
+单卡配图一律 0 积分本地/原文图：draw.io 纸感图、archify 结构图、Pillow 兜底、本机离线模型，禁止单卡公网 AI 绘图。
 
-1. 专题总结图（每次必做，默认本地非 AI：一条命令出图并写回）：
+1. 专题总结图（每次必做，默认本机离线模型可用就直接直出；不可用才降级非 AI：一条命令出图并写回）：
    python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json
-   # 或 --cards OUT/gen/cards.json；draw.io 优先（留 .drawio 源文件）、失败降级 Pillow；
-   # 写回 image_origin=self、image_scope=topic、图注以「专题图：」开头且含「（自绘）」
-   # 手工定板块：--outline outline.json；显式走 AI（唯一出口，1 张/专题）：
-   #   --provider ai → 出 topic-prompt.md/topic-spec.json → AI 出图到 items[0].out →
-   #   attach --spec OUT/figs/illustrations/topic-spec.json（写回 image_origin=ai）
+   # 或 --cards OUT/gen/cards.json；
+   # 默认 auto：本机 ComfyUI · Qwen-Image-2.1 Turbo 可用 → ai_local（0 公网积分，默认 --style auto 动态匹配版式/无匹配自动设计）；
+   #   本机不可用 → draw.io 优先（留 .drawio 源文件）、失败降级 Pillow，写回 image_origin=self；
+   # 显式 --provider drawio/pillow 可强制非 AI；--provider ai 保持本机优先，不可用退回公网三步；
+   # 显式 --ai-backend online（可单用或配 --provider ai）才走公网 AI 三步（image_origin=ai，每专题 1 张）
+   # 手工定板块：--outline outline.json
 
 2. 按需单卡图（0 积分，禁止 AI）：
    python3 scripts/card_illustration.py diagram --atoms OUT/plan/atoms/part-01.json \
@@ -46,6 +47,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +57,7 @@ sys.path.insert(0, HERE)
 
 import card_format as cf  # noqa: E402  config.json 配图 AI 策略
 import diagram_render as dr  # noqa: E402  非 AI 确定性绘图后端（draw.io / archify / Pillow 兜底）
+import local_image_backend as local_ai  # noqa: E402  本机离线绘图后端（ComfyUI · Qwen-Image-2.1 Turbo）
 
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断",
               "mcq": "选择", "code": "代码", "img": "看图"}
@@ -103,6 +106,632 @@ FONT_CANDIDATES = [
 ]
 
 CLOZE_RE = re.compile(r"\{\{c\d+::(.*?)\}\}", re.S)
+
+# 内置 AI 绘图风格库（references/illustration-styles/<id>/style.json + examples/）
+STYLE_ROOT = os.path.join(os.path.dirname(HERE), "references", "illustration-styles")
+DEFAULT_STYLE = "auto"
+STYLE_CHOICES = ("auto", "cankao", "paper")
+AUTO_STYLE_THRESHOLD = 3
+TEXT_CONSTRAINTS = [
+    "画面文字只允许：主标题、破折号副标题、每张卡片的 2–4 字短词、底部胶囊词；不要额外的灰色小字说明、不要英文长句、不要编号圆圈。",
+    "卡片数量控制在 3–5 张；每张卡片只写一个短词，逐条用「」列出，不写句子。",
+    "每张卡片只配一个具体母题图标（如：文件 / 节点 / 盾牌 / 里程碑），不要让多个卡片共用同一种图标。",
+    "中文必须清晰准确，无乱码错字、无多余文字、无水印、无人物肖像、无品牌标志。",
+]
+
+
+def list_styles():
+    """返回内置风格 id 列表（目录下有 style.json 的即算）。"""
+    out = []
+    if os.path.isdir(STYLE_ROOT):
+        for name in sorted(os.listdir(STYLE_ROOT)):
+            if os.path.isfile(os.path.join(STYLE_ROOT, name, "style.json")):
+                out.append(name)
+    return out
+
+
+def _variant_topic_template(v):
+    if v.get("topic_template"):
+        return v["topic_template"]
+    return (
+        "扁平化知识信息图海报，横版 {ratio}，{background}；{palette}。\n"
+        "顶部居中是大号{title_style}标题「{topic}」，标题下方一行细体副标题「—— {subtitle} ——」。\n"
+        "{structure}，画面中用深灰色粗体中文依次写着{labels}，相邻板块之间用清晰的小箭头或连线串联。\n"
+        "底部居中并排 {k} 个彩色圆角胶囊标签，文字分别是{pills}。\n"
+        "{constraints}\n"
+        "画面构图均衡，细节精致，层次分明，留白充足；无人物肖像、无品牌标志、无水印。"
+    )
+
+
+def _variant_card_template(v):
+    if v.get("card_template"):
+        return v["card_template"]
+    return (
+        "扁平化知识信息图海报，横版 {ratio}，{background}；{palette}。\n"
+        "顶部居中是大号{title_style}标题「{title}」，标题下方一行细体副标题「—— {subtitle} ——」。\n"
+        "{structure}，画面中用深灰色粗体中文依次写着{labels}。\n"
+        "{constraints}\n"
+        "画面干净、留白充足，只表现主题与概念关系，不写题目答案或结论；无人物肖像、无品牌标志、无水印。"
+    )
+
+
+def _variant_fill(tpl, v):
+    motifs = v.get("motifs") or ""
+    if isinstance(motifs, list):
+        motifs = "、".join(str(x) for x in motifs if x)
+    return (tpl.replace("{background}", str(v.get("background") or ""))
+               .replace("{palette}", str(v.get("palette") or ""))
+               .replace("{motifs}", motifs)
+               .replace("{title_style}", str(v.get("title_style") or "深藏青粗体衬线"))
+               .replace("{structure}", str(v.get("structure") or "中部横向一排淡彩圆角卡片")))
+
+
+def apply_style_variant(data, variant_id):
+    """把 style.json 的 variant 合并进根风格，生成可直接用于提示词的风格对象。"""
+    variants = data.get("variants") or {}
+    if not isinstance(variants, dict) or variant_id not in variants:
+        raise SystemExit("未知绘图风格变体：%s:%s（可选：%s）" % (
+            data.get("id", "?"), variant_id, " / ".join(sorted(variants)) or "无"))
+    v = variants[variant_id] if isinstance(variants[variant_id], dict) else {}
+    out = dict(data)
+    out["id"] = data.get("id") or ""
+    out["variant"] = variant_id
+    out["variant_name"] = v.get("name") or variant_id
+    out["name"] = "%s · %s" % (data.get("name") or out["id"], out["variant_name"])
+    out["summary"] = v.get("summary") or out.get("summary") or ""
+    out["_variant"] = v
+    out["_style_key"] = "%s:%s" % (out["id"], variant_id)
+    if v.get("constraints"):
+        out["constraints"] = v["constraints"]
+    out["topic_template"] = _variant_fill(_variant_topic_template(v), v)
+    out["card_template"] = _variant_fill(_variant_card_template(v), v)
+    if v.get("examples"):
+        out["examples"] = list(v["examples"])
+    return out
+
+
+def load_style(style=None):
+    """读取内置风格定义（style.json），支持 <style>:<variant>；auto 请走 resolve_style。"""
+    sid = str(style or DEFAULT_STYLE).strip() or DEFAULT_STYLE
+    if sid == "none":
+        return {"id": "none", "name": "无风格", "_dir": STYLE_ROOT, "constraints": [], "examples": []}
+    if sid == "auto":
+        raise SystemExit("auto 是自动风格选择模式，请使用 resolve_style() 或直接运行 topic/render")
+    base_id, _, variant_id = sid.partition(":")
+    path = os.path.join(STYLE_ROOT, base_id, "style.json")
+    if not os.path.isfile(path):
+        raise SystemExit("未知绘图风格：%s（可选：auto / %s）" % (sid, " / ".join(list_styles()) or "cankao"))
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise SystemExit("风格定义无法解析（%s）：%s" % (path, e))
+    data["_dir"] = os.path.dirname(path)
+    data["_style_key"] = base_id
+    if variant_id:
+        data = apply_style_variant(data, variant_id)
+    data["_examples_abs"] = [os.path.join(data["_dir"], e) for e in (data.get("examples") or [])]
+    return data
+
+
+def load_style_file(path):
+    """读取 --style-file 指定的自定义风格 JSON（按内容临时使用，不写入公共风格库）。"""
+    p = Path(path).expanduser().resolve()
+    if not p.is_file():
+        raise SystemExit("风格文件不存在：%s" % p)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise SystemExit("风格文件无法解析（%s）：%s" % (p, e))
+    if not isinstance(data, dict):
+        raise SystemExit("风格文件必须是 JSON 对象：%s" % p)
+    data.setdefault("id", p.stem)
+    data.setdefault("name", data["id"])
+    data["_dir"] = str(p.parent)
+    data["_style_file"] = str(p)
+    data.setdefault("constraints", list(TEXT_CONSTRAINTS))
+    if data.get("variants") and data.get("variant"):
+        data = apply_style_variant(data, data["variant"])
+    if not data.get("topic_template"):
+        raise SystemExit("风格文件缺少 topic_template：%s" % p)
+    if not data.get("card_template"):
+        data["card_template"] = data["topic_template"]
+    data["_examples_abs"] = [os.path.join(str(p.parent), e) if not os.path.isabs(e) else e
+                             for e in (data.get("examples") or [])]
+    return data
+
+
+def _clip_label(text, limit=6):
+    """把标签压到短词长度；含英文术语时按词边界保留完整，避免 Ontology→Ontolo 这类拦腰截断。"""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(s) <= limit:
+        return s
+    if re.search(r"[A-Za-z]", s):
+        kept = ""
+        for tok in s.split(" "):
+            cand = (kept + " " + tok).strip()
+            if len(cand) <= max(limit, 16):
+                kept = cand
+            else:
+                break
+        if kept and len(kept) >= min(len(s), 4):
+            return kept
+    return s[:limit] if len(s) > limit else s
+
+
+def apply_topic_outline(profile, outline):
+    """把 --outline 的标题/板块/关键词写入 profile，确保提示词、指纹、图注与排版使用同一份大纲。"""
+    if not isinstance(outline, dict):
+        return profile
+    out = dict(profile)
+    title = re.sub(r"\s+", " ", str(outline.get("title") or "")).strip()
+    if title:
+        out["topic"] = title
+    labels, items = [], []
+    for sec in outline.get("sections") or []:
+        if not isinstance(sec, dict):
+            continue
+        label = re.sub(r"\s+", " ", str(sec.get("label") or "")).strip()
+        if not label or label in labels:
+            continue
+        labels.append(label)
+        for x in sec.get("items") or []:
+            it = re.sub(r"\s+", " ", str(x or "")).strip()
+            if it and it != label and it not in items:
+                items.append(it)
+    if labels:
+        out["sections"] = labels[:6]
+        out["branches"] = items[:12] or labels[:6]
+        out["categories"] = []
+        out["card_labels"] = []
+    return out
+
+
+def _style_constraints(st):
+    items = st.get("constraints") or []
+    return "【硬约束】" + " ".join("%d) %s" % (i + 1, c) for i, c in enumerate(items)) if items else ""
+
+
+def _ratio_label(width, height):
+    g = math.gcd(int(width), int(height)) or 1
+    return "%d:%d" % (int(width) // g, int(height) // g)
+
+
+def _fill_template(tpl, **kw):
+    """只替换已知占位符，避免用户文案里的花括号导致 format 报错。"""
+    out = tpl
+    for k, v in kw.items():
+        out = out.replace("{%s}" % k, str(v))
+    return out
+
+
+DOMAIN_KEYWORDS = {
+    "institution": ["规范", "制度", "管理", "流程", "职责", "考核", "标准", "办法", "细则", "指南",
+                    "评审", "需求", "调研", "条款", "项目经理", "交付", "合规", "纪律", "检查"],
+    "tech": ["代码", "架构", "接口", "服务", "模块", "系统", "部署", "开发", "研发", "前端", "后端",
+             "框架", "源码", "调用", "函数", "类图", "工程", "技术", "数据流"],
+    "data": ["数据模型", "实体", "表结构", "主键", "外键", "字段", "ER", "数据库", "关系", "数据表"],
+    "humanities": ["历史", "文学", "哲学", "诗歌", "人物", "朝代", "文化", "地理", "艺术", "书", "理论"],
+    "safety": ["安全", "攻防", "漏洞", "应急", "告警", "隐患", "风险", "故障", "监控", "审计"],
+}
+
+SIGNAL_LAYOUTS = {
+    "steps": ("流程脉络图", "中部横向一排 3–5 张圆角卡片，按第 1 步→第 5 步的顺序用箭头或连线串联，每张卡片配一个编号徽章与线性图标"),
+    "swimlane": ("主题泳道图", "中部并排 3–5 条圆角泳道/能力列，每列顶部一个彩色标题胶囊，列内纵向排 2–3 张白色小卡片，卡片左侧配小图标"),
+    "layers": ("分层结构图", "中部自左向右并排 3–5 个同色系渐变大色块表示层级，每块顶部有层级名称胶囊，块内配线性图标与短词，块间用粗箭头串联"),
+    "pitfalls": ("风险警示图", "中部 2×2 或一排 4–5 张浅色警示卡片，每张卡片含警示三角、粗体风险名与一行短词，重点词用红橙色强调"),
+    "relations": ("关系网络图", "中部 2–3 个核心实体大色块与 3–4 个关联实体小卡片分列左右，块间用曲线连接并标出关系词"),
+    "topology": ("组件拓扑图", "中部中央一张核心入口卡片，左右各排 2–3 张组件卡片，细箭头从组件汇向中心，配彩色小图标"),
+    "checklist": ("条款清单图", "中部横向一排 4–5 张淡彩圆角竖卡，每张卡片顶部是圆形徽章图标，卡片内写简短要点词，卡片间用细色条或勾选符号串联"),
+    "dark": ("深色主题图", "中部一排 4–5 张深色玻璃卡片，卡片顶部是霓虹渐变方块图标，卡片内用白色粗体写短词，底部配发光胶囊标签"),
+    "concept": ("核心概念图", "中部 3–5 张圆角概念卡片围绕一个中心主题排布，卡片间用细线连接，每张卡片配一个简洁线性图标"),
+}
+
+DOMAIN_STYLE_PRESETS = {
+    "institution": {
+        "label": "制度规范", "palette": "米白纸底 + 政务深蓝主色 + 朱红点题",
+        "background": "米白到浅灰蓝纸感渐变底，淡金细边框与轻微纸张纹理",
+        "motifs": "左上与右下淡墨回纹角饰、底部极淡的政务建筑线条剪影、文件/印章/对勾线性图标",
+        "title_style": "深蓝粗宋体",
+        "structure": "中部横向一排米白与浅蓝圆角卡片，卡片顶部有深蓝与朱红点缀的圆形编号徽章，卡片内用深灰粗体中文写短词，卡片之间用细红蓝箭头串联",
+        "subject": "制度规范与业务流程",
+    },
+    "tech": {
+        "label": "技术研发", "palette": "冷灰蓝底 + 青蓝与靛蓝模块 + 少量橙色强调",
+        "background": "浅灰蓝到冷白渐变底，淡青细网格与轻量几何连线",
+        "motifs": "终端窗口、齿轮、代码括号、节点与接口插头线性图标",
+        "title_style": "深藏青粗黑体",
+        "structure": "中部按左到右流程排列 3–5 个青蓝渐变圆角模块，模块顶部有编号胶囊，块内配线性图标与短词，块间用代码感箭头连接",
+        "subject": "技术架构与实现流程",
+    },
+    "data": {
+        "label": "数据模型", "palette": "暖灰白底 + 橙/青/靛蓝实体色块 + 细灰连线",
+        "background": "暖灰到米白渐变底，淡灰网格与轻微点阵纹理",
+        "motifs": "数据表、实体方块、主键钥匙、关系连线与字段标签图标",
+        "title_style": "深灰粗黑体",
+        "structure": "中部以左右分布展示 2–3 个核心实体色块与 3–4 个关联实体卡片，块间用曲线连接并标注关系词",
+        "subject": "数据实体与关系",
+    },
+    "humanities": {
+        "label": "人文教材", "palette": "暖米色纸底 + 墨绿与赭石点缀",
+        "background": "暖米色到浅赭纸感渐变底，淡墨细线边框与书页纹理",
+        "motifs": "书卷、竹简、印章、古典窗格与毛笔线条图标",
+        "title_style": "深墨绿粗宋体",
+        "structure": "中部横向一排暖米色与淡墨绿圆角卡片，卡片顶部是赭石圆形小徽章，卡片内写短词，卡片间用墨线箭头串联",
+        "subject": "人文脉络与核心概念",
+    },
+    "safety": {
+        "label": "风险安全", "palette": "深墨蓝暗底 + 琥珀/朱红警示 + 青色描边",
+        "background": "深墨蓝到午夜蓝渐变暗底，微弱网格与青光描边",
+        "motifs": "盾牌、锁、警示三角、警报灯与网络节点线性图标",
+        "title_style": "白色粗体，关键词用琥珀色强调",
+        "structure": "中部一排深色玻璃卡片，卡片顶部是琥珀或青色渐变警示图标，卡片内用白色粗体写短词，底部配发光胶囊标签",
+        "subject": "风险防控与安全要点",
+    },
+    "general": {
+        "label": "综合知识", "palette": "暖灰米白底 + 青绿与赭石几何色块",
+        "background": "暖灰到米白柔和渐变底，淡色几何色块与细线分隔",
+        "motifs": "抽象知识节点、圆点、连接线与简洁线性几何图标",
+        "title_style": "深灰粗体无衬线",
+        "structure": "中部 3–5 张圆角概念卡片围绕中心排布，卡片顶部配几何徽章与线性图标，卡片间用细线连接",
+        "subject": "专题核心概念",
+    },
+}
+
+
+def _profile_text(profile):
+    parts = []
+    for key in ("topic", "type_mix"):
+        v = profile.get(key)
+        if v and str(v) not in parts:
+            parts.append(str(v))
+    for key in ("categories", "concepts", "sections", "branches", "card_labels"):
+        vals = profile.get(key) or []
+        if isinstance(vals, str):
+            vals = [vals]
+        for x in vals:
+            s = re.sub(r"\s+", " ", str(x or "")).strip()
+            if s and s not in parts:
+                parts.append(s)
+    return "\n".join(parts)
+
+
+def _count_term(text, term):
+    t = str(term or "").strip()
+    if not t:
+        return 0
+    if re.fullmatch(r"[A-Za-z0-9_+#.\- ]+", t):
+        return len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(t) + r"(?![A-Za-z0-9_])",
+                              text or "", flags=re.I))
+    return (text or "").count(t)
+
+
+def collect_style_signals(profile):
+    """从专题/单卡内容提取风格信号：领域、关键词命中与各版式候选打分。"""
+    text = _profile_text(profile or {})
+    domain_scores = {}
+    for dom, kws in DOMAIN_KEYWORDS.items():
+        sc = 0
+        for kw in kws:
+            sc += _count_term(text, kw)
+        if sc:
+            domain_scores[dom] = sc
+    domain = max(domain_scores, key=lambda k: (domain_scores[k], k)) if domain_scores else "general"
+    if domain_scores.get(domain, 0) < 2:
+        domain = "general"
+    candidates = []
+    for sid in list_styles():
+        try:
+            base = load_style(sid)
+        except SystemExit:
+            continue
+        variants = base.get("variants")
+        if isinstance(variants, dict) and variants:
+            for vid in variants:
+                v = variants.get(vid)
+                if not isinstance(v, dict):
+                    continue
+                candidates.append({"style": "%s:%s" % (sid, vid), "style_id": sid, "variant": vid,
+                                   "priority": int(v.get("priority") or 50),
+                                   "keywords": v.get("keywords") or [],
+                                   "anti_keywords": v.get("anti_keywords") or [],
+                                   "domains": v.get("domains") or v.get("content_domains") or []})
+        elif not base.get("auto_exclude"):
+            candidates.append({"style": sid, "style_id": sid, "variant": "",
+                               "priority": int(base.get("priority") or 50),
+                               "keywords": base.get("keywords") or [],
+                               "anti_keywords": base.get("anti_keywords") or [],
+                               "domains": base.get("content_domains") or base.get("domains") or []})
+    scored = []
+    signals = {}
+    for cand in candidates:
+        score = 0
+        matched = []
+        for kw in cand["keywords"]:
+            c = _count_term(text, kw)
+            if c:
+                score += c
+                matched.append({"term": kw, "count": c})
+        for kw in cand["anti_keywords"]:
+            c = _count_term(text, kw)
+            if c:
+                score -= 2 * c
+                matched.append({"term": "排除:" + kw, "count": -2 * c})
+        if domain in cand["domains"] and domain_scores.get(domain, 0) >= 2:
+            score += 2
+            matched.append({"term": "领域:" + domain, "count": 2})
+        matched.sort(key=lambda x: (-x["count"], x["term"]))
+        key = cand["variant"] or cand["style_id"]
+        signals[key] = max(signals.get(key, -999), score)
+        scored.append({"style": cand["style"], "style_id": cand["style_id"],
+                       "variant": cand["variant"], "score": score,
+                       "priority": cand["priority"], "matched": matched})
+    scored.sort(key=lambda x: (-x["score"], -x["priority"], x["style"]))
+    return {"text": text, "domain": domain, "domain_scores": domain_scores,
+            "signals": signals, "candidates": scored}
+
+
+def score_styles(profile):
+    """对外可读的候选风格打分（按得分降序）。"""
+    return collect_style_signals(profile)
+
+
+def design_custom_style(profile, evaluation=None, root_style=None):
+    """内置风格都不匹配时，按领域/结构/语气为当前专题重新设计一套专属风格。"""
+    ev = evaluation or collect_style_signals(profile)
+    domain = ev.get("domain") or "general"
+    preset = DOMAIN_STYLE_PRESETS.get(domain) or DOMAIN_STYLE_PRESETS["general"]
+    sig_scores = ev.get("signals") or {}
+    top_signal = max(sig_scores, key=lambda k: (sig_scores[k], k)) if sig_scores else "concept"
+    if sig_scores.get(top_signal, 0) <= 0 or top_signal not in SIGNAL_LAYOUTS:
+        top_signal = "concept"
+    layout_name, layout_structure = SIGNAL_LAYOUTS[top_signal]
+    topic = str((profile or {}).get("topic") or "知识专题")
+    fp = hashlib.sha1((_profile_text(profile) + "|" + domain + "|" + top_signal).encode("utf-8")).hexdigest()[:8]
+    style_id = "custom-" + fp
+    constraints = list((root_style or {}).get("constraints") or TEXT_CONSTRAINTS)
+    subject = preset["subject"]
+    topic_template = (
+        "扁平化知识信息图海报，横版 {ratio}，%s；%s。\n"
+        "顶部居中是大号%s标题「{topic}」，标题下方一行细体副标题「—— {subtitle} ——」。\n"
+        "%s，画面中用深灰色粗体中文依次写着{labels}，相邻板块之间用清晰的小箭头或连线串联。\n"
+        "底部居中并排 {k} 个圆角胶囊标签，文字分别是{pills}。\n"
+        "{constraints}\n"
+        "整体配色与母题围绕「%s」重新设计，不套用其他专题的固定装饰；画面构图均衡，细节精致，层次分明，留白充足；无人物肖像、无品牌标志、无水印。"
+    ) % (preset["background"], preset["palette"], preset["title_style"],
+         layout_structure, subject)
+    card_template = (
+        "扁平化知识信息图海报，横版 {ratio}，%s；%s。\n"
+        "顶部居中是大号%s标题「{title}」，标题下方一行细体副标题「—— {subtitle} ——」。\n"
+        "%s，画面中用深灰色粗体中文依次写着{labels}。\n"
+        "{constraints}\n"
+        "整体配色与母题围绕「%s」重新设计；画面干净、留白充足，只表现主题与概念关系，不写题目答案或结论；无人物肖像、无品牌标志、无水印。"
+    ) % (preset["background"], preset["palette"], preset["title_style"],
+         layout_structure, subject)
+    domain_label = preset["label"]
+    name = "%s · %s" % (domain_label, layout_name)
+    best = (ev.get("candidates") or [{}])[0]
+    design_basis = {
+        "domain": domain,
+        "domain_label": domain_label,
+        "layout": layout_name,
+        "layout_signal": top_signal,
+        "signals": [{"layout": k, "score": v} for k, v in sorted(sig_scores.items(), key=lambda kv: -kv[1])[:5]],
+        "matched_terms": best.get("matched") or [],
+        "best_builtin": best.get("style"),
+        "best_builtin_score": best.get("score", 0),
+        "threshold": AUTO_STYLE_THRESHOLD,
+        "palette": preset["palette"],
+        "background": preset["background"],
+        "motifs": preset["motifs"],
+        "subject": topic,
+        "why": "内置参考风格最高得分 %s 低于阈值 %s，主题领域与版式信号不匹配固定模板，因此重新设计专题专属风格" % (
+            best.get("score", 0), AUTO_STYLE_THRESHOLD),
+    }
+    data = {
+        "id": style_id,
+        "name": name,
+        "summary": "为专题「%s」动态设计的%s风格" % (topic, layout_name),
+        "source": "designed",
+        "auto_generated": True,
+        "domain": domain,
+        "layout_signal": top_signal,
+        "layout_name": layout_name,
+        "palette": preset["palette"],
+        "background": preset["background"],
+        "motifs": preset["motifs"],
+        "title_style": preset["title_style"],
+        "structure": layout_structure,
+        "sizes": {"topic": [1216, 688], "card": [1216, 688]},
+        "prompt_style": "dynamic-design",
+        "constraints": constraints,
+        "examples": [],
+        "topic_template": topic_template,
+        "card_template": card_template,
+        "design_basis": design_basis,
+    }
+    data["_dir"] = ""
+    data["_style_key"] = style_id
+    data["_examples_abs"] = []
+    return data
+
+
+def _clean_style_for_disk(st):
+    return {k: v for k, v in st.items()
+            if not str(k).startswith("_") and k not in ("variants",)
+            and not (isinstance(v, (list, dict)) and k == "examples" and v == [])}
+
+
+def _safe_name(s, limit=24):
+    x = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_-]+", "-", str(s or "")).strip("-")
+    return (x[:limit].strip("-") or "topic")
+
+
+def resolve_style(style=None, profile=None, out_dir=None, style_file=None,
+                  filename_hint="", root_style=None):
+    """解析本次出图风格。
+
+    - style_file：显式自定义风格文件；
+    - style=None/auto：按内容画像动态匹配内置 variants；无匹配则自动设计专题专属风格；
+    - style=cankao/paper/cankao:pitfalls：显式锁定，不参与自动匹配。
+    返回 (style_obj, style_selection)。
+    """
+    if style_file:
+        st = load_style_file(style_file)
+        sel = {
+            "mode": "style_file", "style": st.get("id") or Path(style_file).stem,
+            "variant": st.get("variant") or "", "source": "style_file",
+            "score": None, "matched_signals": [],
+            "reason": "显式指定风格文件 %s，不参与动态匹配" % style_file,
+            "reference_examples": st.get("examples") or [],
+            "style_file": st.get("_style_file") or str(style_file),
+        }
+        return st, sel
+    sid = str(style or DEFAULT_STYLE).strip() or DEFAULT_STYLE
+    if sid == "auto":
+        ev = collect_style_signals(profile or {})
+        best = (ev.get("candidates") or [{}])[0]
+        if best and best.get("score", 0) >= AUTO_STYLE_THRESHOLD:
+            st = load_style(best["style"])
+            terms = ["%s×%d" % (x["term"], x["count"]) if x["count"] != 1 else x["term"]
+                     for x in best.get("matched") or []]
+            sel = {
+                "mode": "auto", "style": best["style"], "variant": best.get("variant") or "",
+                "source": "variant" if best.get("variant") else "builtin",
+                "score": best.get("score", 0), "matched_signals": best.get("matched") or [],
+                "reason": "命中内置版式 %s（得分 %s：%s）" % (
+                    best["style"], best.get("score", 0), "、".join(terms[:8]) or "领域匹配"),
+                "domain": ev.get("domain"),
+                "reference_examples": st.get("examples") or [],
+            }
+            return st, sel
+        st = design_custom_style(profile or {}, ev, root_style=root_style or load_style("cankao"))
+        path = ""
+        if out_dir:
+            fn = "style_custom.json" if not filename_hint else "style_custom-%s.json" % _safe_name(filename_hint)
+            try:
+                from pathlib import Path as _P
+                p = _P(out_dir)
+                p.mkdir(parents=True, exist_ok=True)
+                path = str(p / fn)
+                write_json_atomic(path, _clean_style_for_disk(st))
+                st["_style_file"] = path
+                st["_dir"] = str(p)
+            except OSError:
+                path = ""
+        sel = {
+            "mode": "auto", "style": st["id"], "variant": "", "source": "designed",
+            "score": best.get("score", 0), "matched_signals": best.get("matched") or [],
+            "reason": st.get("design_basis", {}).get("why") or "内置风格均不匹配，已自动设计专题专属风格",
+            "domain": ev.get("domain"), "reference_examples": [],
+            "design_basis": st.get("design_basis"),
+            "best_builtin": best.get("style"), "best_builtin_score": best.get("score", 0),
+            "considered": [{"style": c["style"], "score": c["score"],
+                            "matched": [x["term"] for x in c.get("matched") or []]}
+                           for c in (ev.get("candidates") or [])[:5]],
+        }
+        if path:
+            sel["style_file"] = path
+        return st, sel
+    st = load_style(sid)
+    variant = st.get("variant") or ""
+    sel = {
+        "mode": "explicit", "style": sid if ":" in sid else (st.get("id") or sid),
+        "variant": variant, "source": "variant" if variant else "explicit",
+        "score": None, "matched_signals": [],
+        "reason": "显式指定风格 %s，保持锁定，不参与动态匹配" % sid,
+        "reference_examples": st.get("examples") or [],
+    }
+    return st, sel
+
+
+def style_profile_from_view(view, branches):
+    """把单卡视图整理成风格匹配用的内容画像（只含主题面，不读答案）。"""
+    labels = []
+    for b in branches or []:
+        v = b.get("value") if isinstance(b, dict) else b
+        if v:
+            labels.append(str(v))
+    return {
+        "topic": view.get("title") or "",
+        "type_mix": view.get("type_label") or "",
+        "categories": [view.get("category")] if view.get("category") else [],
+        "concepts": [view.get("concept")] if view.get("concept") else [],
+        "sections": labels[:4],
+        "branches": labels,
+        "card_labels": [view.get("title") or "", trim(view.get("question") or "", 40)],
+    }
+
+
+def _resolve_style_for_prompt(style, profile):
+    if isinstance(style, dict):
+        return style
+    if not style or str(style) == "auto":
+        return resolve_style("auto", profile=profile or {})[0]
+    return load_style(style)
+
+
+def build_styled_topic_prompt(profile, width, height, st):
+    """用内置风格模板生成专题总结图提示词（cankao 等）。"""
+    title = profile["topic"]
+    sections = [_clip_label(x, 6) for x in (profile.get("sections") or profile.get("branches") or [title])]
+    sections = [x for x in sections if x][:5] or [_clip_label(title, 6)]
+    branches = []
+    for x in (profile.get("branches") or []) + (profile.get("categories") or []):
+        c = _clip_label(x, 6)
+        if c and c not in sections and c not in branches:
+            branches.append(c)
+    pills = branches[:4]
+    if len(pills) < 2:
+        pills = (pills + ["知识地图", "核心板块", "一图看懂"])[:3]
+    return _fill_template(
+        st["topic_template"],
+        ratio=_ratio_label(width, height),
+        topic=title,
+        subtitle="一图看懂本专题的板块与核心概念",
+        n=len(sections),
+        labels="".join("「%s」" % s for s in sections),
+        k=len(pills),
+        pills="".join("「%s」" % p for p in pills),
+        constraints=_style_constraints(st),
+    ) + "\n【用途】挂在专题里一条笔记上作整套笔记的总览图，要一眼看懂这个专题是什么。"
+
+
+def build_styled_card_prompt(view, branches, width, height, st):
+    """用内置风格模板生成单卡主题图提示词（只读卡面主题，不含答案）。"""
+    title = trim(view["title"], 16) or "知识主题"
+    labels = []
+    for b in branches or []:
+        c = _clip_label(b.get("value") or b.get("tag") or "", 6)
+        if c and c not in labels:
+            labels.append(c)
+    if len(labels) < 2:
+        for extra in (view.get("category"), view.get("type_label"), "核心概念"):
+            c = _clip_label(extra, 6)
+            if c and c not in labels:
+                labels.append(c)
+    labels = labels[:4]
+    if view["type"] == "cloze":
+        side = "这张填空题的配图显示在答案面（Extra），可适度强化答案记忆，但主体仍是主题结构。"
+    else:
+        side = "这张卡配图显示在正面：只表现主题与概念关系，绝对不要写出题目答案、结论或判据要点。"
+    body = _fill_template(
+        st["card_template"],
+        ratio=_ratio_label(width, height),
+        title=title,
+        subtitle=(view.get("category") or "核心概念图"),
+        n=len(labels),
+        labels="".join("「%s」" % s for s in labels),
+        constraints=_style_constraints(st),
+    )
+    return "\n".join([body, "【显示位置】" + side])
+
+
+def build_card_prompt(view, branches, width, height, style=None):
+    """单卡主题图提示词：默认按内容动态匹配风格；--style paper 用旧纸张风 build_prompt。"""
+    st = _resolve_style_for_prompt(style, style_profile_from_view(view, branches))
+    if st.get("prompt_mode") == "builtin-paper" or not st.get("card_template"):
+        return build_prompt(view, branches, width, height)
+    return build_styled_card_prompt(view, branches, width, height, st)
 
 
 # ---------------------------------------------------------------- 文本与卡片主题
@@ -271,6 +900,8 @@ def fingerprint(rec):
 def build_caption(title, origin="ai"):
     if origin == "self":
         return "自绘：主题图「%s」，先看中心概念与分支关系" % title
+    if origin == "ai_local":
+        return "AI图：主题图「%s」，先看中心概念与分支关系" % title
     return "主题图：%s——先看中心概念与分支关系" % title
 
 
@@ -882,7 +1513,11 @@ def topic_fingerprint(profile):
                         .encode("utf-8")).hexdigest()[:8]
 
 
-def build_topic_prompt(profile, width, height):
+def build_topic_prompt(profile, width, height, style=None):
+    """专题总结图提示词：默认按内容动态匹配风格；style="paper" 保留旧纸张风文案。"""
+    st = _resolve_style_for_prompt(style, profile)
+    if st.get("topic_template"):
+        return build_styled_topic_prompt(profile, width, height, st)
     title = profile["topic"]
     ratio_gcd = math.gcd(int(width), int(height)) or 1
     ratio = "%d:%d" % (int(width) // ratio_gcd, int(height) // ratio_gcd)
@@ -953,7 +1588,7 @@ def resolve_topic_title(args, ctx):
 
 
 def pick_topic_anchor(entries, args):
-    """专题总结图的载体卡：默认第一条尚无配图的笔记；都有图时第一条（会替换其配图）。"""
+    """专题总结图的载体卡：优先沿已有专题图那条笔记（keep/--force 都重画回原位）；否则第一条尚无配图的笔记。"""
     pids = set(getattr(args, "point_ids", None) or [])
     kids = set(getattr(args, "kids", None) or [])
     if pids or kids:
@@ -962,6 +1597,12 @@ def pick_topic_anchor(entries, args):
                 return e, "specified"
         raise SystemExit("没有匹配的载体卡：point_id=%s kid=%s" % (
             ",".join(sorted(pids)) or "-", ",".join(sorted(kids)) or "-"))
+    for e in entries:
+        r = e["record"]
+        if (str(r.get("image") or "").strip()
+                and r.get("image_scope") == "topic"
+                and r.get("image_origin") in ("ai", "ai_local", "self")):
+            return e, "existing_topic"
     for e in entries:
         if not str(e["record"].get("image") or "").strip():
             return e, "first_without_image"
@@ -1039,9 +1680,9 @@ def overview_texts(overview):
     return [t for t in texts if t]
 
 
-def _print_error_and_exit(message):
+def _print_error_and_exit(message, code=1):
     print(json.dumps({"ok": False, "error": message}, ensure_ascii=False), file=sys.stderr)
-    sys.exit(1)
+    sys.exit(code)
 
 
 def _render_topic_overview(overview, title, out_png, source_drawio, width, height, provider):
@@ -1072,36 +1713,109 @@ def _render_topic_overview(overview, title, out_png, source_drawio, width, heigh
     return meta
 
 
+def _local_log(msg):
+    print("[local-ai %s] %s" % (time.strftime("%H:%M:%S"), msg), file=sys.stderr, flush=True)
+
+
 def cmd_topic(args):
     ctx = build_context(args)
     all_entries = ctx.get("all_entries") or ctx["entries"]
     if not all_entries:
         raise SystemExit("没有可汇总的卡片")
     policy = cf.illustration_policy()
-    provider = getattr(args, "provider", None) or policy["topic_provider"] or "auto"
+    cli_provider = getattr(args, "provider", None)
+    provider = cli_provider or policy["topic_provider"] or "auto"
     ai_allowed = policy["ai_policy"] != "off" and policy["ai_max_per_topic"] >= 1
+    # AI 后端路由：auto=本机可用就本机直出，否则退回旧三步（出 prompt 等公网 AI 出图）；
+    # local=只走本机（不可用直接失败）；online=用户明确要求公网 AI，不探测本机、直接出 prompt/spec
+    ai_backend = str(getattr(args, "ai_backend", None) or "auto").strip().lower()
+    if ai_backend not in ("auto", "local", "online"):
+        ai_backend = "auto"
+    style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
+    local_info = None
+    # 默认/auto 路由：本机离线模型可用且 AI 策略允许时优先直出 ai_local（0 公网积分）；
+    # 本机不可用才降级 draw.io/Pillow 非 AI。显式 --provider drawio/pillow 强制非 AI；
+    # 显式 --ai-backend online 视为用户明确要求公网 AI，不探测本机。
+    if provider == "auto":
+        if ai_backend == "online":
+            if not ai_allowed:
+                raise SystemExit("当前 config.json 的 illustration 策略不允许 AI 绘图"
+                                 "（ai_policy=%s, ai_max_per_topic=%s）：专题总结图请用本地 auto/drawio/pillow。"
+                                 % (policy["ai_policy"], policy["ai_max_per_topic"]))
+            provider = "ai"
+        elif ai_allowed:
+            local_info = local_ai.probe()
+            if (local_info or {}).get("available"):
+                provider = "ai"
+                ai_backend = "local"
     if provider == "ai" and not ai_allowed:
         raise SystemExit("当前 config.json 的 illustration 策略不允许 AI 绘图"
                          "（ai_policy=%s, ai_max_per_topic=%s）：专题总结图请用本地 auto/drawio/pillow。"
                          % (policy["ai_policy"], policy["ai_max_per_topic"]))
+    style_obj = None
+    style_sel = None
+    style_id = "none"
+    example_rels = []
+    route_local = False
+    if provider == "ai":
+        if ai_backend in ("auto", "local") and local_info is None:
+            local_info = local_ai.probe()
+        if ai_backend == "local" and not (local_info or {}).get("available"):
+            reasons = (local_info or {}).get("reasons") or ["unknown"]
+            print(json.dumps({"ok": False, "error": "local_ai_unavailable",
+                              "reasons": reasons,
+                              "hint": "本机离线模型不可用：可改用 --ai-backend online 走公网 AI 三步，"
+                                      "或 --provider drawio/pillow 本地非 AI 绘制；"
+                                      "排查：python3 scripts/local_image_backend.py doctor"},
+                             ensure_ascii=False), file=sys.stderr)
+            sys.exit(1)
+        route_local = (ai_backend == "local") or (ai_backend == "auto" and bool((local_info or {}).get("available")))
+
+    outline = None
+    if getattr(args, "outline", None):
+        try:
+            outline = json.loads(Path(args.outline).read_text(encoding="utf-8"))
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": "outline_unreadable",
+                              "message": "读取 --outline 失败：%s" % e}, ensure_ascii=False),
+                  file=sys.stderr)
+            sys.exit(1)
+        if not isinstance(outline, dict):
+            print(json.dumps({"ok": False, "error": "outline_invalid",
+                              "message": "--outline 必须是 JSON 对象（含 title/sections）"},
+                             ensure_ascii=False), file=sys.stderr)
+            sys.exit(1)
     title = resolve_topic_title(args, ctx)
     profile = topic_profile(title, all_entries)
+    profile = apply_topic_outline(profile, outline)
+    title = profile["topic"]
     fp = topic_fingerprint(profile)
     out_dir = resolve_out_dir(args, ctx)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if provider == "ai":
+        root_style = None
+        try:
+            root_style = load_style("cankao")
+        except SystemExit:
+            pass
+        style_obj, style_sel = resolve_style(
+            style, profile, out_dir=out_dir,
+            style_file=getattr(args, "style_file", None), root_style=root_style)
+        style_id = style_sel.get("style") or style_obj.get("id") or "none"
+        example_rels = list(style_sel.get("reference_examples") or style_obj.get("examples") or [])
     anchor, how = pick_topic_anchor(all_entries, args)
     rec = anchor["record"]
     existing = str(rec.get("image") or "").strip()
     existing_ok = bool(existing) and resolve_image_ref(existing, ctx, anchor) is not None
     existing_is_topic = (existing_ok and rec.get("image_scope") == "topic"
-                         and rec.get("image_origin") in ("ai", "self"))
+                         and rec.get("image_origin") in ("ai", "ai_local", "self"))
     status = "need"
     if existing_is_topic and not args.force:
         status = "keep"
     slug = safe_name(title, 24)
     filename = "topic-%s-%s.png" % (slug, fp)
     abs_out = str((out_dir / filename).resolve())
-    origin = "ai" if provider == "ai" else "self"
+    origin = "ai_local" if route_local else ("ai" if provider == "ai" else "self")
     caption = build_topic_caption(title, origin)
     item = {
         "id": anchor["id"], "index": anchor["index"],
@@ -1117,26 +1831,39 @@ def cmd_topic(args):
         "width": args.width, "height": args.height,
     }
     if provider == "ai":
-        item["prompt"] = build_topic_prompt(profile, args.width, args.height)
+        item["prompt"] = build_topic_prompt(profile, args.width, args.height, style=style_obj)
+        item["style_selection"] = style_sel
+    if route_local:
+        instructions = ("本机离线模型直出：topic 已调用本机 ComfyUI（Qwen-Image-2.1 Turbo）生成并写回"
+                        "（image_origin=ai_local、image_scope=topic，0 公网积分）；如需重画加 --force 或换 --seed。")
+    elif provider == "ai":
+        instructions = ("本专题公网 AI 配额 1 张，且只允许用于专题总结图：按 items[0].prompt（风格 %s，"
+                        "参考示例见 references/illustration-styles/%s/examples/）用公网文生图工具生成图片，"
+                        "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/"
+                        "image_origin=ai/image_scope=topic。普通卡公网 AI 绘图禁用（本机模型可用 render --provider ai-local）。"
+                        % (style_id, style_id.split(":")[0]))
+    else:
+        instructions = ("非 AI 本地绘图：topic 已直接渲染并写回（image_origin=self、image_scope=topic）；"
+                        "如需重画加 --force。")
     spec = {
         "version": 1,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "scope": "topic",
-        "topic": title,
-        "profile": profile,
+        "scope": "topic", "topic": title, "profile": profile,
         "target": {"kind": ctx["kind"], "files": ctx["files"], "root": ctx["root"],
                    "standard": ctx["standard"]},
-        "out_dir": str(out_dir),
-        "size": {"width": args.width, "height": args.height},
-        "total": 1, "need": 1 if status == "need" else 0,
-        "keep": 1 if status == "keep" else 0,
-        "instructions": ("本专题 AI 配额 1 张，且只允许用于专题总结图：按 items[0].prompt 用文生图工具生成图片，"
-                         "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/image_origin=ai/"
-                         "image_scope=topic。普通卡配图不得使用 AI 绘图（用原文图/diagram/render 本地绘制）。") if provider == "ai" else (
-                         "非 AI 本地绘图：topic 已直接渲染并写回（image_origin=self、image_scope=topic）；"
-                         "如需重画加 --force。"),
-        "items": [item],
+        "out_dir": str(out_dir), "size": {"width": args.width, "height": args.height},
+        "total": 1, "need": 1 if status == "need" else 0, "keep": 1 if status == "keep" else 0,
+        "instructions": instructions, "items": [item],
     }
+    if provider == "ai":
+        spec["style"] = style_id
+        spec["style_variant"] = (style_sel or {}).get("variant") or ""
+        spec["style_source"] = (style_sel or {}).get("source") or ""
+        spec["style_reason"] = (style_sel or {}).get("reason") or ""
+        spec["style_selection"] = style_sel
+        spec["ai_backend"] = "local" if route_local else ("online" if ai_backend == "online" else "online_pending")
+        if example_rels:
+            spec["style_examples"] = example_rels
     spec_path = out_dir / "topic-spec.json"
 
     if provider != "ai":
@@ -1149,14 +1876,11 @@ def cmd_topic(args):
                 "out": existing, "image_ref": existing, "origin": rec.get("image_origin") or "self",
                 "scope": "topic", "caption": rec.get("image_caption") or caption,
                 "fingerprint": fp, "spec": str(spec_path),
-                "ai_used": rec.get("image_origin") == "ai",
+                "ai_used": rec.get("image_origin") in ("ai", "ai_local"),
                 "ai_quota": ("1/%d" if rec.get("image_origin") == "ai" else "0/%d") % policy["ai_max_per_topic"],
             }, ensure_ascii=False, separators=(",", ":")))
             return
         try:
-            outline = None
-            if getattr(args, "outline", None):
-                outline = json.loads(Path(args.outline).read_text(encoding="utf-8"))
             spoiler_terms = dr.spoiler_fragments([e["record"] for e in all_entries])
             overview = build_topic_overview(profile, outline=outline, spoiler_terms=spoiler_terms)
             hits = dr.find_spoiler_hits(overview_texts(overview), spoiler_terms)
@@ -1204,9 +1928,9 @@ def cmd_topic(args):
         }, ensure_ascii=False, separators=(",", ":")))
         return
 
-    # provider == "ai"：唯一允许的 AI 出口（每专题最多 1 张专题总结图）
+    # provider == "ai"：写 prompt 文档（本机直出或公网三步共用）
     write_json_atomic(spec_path, spec)
-    md = ["# AI 专题总结图任务（每专题配额 1 张）", "",
+    md = ["# AI 专题总结图任务（本机模型可用时直出；公网 AI 每专题配额 1 张）", "",
           "- 专题：%s（共 %d 张笔记：%s）" % (title, profile["total"], profile["type_mix"]),
           "- 载体笔记：%s%s（%s）" % (item["kid"],
                               (" / " + item["point_id"]) if item["point_id"] else "",
@@ -1214,19 +1938,121 @@ def cmd_topic(args):
                               if how != "first_without_image" else "默认选第一条尚无配图的笔记"),
           "- 输出：`%s`" % abs_out,
           "- 图注：%s" % caption,
-          "- 尺寸：%d×%d（4:3，PNG/JPG）" % (args.width, args.height),
+          "- 风格：%s（%s，来源 %s；%s）" % (
+              style_obj.get("name") or style_id, style_id,
+              (style_sel or {}).get("source") or "-",
+              (style_sel or {}).get("reason") or "显式指定"),
+          "- 内置示例：%s" % ("、".join("references/illustration-styles/%s/%s" % (style_id.split(":")[0], r)
+                                       for r in example_rels[:3]) + (" 等 %d 张" % len(example_rels)) if example_rels else "无"),
+          "- 尺寸：%d×%d（PNG/JPG）" % (args.width, args.height),
           "- 状态：%s" % status, ""]
     if status == "keep":
-        md += ["（该笔记已有 AI 专题总结图，保留：`%s`；需要重画请 topic 加 --force）" % existing, ""]
+        md += ["（该笔记已有专题总结图，保留：`%s`；需要重画请 topic 加 --force）" % existing, ""]
     else:
-        md += ["## 文生图 prompt", "", "```text", item["prompt"], "```", "",
-               "## 生成后写回", "",
-               "```bash",
-               "python3 scripts/card_illustration.py attach --%s ... \\" % ctx["kind"],
-               "  --spec %s" % spec_path,
-               "```", ""]
+        md += ["## 文生图 prompt", "", "```text", item["prompt"], "```", ""]
+        if route_local:
+            md += ["（默认 topic 在本机模型可用时会直接调用本机并写回，无需手工 attach；只有显式 --ai-backend online 或 --provider ai 本机不可用退回公网三步时，才需按下文用公网 AI 出图后 attach。）", ""]
+        else:
+            md += ["## 生成后写回", "",
+                   "```bash",
+                   "python3 scripts/card_illustration.py attach --%s ... \\" % ctx["kind"],
+                   "  --spec %s" % spec_path,
+                   "```", ""]
     prompt_path = out_dir / "topic-prompt.md"
     prompt_path.write_text("\n".join(md), encoding="utf-8")
+
+    if route_local:
+        if status == "keep":
+            print(json.dumps({
+                "status": "keep", "provider": "local-ai", "topic": title,
+                "anchor": {"id": item["id"], "kid": item["kid"], "point_id": item["point_id"],
+                           "selection": how, "replaces_image": item["replaces_image"]},
+                "out": existing, "image_ref": existing, "origin": rec.get("image_origin") or "self",
+                "scope": "topic", "caption": rec.get("image_caption") or caption,
+                "fingerprint": fp, "spec": str(spec_path), "style": style_id,
+                "ai_backend": "local",
+                "ai_used": rec.get("image_origin") in ("ai", "ai_local"),
+                "ai_credit_used": False,
+                "ai_quota": ("1/%d" if rec.get("image_origin") == "ai" else "0/%d") % policy["ai_max_per_topic"],
+            }, ensure_ascii=False, separators=(",", ":")))
+            return
+        res = local_ai.generate(item["prompt"], abs_out, args.width, args.height,
+                                seed=getattr(args, "seed", None),
+                                timeout=getattr(args, "timeout", None), log=_local_log)
+        if res.get("status") == "skipped_timeout":
+            print(json.dumps({"ok": False, "error": "local_ai_timeout",
+                              "detail": res.get("error"), "elapsed_s": res.get("elapsed_s"),
+                              "seed": res.get("seed"), "out": abs_out, "spec": str(spec_path),
+                              "prompt_md": str(prompt_path),
+                              "hint": "本机生成超时已中断，卡片未改动；换 --seed 重试或放宽 --timeout"},
+                             ensure_ascii=False), file=sys.stderr)
+            sys.exit(2)
+        if res.get("status") != "success":
+            print(json.dumps({"ok": False, "error": "local_ai_failed", "detail": res.get("error"),
+                              "elapsed_s": res.get("elapsed_s"), "out": abs_out, "spec": str(spec_path),
+                              "prompt_md": str(prompt_path)},
+                             ensure_ascii=False), file=sys.stderr)
+            sys.exit(1)
+        try:
+            info = image_info(abs_out)
+            if info.get("width") and info["width"] > 1440:
+                info, _ = shrink_to_width(abs_out, info, 1440)
+        except Exception as e:
+            _print_error_and_exit(str(e))
+        rec["image"] = make_image_ref(abs_out, ctx)
+        rec["image_caption"] = caption
+        rec["image_origin"] = "ai_local"
+        rec["image_scope"] = "topic"
+        backup_file(anchor["file"])
+        write_json_atomic(anchor["file"], ctx["containers"][anchor["file"]])
+        meta = {"provider": "local-ai", "generator": res.get("generator") or local_ai.GENERATOR,
+                "style": style_id, "seed": res.get("seed"), "elapsed_s": res.get("elapsed_s"),
+                "model": res.get("model")}
+        manifest = update_manifest(out_dir, [{
+            "id": anchor["id"], "kid": anchor["kid"], "point_id": item["point_id"],
+            "image": abs_out, "image_ref": rec["image"], "origin": "ai_local", "scope": "topic",
+            "caption": caption, "topic": title, "fingerprint": fp,
+            "provider": "local-ai", "generator": meta["generator"], "style": style_id,
+            "style_variant": (style_sel or {}).get("variant") or "",
+            "style_source": (style_sel or {}).get("source") or "",
+            "style_reason": (style_sel or {}).get("reason") or "",
+            "style_selection": style_sel,
+            "seed": meta["seed"], "elapsed_s": meta["elapsed_s"], "model": meta["model"],
+            "source": "", "prompt": item["prompt"],
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "width": info.get("width"), "height": info.get("height"),
+        }])
+        item.update({"status": "rendered", "provider": "local-ai", "out": abs_out,
+                     "image_ref": rec["image"], "origin": "ai_local"})
+        spec["status"] = "rendered"
+        spec["ai_backend"] = "local"
+        spec["generator"] = meta
+        write_json_atomic(spec_path, spec)
+        print(json.dumps({
+            "status": "rendered", "provider": "local-ai", "fallback": None,
+            "topic": title, "anchor": {"id": item["id"], "kid": item["kid"],
+                                       "point_id": item["point_id"], "selection": how,
+                                       "replaces_image": item["replaces_image"]},
+            "out": abs_out, "image_ref": rec["image"], "origin": "ai_local", "scope": "topic",
+            "caption": caption, "fingerprint": fp, "source": "",
+            "width": info.get("width"), "height": info.get("height"),
+            "spec": str(spec_path), "prompt_md": str(prompt_path), "manifest": manifest,
+            "style": style_id, "generator": meta["generator"], "model": meta["model"],
+            "style_selection": style_sel,
+            "seed": meta["seed"], "elapsed_s": meta["elapsed_s"],
+            "ai_backend": "local", "ai_used": True, "ai_credit_used": False,
+            "ai_quota": "0/%d" % policy["ai_max_per_topic"],
+        }, ensure_ascii=False, separators=(",", ":")))
+        return
+
+    # 非本机直出：公网 AI 三步（显式 --ai-backend online）或本机不可用自动退回（auto）
+    fallback = None
+    fallback_reasons = []
+    pending_backend = "online"
+    if ai_backend == "auto":
+        fallback = "local_unavailable"
+        fallback_reasons = (local_info or {}).get("reasons") or []
+        pending_backend = "online_pending"
     print(json.dumps({
         "topic": title, "total_cards": profile["total"], "type_mix": profile["type_mix"],
         "anchor": {"id": item["id"], "kid": item["kid"], "point_id": item["point_id"],
@@ -1234,8 +2060,11 @@ def cmd_topic(args):
         "status": status, "spec": str(spec_path), "prompt_md": str(prompt_path),
         "out": abs_out, "image_ref": item["image_ref"], "caption": caption,
         "fingerprint": fp, "profile": profile,
-        "ai_used": provider == "ai" and status != "keep",
-        "ai_quota": ("1/%d" if (provider == "ai" and status != "keep")
+        "style": style_id, "ai_backend": pending_backend,
+        "fallback": fallback, "fallback_reasons": fallback_reasons,
+        "ai_used": status != "keep",
+        "ai_credit_used": status != "keep",
+        "ai_quota": ("1/%d" if (status != "keep")
                      or (status == "keep" and rec.get("image_origin") == "ai")
                      else "0/%d") % policy["ai_max_per_topic"],
     }, ensure_ascii=False, indent=2))
@@ -1333,6 +2162,17 @@ def cmd_spec(args):
 
 def cmd_render(args):
     provider = getattr(args, "provider", "pillow") or "pillow"
+    style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
+    if provider == "ai-local":
+        probe_info = local_ai.probe()
+        if not probe_info.get("available"):
+            reasons = probe_info.get("reasons") or ["unknown"]
+            print(json.dumps({"ok": False, "error": "local_ai_unavailable", "reasons": reasons,
+                              "hint": "本机离线模型不可用：改用 --provider pillow/drawio 本地非 AI 绘制，"
+                                      "或排查 python3 scripts/local_image_backend.py doctor；"
+                                      "公网 AI 只允许 topic --provider ai --ai-backend online（每专题 1 张）"},
+                             ensure_ascii=False), file=sys.stderr)
+            sys.exit(1)
     if provider == "pillow" and not _pil():
         raise SystemExit("缺少 Pillow，无法离线渲染主题图；请安装 Pillow（pip install pillow）"
                          "或 --provider drawio（本地绘制，0 AI 积分）。")
@@ -1358,6 +2198,43 @@ def cmd_render(args):
         filename = "%s-%s-%s.png" % (base, slug, fp)
         abs_out = str((out_dir / filename).resolve())
         meta = None
+        origin = "ai_local" if provider == "ai-local" else "self"
+        card_style_obj, card_style_sel = None, None
+        if provider == "ai-local":
+            spoiler_terms = dr.spoiler_fragments([rec])
+            safe_branches = [b for b in branches
+                             if not (spoiler_terms and any(t in str(b.get("value") or "") for t in spoiler_terms))]
+            root_style = None
+            try:
+                root_style = load_style("cankao")
+            except SystemExit:
+                pass
+            card_style_obj, card_style_sel = resolve_style(
+                style, style_profile_from_view(view, safe_branches),
+                out_dir=out_dir, style_file=getattr(args, "style_file", None),
+                filename_hint=base, root_style=root_style)
+            prompt = build_card_prompt(view, safe_branches, args.width, args.height, style=card_style_obj)
+            res = local_ai.generate(prompt, abs_out, args.width, args.height,
+                                    seed=getattr(args, "seed", None),
+                                    timeout=getattr(args, "timeout", None), log=_local_log)
+            if res.get("status") == "skipped_timeout":
+                print(json.dumps({"ok": False, "error": "local_ai_timeout", "detail": res.get("error"),
+                                  "elapsed_s": res.get("elapsed_s"), "seed": res.get("seed"),
+                                  "kid": entry["kid"], "out": abs_out,
+                                  "hint": "本机生成超时已中断，卡片未改动；换 --seed 重试或放宽 --timeout"},
+                                 ensure_ascii=False), file=sys.stderr)
+                sys.exit(2)
+            if res.get("status") != "success":
+                print(json.dumps({"ok": False, "error": "local_ai_failed", "detail": res.get("error"),
+                                  "elapsed_s": res.get("elapsed_s"), "kid": entry["kid"], "out": abs_out},
+                                 ensure_ascii=False), file=sys.stderr)
+                sys.exit(1)
+            meta = {"provider": "local-ai", "source": "", "fallback": None,
+                    "generator": res.get("generator") or local_ai.GENERATOR,
+                    "style": card_style_sel.get("style") or card_style_obj.get("id"),
+                    "style_selection": card_style_sel,
+                    "seed": res.get("seed"),
+                    "elapsed_s": res.get("elapsed_s"), "model": res.get("model"), "prompt": prompt}
         if provider in ("drawio", "auto"):
             spoiler_terms = dr.spoiler_fragments([rec])
             sections = []
@@ -1378,7 +2255,7 @@ def cmd_render(args):
                     _print_error_and_exit(str(e))
                 warnings.append("drawio 不可用，已降级 Pillow：%s" % e)
                 meta = None
-        if meta is None:
+        if meta is None and provider != "ai-local":
             meta = render_topic_png(view, branches, abs_out,
                                     width=args.width, height=args.height, theme=args.theme)
             meta["provider"] = "pillow"
@@ -1386,19 +2263,28 @@ def cmd_render(args):
         if meta.get("provider") and meta["provider"] not in rendered_providers:
             rendered_providers.append(meta["provider"])
         rec["image"] = make_image_ref(abs_out, ctx)
-        rec["image_caption"] = build_caption(view["title"], "self")
-        rec["image_origin"] = "self"
+        rec["image_caption"] = build_caption(view["title"], origin)
+        rec["image_origin"] = origin
         changed_files.add(entry["file"])
         generated += 1
-        manifest_rows.append({
+        row = {
             "id": entry["id"], "kid": entry["kid"], "point_id": entry["point_id"],
-            "image": abs_out, "image_ref": rec["image"], "origin": "self",
+            "image": abs_out, "image_ref": rec["image"], "origin": origin,
             "caption": rec["image_caption"], "topic": view["title"],
             "fingerprint": fp, "provider": meta.get("provider"),
             "source": meta.get("source") or "",
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "prompt": build_prompt(view, branches, args.width, args.height),
-        })
+            "prompt": meta.get("prompt") or build_prompt(view, branches, args.width, args.height),
+        }
+        if provider == "ai-local":
+            sel = meta.get("style_selection") or {}
+            row.update({"generator": meta.get("generator"), "style": meta.get("style"),
+                        "style_variant": sel.get("variant") or "",
+                        "style_source": sel.get("source") or "",
+                        "style_reason": sel.get("reason") or "",
+                        "style_selection": sel,
+                        "seed": meta.get("seed"), "elapsed_s": meta.get("elapsed_s"), "model": meta.get("model")})
+        manifest_rows.append(row)
     for file in sorted(changed_files):
         backup_file(file)
         write_json_atomic(file, ctx["containers"][file])
@@ -1409,6 +2295,7 @@ def cmd_render(args):
         "total": len(ctx["entries"]), "generated": generated, "kept": kept,
         "provider": (rendered_providers[0] if len(rendered_providers) == 1 else
                      ("mixed" if rendered_providers else "none")),
+        "origin": "ai_local" if provider == "ai-local" else "self",
         "out_dir": str(out_dir), "image_ratio": overall_ratio(ctx["entries"]),
         "manifest": manifest, "warnings": warnings,
     }
@@ -1496,9 +2383,9 @@ def cmd_attach(args):
                 info = info2
         scope = str(item.get("scope") or "card").strip() or "card"
         if scope == "topic":
-            # 专题总览图：尊重 item.origin（ai=文生图 / self=本地自绘），不再强行标成 ai
+            # 专题总览图：尊重 item.origin（ai=公网文生图 / ai_local=本机模型 / self=本地自绘）
             origin = str(item.get("origin") or "ai").strip()
-            if origin not in ("ai", "self"):
+            if origin not in ("ai", "self", "ai_local"):
                 origin = "ai"
             title = item.get("title") or item.get("topic") or ""
             caption = item.get("caption") or build_topic_caption(title, origin)
@@ -1510,12 +2397,17 @@ def cmd_attach(args):
                 caption = caption.rstrip("。") + "（自绘）"
         else:
             origin = args.origin
+            if str(item.get("origin") or "") == "ai_local" and origin == "self":
+                origin = "ai_local"
             if origin == "ai" or str(item.get("origin") or "") == "ai":
-                raise SystemExit("拒绝写回单卡 AI 图：AI 绘图只允许用于专题总结图（scope=topic，每专题最多 1 张）。"
-                                 "单卡配图请用原文图、diagram（archify）或 render --provider drawio/Pillow（0 积分）。")
+                raise SystemExit("拒绝写回单卡 AI 图：公网 AI 只允许用于专题总结图（scope=topic，每专题最多 1 张）。"
+                                 "单卡配图请用本机模型（render --provider ai-local，image_origin=ai_local）、"
+                                 "原文图、diagram（archify）或 render --provider drawio/Pillow。")
             caption = item.get("caption") or build_caption(item.get("title", ""), origin)
             if origin == "self" and not caption.startswith("自绘"):
                 caption = "自绘：" + caption
+            if origin == "ai_local" and not caption.startswith("AI图"):
+                caption = "AI图：" + caption
         rec["image"] = make_image_ref(out, ctx)
         rec["image_caption"] = caption
         rec["image_origin"] = origin
@@ -1636,14 +2528,27 @@ def main(argv=None):
         p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
                        help="只处理指定 kid 的卡片（可多个）")
 
-    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图；默认本地非 AI 绘制直出，--provider ai 才消耗 AI 积分，每专题最多 1 张）")
+    tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图；默认本机离线模型可用就直出 ai_local，不可用降级 draw.io/Pillow；显式 --provider drawio/pillow 强制非 AI，显式 --ai-backend online 走公网 AI）")
     add_target(tp)
     tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
     tp.add_argument("--provider", choices=["auto", "drawio", "pillow", "ai"], default=None,
                     help="绘图后端：不传取 config.json illustration.topic_provider（默认 auto）；"
-                         "auto=draw.io 优先、失败降级 Pillow；drawio；pillow；"
-                         "ai=主题总结图唯一 AI 出口（出 prompt → 外部 AI 出图 → attach，消耗 1 次积分，每专题最多 1 张）；"
-                         "已有专题图且未 --force 时保留不重复消耗")
+                         "auto=本机离线模型可用就直出 ai_local（0 公网积分），不可用才降级 draw.io→Pillow；"
+                         "drawio/pillow=强制非 AI；"
+                         "ai=AI 专题总结图（每专题最多 1 张）：默认 --ai-backend auto，本机可用就调本机"
+                         "（image_origin=ai_local，0 公网积分），本机不可用才退回旧三步出 prompt 等公网 AI 出图；"
+                         "已有专题总结图且未 --force 时保留")
+    tp.add_argument("--ai-backend", dest="ai_backend", choices=["auto", "local", "online"], default="auto",
+                    help="AI 绘图后端：auto=本机可用就本机直出、否则退回公网三步（默认）；"
+                         "local=只走本机（不可用报错退出）；online=用户明确要求公网 AI，不探测本机直接出 prompt/spec"
+                         "（provider=auto 时单独传 --ai-backend online 也可跳过本机直走公网）")
+    tp.add_argument("--style", default=None,
+                    help="绘图风格：默认 auto（按专题内容动态匹配 references/illustration-styles 下各版式；"
+                         "都不匹配时自动设计专题专属风格）；也可显式指定 cankao / paper / cankao:steps 等锁定风格")
+    tp.add_argument("--style-file", dest="style_file", default=None,
+                    help="显式指定自定义风格 JSON 文件（不参与动态匹配，也不写回公共风格库）")
+    tp.add_argument("--seed", type=int, default=None, help="本机模型随机种子（固定可复现；不传随机并记录）")
+    tp.add_argument("--timeout", type=int, default=None, help="本机单张生成超时秒数（默认 900；到点中断跳过，退出码 2）")
     tp.add_argument("--outline", default=None,
                     help="可选：总览图板块 JSON {title?, sections:[{label, items}]}，覆盖自动聚合的板块")
     tp.add_argument("--force", action="store_true", help="载体卡已有专题总结图时也重新生成")
@@ -1658,11 +2563,19 @@ def main(argv=None):
     sp.add_argument("--height", type=int, default=900)
     sp.set_defaults(func=cmd_spec)
 
-    rp = sub.add_parser("render", help="本地非 AI 渲染单卡主题图并写回（Pillow 或 draw.io）")
+    rp = sub.add_parser("render", help="单卡主题图并写回：本地非 AI（Pillow/draw.io）或本机离线模型（--provider ai-local）")
     add_target(rp)
-    rp.add_argument("--provider", choices=["pillow", "drawio", "auto"], default="pillow",
+    rp.add_argument("--provider", choices=["pillow", "drawio", "auto", "ai-local"], default="pillow",
                     help="单卡绘图后端：pillow(默认，最快) / drawio(纸感卡片图，保留 .drawio 源文件) / "
-                         "auto(drawio 优先，失败降级 pillow)")
+                         "auto(drawio 优先，失败降级 pillow) / ai-local(本机离线模型 Qwen-Image-2.1 Turbo，"
+                         "约 3 分钟一张，image_origin=ai_local，0 公网积分；不可用直接报错不降级)")
+    rp.add_argument("--style", default=None,
+                    help="ai-local 绘图风格：默认 auto（按单卡主题内容动态匹配版式；都不匹配时自动设计专属风格）；"
+                         "也可显式指定 cankao / paper / cankao:steps 等锁定风格")
+    rp.add_argument("--style-file", dest="style_file", default=None,
+                    help="显式指定自定义风格 JSON 文件（不参与动态匹配）")
+    rp.add_argument("--seed", type=int, default=None, help="ai-local 随机种子")
+    rp.add_argument("--timeout", type=int, default=None, help="ai-local 单张生成超时秒数（默认 900，超时退出码 2）")
     rp.add_argument("--force", action="store_true", help="已有配图也重画")
     rp.add_argument("--theme", choices=sorted(THEMES), default="paper")
     rp.add_argument("--width", type=int, default=1200)
@@ -1686,10 +2599,10 @@ def main(argv=None):
     add_target(at, required=False)
     at.add_argument("--spec", default=None,
                     help="spec.json 路径；未传 --cards/--atoms 时必填，用于推断写回目标")
-    at.add_argument("--origin", choices=["ai", "self"], default="self",
-                    help="写回的 image_origin，默认 self（本地/自绘，0 AI 积分）；"
-                         "单卡（scope=card）传 ai 会被拒绝，AI 只允许写回专题总结图"
-                         "（spec item 的 scope=topic，按 item.origin 写回 ai 或 self）")
+    at.add_argument("--origin", choices=["ai", "self", "ai_local"], default="self",
+                    help="写回的 image_origin，默认 self（本地/自绘，0 AI 积分）；ai_local=本机模型出图；"
+                         "单卡（scope=card）传 ai（公网）会被拒绝，公网 AI 只允许写回专题总结图；"
+                         "spec item 的 scope=topic 时按 item.origin 写回 ai / ai_local / self")
     at.add_argument("--max-width", dest="max_width", type=int, default=1440,
                     help="超过该宽度的图自动等比缩小（0=不缩）")
     at.add_argument("--require-all", dest="require_all", action="store_true",

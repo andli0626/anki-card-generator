@@ -244,7 +244,7 @@ class ReviewPacketAndFingerprintTest(unittest.TestCase):
         # atoms：topic → 出图落盘 → attach 只传 --spec → 写回 atoms
         delivery.write(self.atoms, {"atoms": [dict(self.qa, image=""), dict(self.cloze)]})
         with redirect_stdout(io.StringIO()):
-            card_illustration.main(["topic", "--atoms", str(self.atoms), "--provider", "ai"])
+            card_illustration.main(["topic", "--atoms", str(self.atoms), "--provider", "ai", "--ai-backend", "online"])
         spec_path = self.root / "figs/illustrations/topic-spec.json"
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
         Path(spec["items"][0]["out"]).write_bytes(PNG_1X1)
@@ -264,7 +264,7 @@ class ReviewPacketAndFingerprintTest(unittest.TestCase):
         delivery.write(cfile, {"deck": "缓存与检索", "cards": [dict(self.qa, image="")]})
         with redirect_stdout(io.StringIO()):
             card_illustration.main(["topic", "--cards", str(cfile), "--out-dir", str(cards_dir / "figs"),
-                                    "--provider", "ai"])
+                                    "--provider", "ai", "--ai-backend", "online"])
         cspec = cards_dir / "figs/topic-spec.json"
         cdata = json.loads(cspec.read_text(encoding="utf-8"))
         Path(cdata["items"][0]["out"]).write_bytes(PNG_1X1)
@@ -294,7 +294,7 @@ class ReviewPacketAndFingerprintTest(unittest.TestCase):
         (self.root / "plan/atoms/part-01.json.before-illustration.json").write_text(
             json.dumps({"atoms": [dict(self.qa, point_id="stale-bak")]}, ensure_ascii=False), encoding="utf-8")
         with redirect_stdout(io.StringIO()):
-            card_illustration.main(["topic", "--atoms", str(self.atoms), "--provider", "ai"])
+            card_illustration.main(["topic", "--atoms", str(self.atoms), "--provider", "ai", "--ai-backend", "online"])
         spec_path = self.root / "figs/illustrations/topic-spec.json"
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
         Path(spec["items"][0]["out"]).write_bytes(PNG_1X1)

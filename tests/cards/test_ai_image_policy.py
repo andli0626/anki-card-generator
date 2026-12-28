@@ -188,7 +188,7 @@ class AiIllustrationCommandsTests(unittest.TestCase):
         self.assertIn("拒绝写回单卡 AI 图", str(cm2.exception))
 
     def test_topic_ai_allowed_and_attach_writes_topic_scope(self):
-        res = json.loads(self._run("topic", "--atoms", str(self.atoms), "--provider", "ai"))
+        res = json.loads(self._run("topic", "--atoms", str(self.atoms), "--provider", "ai", "--ai-backend", "online"))
         self.assertTrue(res["ai_used"])
         self.assertEqual(res["ai_quota"], "1/1")
         spec_path = Path(res["spec"])

@@ -176,3 +176,31 @@
 - 规则：两条路径分工固定——页面能在本机真实运行就 `page_shots.py` 实拍（`page_live`，图注「页面实拍：」开头）；缺私服依赖/后端/设备宿主就用 `page_replica.py` 按源码证据做**静态复刻**（`page_mock`，图注「页面复刻（静态）：」开头，图顶部固定「页面静态复刻（非真机）· 依据源码绘制」标识条）。**不能把静态复刻冒充真实运行截图**（图注/正文/`image_origin` 三处一致，禁写实拍/真机截图/运行截图）；**前端页面卡片不能只给结构图**，流程固定为：侦察页面 → 填 `plan/pages.json` → 能跑实拍/不能跑静态复刻 → 看 `_contact-sheet.jpg` 逐张核对 → 写页面卡。
 - 静态复刻红线：HTML 自包含离线（无脚本/CDN/外链字体/远程图，浏览器层阻断 HTTP(S)）；每页填源码文件+行号，画面文案必须能在这些行区间找到，示例数据只能走 `sample_texts` 并进报告单列；空白页/文件缺失/文案对不上/截图失败硬报错，不产图也不写回卡片（落盘与挂卡原子）；报告记录平台、视口、来源哈希、图片哈希、`capture_kind`、示例文案与挂卡，`check_cards.py` 对比清单与报告，缺图/改哈希/来源不一致/静态复刻标成实拍都拦。
 - 已固化为检查：`tests/code/test_page_replica.py`（五端渲染尺寸/非空白/无外链/网络阻断、来源文案校验与 sample_texts、截图失败不写卡、静态复刻标实拍/缺图/改哈希/清单报告不一致拦截、旧专题 `--allow-missing-page-shots`、Vue/WXML/Android/iOS 页面扫描与第三方排除）；`nqt-study` 五端 6 图回归产物在 `nqt-study/anki/page-shot-regression-20261226/`。
+
+## 2026-12-28 · AI 绘图接入本机离线模型（ai_local）与旧测试误触真机
+
+- 现象：把 `topic --provider ai` 默认改为 `--ai-backend auto`（本机 ComfyUI 可用就直接生成）后，原有一批「`topic --provider ai` 走公网旧三步」的回归测试在本机会真去拉起 ComfyUI 出图（单张 3 分钟）；另 `test_topic_prompt_summarizes_whole_topic_without_answers` 断言的「专题总结图」「【…】」是旧纸张风 prompt 文案，默认改 GA成都风格模板后不匹配。
+- 根因：AI 后端默认值从「总是三步」改成「本机优先」属于行为变更；旧测试没有绑定后端（也没禁本机），默认风格模板替换了旧 prompt 结构。`check_cards` 只认 `ai/self` 会把本机专题图判成缺图；`delivery.review_brief_md` 与 `交付说明.md` 只统计公网 AI。
+- 规则：本机离线模型出图用独立 `image_origin=ai_local`（不计公网 AI 配额，但 `ai_policy=off` 一并禁用）；本机不可用才退回旧三步并写 `fallback=local_unavailable`/`ai_backend=online_pending`；单卡本机 AI 图注必须以「AI图：」开头，公网 AI 仍禁单卡。测试旧三步要显式 `--ai-backend online`，跑全量测试可设 `ANKI_LOCAL_IMAGE_DISABLE=1` 防止真机误触；本机后端 `local_image_backend.py` 与 `local-image-gen` 技能同源，改一处要同步另一处。
+- 已固化为检查：`tests/code/test_local_image_backend.py`（probe 可用/缺模型/缺目录/缺 venv/禁用、generate 成功/超时中断/启动失败）、`tests/code/test_card_local_ai.py`（topic auto 直出 ai_local、auto 不可用退回三步、local 不可用退出 1、超时退出 2 不改卡、style/seed 透传、render ai-local、attach ai_local、check_cards `local_ai_images` 与 `ai_policy=off`、brief 行、merge 继承）；全量 280 项 + SMOKE OK。
+
+## 2026-12-28 · 本机 AI 专题图：outline 只对非 AI 生效、英文标签截半、重跑另挑载体卡
+
+- 现象：`topic --provider ai --outline plan/topic-outline.json --force` 出的专题图标题/板块仍是自动聚合结果，卡片标签变成 `Ontolo` / `LLMWik` / `AgentH`；再次 `--force` 时新图挂到了另一张笔记，旧载体卡残留指向已删除旧图的引用。
+- 根因：`cmd_topic()` 先构造 AI 提示词，`--outline` 到后面的非 AI 分支才读取，AI 路径从未把 outline 写入 `profile`；`_clip_label(x, 6)` 先删空格再硬切 6 字符，英文技术词必截半；`pick_topic_anchor()` 永远优先「第一条无配图笔记」，不识别已有 `image_scope=topic` 的载体卡。
+- 规则：`--outline` 必须在 `cmd_topic()` 入口统一加载并同时作用于标题/指纹/提示词/图注/文件名；英文标签不得按固定字符数拦腰截断，要按词边界保留完整术语；已有专题图时必须优先沿用原载体卡（`existing_topic`），keep 与 `--force` 都不得换卡重复挂专题图。
+- 已固化为检查：`tests/code/test_card_local_ai.py` 新增 `test_topic_ai_honors_outline_and_keeps_english_labels`（断言 outline 标题/板块/关键词进入提示词、英文术语完整）与 `test_topic_ai_reuses_existing_topic_anchor`（keep/--force 均保持同一载体卡且第二张卡不被挂图）；`tests/code/test_card_illustration.py` 更新已有专题图选择行为断言；全量 282 项 + SMOKE OK。
+
+## 2026-12-28 · 专题总结图默认命令绕过本机 AI 路由（只认显式 --provider ai）
+
+- 现象：本机离线模型 `doctor` 显示可用，但直接运行 `card_illustration.py topic --atoms ... --outline ...` 生成的专题图是 `provider=drawio`、`origin=self`，并未调用本机 ComfyUI；只有显式 `--provider ai` 才会走本机 AI。
+- 根因：`cmd_topic()` 的 `provider` 默认取 `config.json` 的 `illustration.topic_provider`（`"auto"`），而本机探测/生成逻辑全部包在 `if provider == "ai":` 内；`"auto"` 只会落到后面的 draw.io/Pillow 分支。即“v1.24 接线”只接了显式 AI 入口，没改默认路由，属于需求与实现口径不一致。
+- 规则：默认口径“本机可用就直出本机、只有显式要求公网 AI 才走公网”必须在 `provider == "auto"` 分支实现：先只读探测本机，可用→`provider=ai` + `ai_backend=local` 直出 `ai_local`；不可用→降级 draw.io/Pillow；显式 `--provider drawio/pillow` 强制跳过探测；显式 `--ai-backend online`（可单用）直接走公网三步。新增「默认行为」需求时，测试必须覆盖“不传任何相关参数”的调用形态，不能只测显式开关。
+- 已固化为检查：`tests/code/test_card_local_ai.py` 新增默认命令直出 `ai_local`、auto 不可用降级非 AI 且不调用 `generate()`、显式 `pillow`/`online` 不探测本机 3 项回归；`tests/code/test_non_ai_illustration.py` 测试夹具显式 mock 本机不可用；`tests/smoke/run_smoke.py` 设 `ANKI_LOCAL_IMAGE_DISABLE=1` 保持冒烟不依赖本机模型。
+
+## 2026-12-28 · 并行会话共用本机 ComfyUI：先完成者停服务杀掉别人排队的 prompt，丢任务后空等超时
+
+- 现象：多个专题会话同时用本机离线模型出专题图时，A 会话拉起的 ComfyUI 被 B 会话复用提交了第二个 prompt；A 完成后按「只停自己拉起的服务」直接 kill 掉服务，B 的 prompt 还没开始就静默消失，B 只能空等 `/history/<自己的 prompt_id>` 直到超时（900s）才报超时。
+- 根因：① `stop_server()` 停服务前不看 `/queue` 是否有别的 prompt 在跑/排队；② `generate()` 轮询只看自己 prompt 的 `/history`，服务重启/队列清空后 prompt 丢失与「还在排队」无法区分，只能等超时；③ 提交瞬间若正好撞上别人停服务会直接 `submit_failed` 不重试。
+- 规则：停服务前必须查 `/queue`（`queue_running`/`queue_pending` 非空或查不到都按「忙」跳过，保留服务与 state 文件）；`generate()` 收尾时无论服务是否自己拉起，只要队列空就调用 `stop_server()`（最后完成的会话关灯，队列忙则自动跳过）；轮询时若 prompt 既不在 `/history` 也不在 `/queue` 连续 2 次即判 `prompt_lost`，对 `prompt_lost`/`submit_failed`/`server_lost` 自动用同一 seed 重提一次（`retries=1`），不空等超时。`local-image-gen` 同源脚本（`comfy.py`/`genimage.py`）同步同一口径。
+- 已固化为检查：`tests/code/test_local_image_backend.py` 新增 `test_stop_server_skips_when_queue_busy`、`test_stop_server_stops_when_queue_idle`、`test_queue_has_work_true_when_queue_unreachable`、`test_generate_prompt_lost_retries_once`、`test_generate_prompt_lost_without_retry_errors_fast`。

@@ -217,8 +217,8 @@ def merge(args, root, stage, old, chunks):
     if getattr(args, "allow_legacy_ai", False):
         argv.append("--allow-legacy-ai")
     old_cards = old.get("cards", [])
-    # 累计交付/重导：历史账本里已有专题总结图（AI 文生图或本地非 AI 自绘）时，本批只新增其它卡不重报缺专题图
-    inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "self")
+    # 累计交付/重导：历史账本里已有专题总结图（AI 文生图/本机模型/本地非 AI 自绘）时，本批只新增其它卡不重报缺专题图
+    inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "ai_local", "self")
                           and c.get("image_scope") == "topic" for c in old_cards)
     if (getattr(args, "allow_no_topic_image", False) or getattr(args, "allow_no_self_image", False)
             or inherited_topic):
@@ -298,9 +298,9 @@ def review(args, root, stage, old, history, cfg, report, sources):
             code = problem.get("code") or "check_error"
             msg = "%s: %s" % (code, problem["msg"])
             if code == "topic_illustration_required":
-                msg += ('。prepare 前用一条本地非 AI 命令直出专题图（draw.io 优先、Pillow 兜底，0 积分）：'
-                        'python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json'
-                        '（显式 --provider ai 才用 AI 生成专题总结图，每专题最多 1 张，消耗 1 次积分）')
+                msg += ('。prepare 前用一条本地非 AI 命令直出专题图（draw.io 优先、Pillow 兜底，0 积分）；'
+                        '或 topic --provider ai 生成专题图（默认本机离线模型可用就直接调本机、0 公网积分，'
+                        '本机不可用退回旧三步；显式 --ai-backend online 才走公网 AI，每专题最多 1 张）')
             raise ValueError(msg)
         errors[problem["card"]].append(problem["msg"])
     tasks, changes = [], {"added": [], "updated": [], "retained": []}
@@ -453,9 +453,12 @@ def review_brief_md(report, tasks, pending, changes, kp):
     ai = report.get("ai_images")
     if isinstance(ai, dict) and ai:
         origins = report.get("image_origins") or {}
-        lines.append("- 配图来源：ai %d（专题 %d / 普通卡 %d，配额 %d/专题），self %d，book %d，code %d，web %d" % (
+        lai = report.get("local_ai_images") or {}
+        lines.append("- 配图来源：ai %d（专题 %d / 普通卡 %d，配额 %d/专题），self %d，book %d，code %d，web %d；"
+                     "ai_local %d（专题 %d / 普通卡 %d，本机离线模型，0 公网积分）" % (
             ai.get("total", 0), ai.get("topic", 0), ai.get("card", 0), ai.get("max_per_topic", 1),
-            origins.get("self", 0), origins.get("book", 0), origins.get("code", 0), origins.get("web", 0)))
+            origins.get("self", 0), origins.get("book", 0), origins.get("code", 0), origins.get("web", 0),
+            lai.get("total", 0), lai.get("topic", 0), lai.get("card", 0)))
         lines.append("- 页面图：page_live 实拍 %d 张，page_mock 静态复刻 %d 张（静态复刻非真机/非运行截图，图注以「页面复刻（静态）：」开头）" % (
             origins.get("page_live", 0), origins.get("page_mock", 0)))
         ps = report.get("page_shots") or {}
@@ -575,15 +578,17 @@ def run(args, root, stage):
     files.extend((p, root / p.relative_to(stage)) for p in (gen / "history").iterdir())
     write(out / "changes.json", changes)
     ai = report.get("ai_images") or {}
+    lai = report.get("local_ai_images") or {}
     porig = report.get("image_origins") or {}
     (out / "交付说明.md").write_text(
         "# %s\n\n第 %d 次累计交付，共 %d 张。新增 %d 张，更新 %d 张，保留 %d 张。\n\n"
         "本次待处理 %d 条，详情见 ../review/待处理.md。请只导入 cards.apkg，TSV 仅供查阅。\n\n"
-        "本专题配图：AI %d/%d 张（仅专题总结图可用 AI），其余为原文图/本地绘制（0 AI 积分）。\n"
+        "本专题配图：AI %d/%d 张（公网 AI，仅专题总结图可用），本机离线模型 %d 张（ai_local，0 公网积分），"
+        "其余为原文图/本地非 AI 绘制（0 AI 积分）。\n"
         "页面图：page_live 实拍 %d 张，page_mock 静态复刻 %d 张（静态复刻按源码绘制，非真机/非运行截图）。\n" %
         (cfg["deck"], ledger["generation"], len(approved), len(changes["added"]), len(changes["updated"]),
          len(changes["retained"]), len(pending),
-         ai.get("total", 0), ai.get("max_per_topic", 1),
+         ai.get("total", 0), ai.get("max_per_topic", 1), lai.get("total", 0),
          porig.get("page_live", 0), porig.get("page_mock", 0)), encoding="utf-8")
     assets = {gen / path for c in cfg["cards"] for path in c.get("media_snapshot", {}).values()}
     for p in [*assets, gen / "cards.json", gen / "deck.json", *out.iterdir(), gen / "identity.json"]:
@@ -633,7 +638,7 @@ def main(argv=None):
     parser.add_argument("--allow-no-topic-image", "--allow-no-self-image",
                         dest="allow_no_topic_image", action="store_true",
                         help="旧专题兼容：允许没有专题总结图（默认每个专题至少需要一条带专题总结图的笔记："
-                             "本地非 AI 自绘 image_origin=self 或 AI 专题总结图 image_origin=ai + "
+                             "本地非 AI 自绘 image_origin=self，AI 专题总结图 image_origin=ai / ai_local + "
                              "image_scope=topic）；--allow-no-self-image 为同义别名")
     parser.add_argument("--ai-policy", dest="ai_policy", choices=("topic-only", "off", "allow"), default=None,
                         help="透传 check_cards --ai-policy：默认取 config.json illustration.ai_policy（topic-only）")

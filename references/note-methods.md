@@ -103,14 +103,14 @@
 
 ## 十、专题总结图（每次必做）+ 按需本地主题配图（AI 仅专题图 1 张/专题）
 
-**默认口径：每次生成一个专题，至少 1 条笔记要带一张「专题总结图」**（默认本地非 AI 绘制、0 积分：`image_origin: "self"`、`image_scope: "topic"`，图注「专题图：…（自绘）——…」；显式 `--provider ai` 才用 AI 生成 1 张/专题、`image_origin: "ai"`，消耗 1 次积分），让学习者一眼看懂整个专题是什么；**其余配图按需且禁止单卡 AI**，不强制每张卡有图。`check_cards.py` 默认校验专题总结图（缺图 `topic_illustration_required`）与 AI 配额（非专题 AI 图 `ai_image_non_topic`、超配额 `ai_image_over_budget`），并按 `--profile` 给比例建议告警。只有专题明确要求每卡有图时才加 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容，旧专题续写可加 `--allow-legacy-ai`。完整流程见 `references/topic-illustrations.md`。
+**默认口径：每次生成一个专题，至少 1 条笔记要带一张「专题总结图」**（默认本机离线模型可用就直出 `image_origin: "ai_local"`、`image_scope: "topic"`、图注「专题图：…」，0 公网积分；本机不可用才降级本地非 AI：`image_origin: "self"`、图注「专题图：…（自绘）——…」；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题、`image_origin: "ai"`，消耗 1 次积分），让学习者一眼看懂整个专题是什么；**其余配图按需且禁止单卡 AI**，不强制每张卡有图。`check_cards.py` 默认校验专题总结图（缺图 `topic_illustration_required`）与 AI 配额（非专题 AI 图 `ai_image_non_topic`、超配额 `ai_image_over_budget`），并按 `--profile` 给比例建议告警。只有专题明确要求每卡有图时才加 `--require-all-images`；`--allow-missing-image` 仅为旧命令兼容，旧专题续写可加 `--allow-legacy-ai`。完整流程见 `references/topic-illustrations.md`。
 
-**专题总结图一条命令（必做，默认非 AI）**：
+**专题总结图一条命令（必做，默认本机模型可用直出 ai_local、不可用降级非 AI）**：
 
 ```bash
-python3 card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json   # 一条命令直出并写回（draw.io 优先，失败降级 Pillow）
+python3 card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json   # 一条命令直出并写回：本机模型可用直出 ai_local；不可用降级 draw.io/Pillow 本地非 AI
 # 旧式独立 merge 已有 gen/cards.json 用 --cards gen/cards.json；--outline outline.json 可手工指定板块
-# 仅显式 --provider ai 才走专题总结图 AI 路线（每专题最多 1 张）：出 topic-prompt.md → AI 出图到 items[0].out → attach --spec figs/illustrations/topic-spec.json
+# 默认已本机优先；仅用户明确要求公网 AI 才加 --ai-backend online（每专题最多 1 张）：出 topic-prompt.md → AI 出图到 items[0].out → attach --spec figs/illustrations/topic-spec.json
 ```
 
 默认挂在第一条尚无配图的笔记上（可用 `--point-id` / `--kid` 指定，不新建总览卡）；总览图只取专题名/板块/概念/标题短句，不读 `back`/`extra`，撞答案片段的词自动过滤、残留报 `illustration_spoiler_risk`。

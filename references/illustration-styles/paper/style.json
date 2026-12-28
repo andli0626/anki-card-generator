@@ -1,0 +1,42 @@
+{
+  "id": "paper",
+  "name": "纸感知识信息图（旧默认）",
+  "default": false,
+  "summary": "浅米色纸张背景（#FBF8F1）+ 深蓝灰主线条（#1B2A41）+ 低饱和棕金点缀（#B9A88C），中心放射的教材章节总览图。提示词由 card_illustration.py 的 paper 文案生成，本文件只登记元信息。",
+  "sizes": {
+    "topic": [
+      1200,
+      900
+    ],
+    "card": [
+      1200,
+      900
+    ]
+  },
+  "prompt_mode": "builtin-paper",
+  "examples": [],
+  "keywords": [
+    "历史",
+    "文学",
+    "哲学",
+    "诗歌",
+    "人物",
+    "朝代",
+    "文化",
+    "理论",
+    "教材",
+    "书",
+    "经典",
+    "人文",
+    "地理",
+    "艺术",
+    "政策",
+    "概念"
+  ],
+  "content_domains": [
+    "humanities",
+    "general"
+  ],
+  "tone": "复古纸张教材风",
+  "priority": 40
+}

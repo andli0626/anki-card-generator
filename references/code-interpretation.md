@@ -256,7 +256,7 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 
 **必出的一类卡：UI 声明 vs 代码执行**。原型里的「P2 不可签署」「四项校验全过才可执行」常常只是文案/静态勾选，代码里没有对应拦截。每条缺口一张卡，正面问「界面说 X，代码真的拦吗？」，背面写：UI 怎么声称 / 代码实际判据（`file:line`）/ 后果。这类卡是解读质量的试金石，比再补两个页面有用。
 
-规模与配图：页面 12–18 张（核心链路 + 有状态差异的页），单卡不超 2 图；配图口径：每次专题至少 1 条笔记带 专题总结图（`card_illustration.py topic` 默认本地非 AI 一条命令直出；显式 `--provider ai` 才用 AI 生成 1 张/专题）；其余按需且禁止单卡 AI，不是每张卡都有图。关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制。
+规模与配图：页面 12–18 张（核心链路 + 有状态差异的页），单卡不超 2 图；配图口径：每次专题至少 1 条笔记带 专题总结图（`card_illustration.py topic` 默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题（缺省/auto 本机可用优先本机 ai_local））；其余按需且禁止单卡 AI，不是每张卡都有图。关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制。
 
 **跑不起来的工程：不走实拍，改走静态复刻（page_mock），别硬拍也别退回结构图**。先判定「能不能起服务」，别把时间花在 `npm install` 上：
 

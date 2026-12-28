@@ -83,6 +83,11 @@ class NonAiTopicCommandTests(unittest.TestCase):
         self.atoms_path = self.root / "plan" / "atoms" / "part-01.json"
         self.atoms_path.write_text(json.dumps(
             {"atoms": [make_atom(), make_cloze()]}, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 本文件专门验证「本机模型不可用时的非 AI 降级路径」：默认/auto 必须先探测到本机不可用。
+        self._local_off = mock.patch.object(
+            ci.local_ai, "probe", return_value={"available": False, "reasons": ["test-disabled"]})
+        self._local_off.start()
+        self.addCleanup(self._local_off.stop)
 
     def _run(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -217,7 +222,7 @@ class NonAiTopicCommandTests(unittest.TestCase):
         self.assertEqual([s["label"] for s in spec2["overview"]["sections"]], ["学习方法", "缓存"])
 
     def test_provider_ai_keeps_legacy_three_step_flow(self):
-        stdout, _ = self._run("topic", "--atoms", str(self.atoms_path), "--provider", "ai")
+        stdout, _ = self._run("topic", "--atoms", str(self.atoms_path), "--provider", "ai", "--ai-backend", "online")
         res = json.loads(stdout)
         self.assertEqual(res["status"], "need")
         self.assertTrue(Path(res["prompt_md"]).is_file())

@@ -1,7 +1,7 @@
 # 内置显示样式（5 套）
 
 <!-- STYLE-SYNC:START -->
-> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.21.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋19 项微调覆盖层 · 25,557 字符 / 26,588 字节 / 594 行 · md5 `22b01a17…`、sha1[:8] `849831bc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-27 19:30:50
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.23.1 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋21 项微调覆盖层 · 25,676 字符 / 26,707 字节 / 596 行 · md5 `2312f90e…`、sha1[:8] `f71238ec`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-28 11:31:40
 <!-- STYLE-SYNC:END -->
 
 样式只改「看起来怎样」，不改「写了什么」。5 套都完整渲染同一套信息条，换样式不需要重写卡数据，`build_apkg.py --style <key>` 重跑出包即可。
