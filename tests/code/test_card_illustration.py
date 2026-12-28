@@ -341,7 +341,7 @@ class IllustrationCommandTests(unittest.TestCase):
         manifest = json.loads(Path(attached["manifest"]).read_text(encoding="utf-8"))
         self.assertEqual(manifest["images"][-1]["scope"], "topic")
 
-        checked = self.run_check()
+        checked = self.run_check("--allow-local-ai-fallback")
         self.assertTrue(checked["ok"], checked["problems"])
         self.assertEqual(checked["image"]["topic"], 1)
         self.assertTrue(checked["image"]["topic_required"])
@@ -468,7 +468,7 @@ class IllustrationCheckGateTests(unittest.TestCase):
                       back='<ul><li>要点一</li><li>要点二</li></ul><img src="pic.png">',
                       image_caption="专题图：内嵌图", image_origin="ai", image_scope="topic"),
         ])
-        result = check_cards.check(["--cards", str(self.cards_path)])
+        result = check_cards.check(["--cards", str(self.cards_path), "--allow-local-ai-fallback"])
         self.assertTrue(result["ok"], result["problems"])
         self.assertEqual(result["image"]["cards"], 2)
         self.assertEqual(result["image"]["self"], 1)
@@ -503,7 +503,7 @@ class IllustrationCheckGateTests(unittest.TestCase):
             make_cloze(kid="K-0002", point_id="b", image="pic.png",
                        image_caption="随手写的图注", image_origin="ai"),
         ])
-        result = check_cards.check(["--cards", str(self.cards_path), "--allow-legacy-ai"])
+        result = check_cards.check(["--cards", str(self.cards_path), "--allow-legacy-ai", "--allow-local-ai-fallback"])
         warns = {w["code"] for w in result["warnings"]}
         self.assertNotIn("topic_image_caption_mismatch", warns)
         self.assertNotIn("topic_image_origin_mismatch", warns)
@@ -530,7 +530,7 @@ class IllustrationCheckGateTests(unittest.TestCase):
             make_card(kid="K-0001", point_id="a", image="pic.png",
                       image_caption="专题图：检索练习", image_origin="ai", image_scope="topic"),
         ])
-        result = check_cards.check(["--cards", str(self.cards_path)])
+        result = check_cards.check(["--cards", str(self.cards_path), "--allow-local-ai-fallback"])
         warns = {w["code"] for w in result["warnings"]}
         self.assertNotIn("topic_image_origin_mismatch", warns)
         self.assertTrue(result["ok"], result["problems"])

@@ -36,7 +36,7 @@ python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
 # 如需手工定板块：追加 --outline outline.json；默认 auto 本机可用直出 ai_local、不可用降级非 AI；仅用户明确要求公网 AI 才加 --ai-backend online（出 topic-prompt.md → 出图 → attach --spec，每专题 1 张）
 ```
 
-若 `topic` 输出 `status=keep`（该载体卡已有有效专题图）可直接进入 `prepare`，不会重复消耗 AI 积分；换一张无图卡或加 `--force` 可重画。累计交付历史账本里已有专题图（`self`/`ai`/`ai_local`）会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`。原文图/自绘结构图可直接挂在 atoms 上；单卡补图只用 0 积分本地绘制：结构图用 `diagram --point-id <id> --type … --spec …`（archify），纸感主题图用 `render --point-id <id> --provider drawio`（兜底 Pillow），单卡禁止 AI（`spec` 已停用、`attach --origin ai` 写回单卡会被拒绝）；`check_cards.py` / `delivery.py` 对非专题 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`，旧专题续写可显式加 `--allow-legacy-ai`。详见 [专题总结图与按需配图](topic-illustrations.md)。
+若 `topic` 输出 `status=keep`（该载体卡已有 `ai`/`ai_local` 专题图，或本机不可用而保留 `self` 旧自绘图）可直接进入 `prepare`，不会重复消耗 AI 积分；换一张无图卡或加 `--force` 可重画。若载体卡仍是 `self` 旧自绘图且本机模型可用，默认 `topic` 会自动升级重画为 `ai_local`（不返回 `keep`）。累计交付历史账本里已有专题图（`self`/`ai`/`ai_local`）会自动沿用。只有旧式独立 `merge` 已产出 `gen/cards.json` 时才改用 `--cards "$OUT/gen/cards.json"`。原文图/自绘结构图可直接挂在 atoms 上；单卡补图只用 0 积分本地绘制：结构图用 `diagram --point-id <id> --type … --spec …`（archify），纸感主题图用 `render --point-id <id> --provider drawio`（兜底 Pillow），单卡禁止 AI（`spec` 已停用、`attach --origin ai` 写回单卡会被拒绝）；`check_cards.py` / `delivery.py` 对非专题 AI 图报 `ai_image_non_topic`、超配额报 `ai_image_over_budget`，旧专题续写可显式加 `--allow-legacy-ai`。详见 [专题总结图与按需配图](topic-illustrations.md)。
 
 ```bash
 python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --deck-id "$DECK_ID" --model-id "$QA_ID" --cloze-model-id "$CLOZE_ID"

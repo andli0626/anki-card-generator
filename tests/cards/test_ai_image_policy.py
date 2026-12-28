@@ -96,11 +96,47 @@ class AiPolicyCheckTests(unittest.TestCase):
             card("K-0004", image="figs/code.png", image_caption="代码结构图：调用链", image_origin="code"),
             card("K-0005", image="figs/web.png", image_caption="原文图：流程图", image_origin="web"),
         ])
+        r = self._run([
+            card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览——一图看懂",
+                 image_origin="ai", image_scope="topic"),
+            card("K-0002", image="figs/self.png", image_caption="自绘：主题图「结构」——先看主线",
+                 image_origin="self"),
+            card("K-0003", image="figs/book.png", image_caption="原书图：分层结构", image_origin="book"),
+            card("K-0004", image="figs/code.png", image_caption="代码结构图：调用链", image_origin="code"),
+            card("K-0005", image="figs/web.png", image_caption="原文图：流程图", image_origin="web"),
+        ], extra=("--allow-local-ai-fallback",))
         self.assertEqual(r["problems"], [])
         self.assertTrue(r["ok"])
         ai = r["ai_images"]
         self.assertEqual((ai["total"], ai["topic"], ai["card"], ai["policy"],
                           ai["max_per_topic"], ai["exceeded"]), (1, 1, 0, "topic-only", 1, False))
+
+    def test_local_ai_available_blocks_non_local_topic_image(self):
+        """本机模型可用时，专题图必须是 ai_local；self/ai 被 topic_illustration_local_required 阻断。"""
+        avail = {"available": True, "model": "turbo_int8"}
+        with mock.patch("local_image_backend.probe", return_value=avail):
+            r = self._run([card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览（自绘）",
+                                image_origin="self", image_scope="topic")])
+            self.assertIn("topic_illustration_local_required", [p["code"] for p in r["problems"]])
+            self.assertFalse(r["ok"])
+            allowed = self._run([card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览（自绘）",
+                                      image_origin="self", image_scope="topic")],
+                                extra=("--allow-local-ai-fallback",))
+            self.assertTrue(allowed["ok"], allowed["problems"])
+
+    def test_local_ai_available_accepts_ai_local_topic(self):
+        avail = {"available": True, "model": "turbo_int8"}
+        with mock.patch("local_image_backend.probe", return_value=avail):
+            r = self._run([card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览——一图看懂",
+                                image_origin="ai_local", image_scope="topic")])
+            self.assertTrue(r["ok"], r["problems"])
+            self.assertEqual(r["local_ai_images"]["topic"], 1)
+
+    def test_local_ai_unavailable_keeps_self_topic_allowed(self):
+        with mock.patch("local_image_backend.probe", return_value={"available": False}):
+            r = self._run([card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览（自绘）",
+                                image_origin="self", image_scope="topic")])
+            self.assertTrue(r["ok"], r["problems"])
 
     def test_ai_policy_off_blocks_any_ai(self):
         r = self._run([
@@ -114,7 +150,7 @@ class AiPolicyCheckTests(unittest.TestCase):
     def test_allow_legacy_ai_downgrades_to_warning(self):
         r = self._run([card("K-0001", image="figs/card.png", image_caption="主题图：单卡",
                             image_origin="ai")],
-                      extra=("--allow-no-topic-image", "--allow-legacy-ai"))
+                      extra=("--allow-no-topic-image", "--allow-legacy-ai", "--allow-local-ai-fallback"))
         self.assertEqual(r["problems"], [])
         self.assertTrue(r["ok"])
         wcodes = [w["code"] for w in r["warnings"]]
@@ -125,7 +161,7 @@ class AiPolicyCheckTests(unittest.TestCase):
                  image_origin="ai", image_scope="topic"),
             card("K-0002", image="figs/t2.png", image_caption="专题图：专题二——总览",
                  image_origin="ai", image_scope="topic"),
-        ], extra=("--allow-legacy-ai",))
+        ], extra=("--allow-legacy-ai", "--allow-local-ai-fallback"))
         self.assertEqual(r2["problems"], [])
         self.assertIn("ai_image_over_budget", [w["code"] for w in r2["warnings"]])
 

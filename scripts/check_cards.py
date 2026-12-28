@@ -523,6 +523,9 @@ def check(argv=None, media_base=None):
                     help="每专题允许的 AI 图张数（默认取 config.json illustration.ai_max_per_topic=1）")
     ap.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                     help="旧专题兼容：把 AI 配图超配额/非专题 AI 图从硬错误降为告警（新专题不要加）")
+    ap.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
+                    help="显式允许本机离线模型可用时仍使用非 AI 专题图（默认不允许：本机可用就必须 ai_local）；"
+                         "仅在用户明确要求非 AI 绘制时开启")
     ap.add_argument("--pages-plan", dest="pages_plan", default=None,
                     help="plan/pages.json：校验页面配图（page_live/page_mock）与清单、报告一致；"
                          "缺省自动在 cards 的 gen/plan 或专题根 plan/ 下查找，存在即校验")
@@ -1178,6 +1181,25 @@ def check(argv=None, media_base=None):
             "本机不可用则退回旧三步、公网 AI 每专题配额 1 张；显式 --ai-backend online 才跳过本机直走公网 AI）；"
             "已有 gen/cards.json 的旧式独立 merge 流程用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
+
+    # 本机离线模型可用时，专题总结图必须是 ai_local：禁止绕过 card_illustration.py 手绘 self 或走公网 ai。
+    # 用户明确要求非 AI（或本机不可用）时才允许降级；显式 --allow-local-ai-fallback 可放行。
+    if cards and topic_required and topic_cards >= 1 and ai_policy != "off" \
+            and not getattr(args, "allow_local_ai_fallback", False) and not local_ai_topic_cards:
+        try:
+            import local_image_backend as _local_ai
+            _local_info = _local_ai.probe()
+        except Exception as _exc:  # 探测失败按不可用处理，不阻断旧流程
+            _local_info = {"available": False, "reasons": [str(_exc)]}
+        if _local_info.get("available"):
+            bad("topic_illustration_local_required", "-",
+                "本机离线模型当前可用（%s），但专题总结图不是 image_origin=ai_local（当前为 %s）："
+                "请在 prepare 前执行 `python3 scripts/card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json --force` "
+                "调用本机模型重画专题图（0 公网积分，写回 ai_local）；如用户明确要求非 AI 绘制才加 "
+                "--allow-local-ai-fallback，或把 illustration.ai_policy 设为 off。"
+                % (_local_info.get("model") or "qwen-image-2.1-turbo",
+                   ",".join(sorted({str(c.get("image_origin")) for c in cards
+                                    if _has_image(c) and c.get("image_scope") == "topic"}))))
 
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},

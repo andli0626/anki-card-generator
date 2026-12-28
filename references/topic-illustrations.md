@@ -23,7 +23,7 @@
 ### 何时生成
 
 - 主流程（`delivery.py` 累计交付）在**全部 `plan/atoms/part-*.json` 写完后、`delivery.py prepare` 之前**生成并写回 atoms（首次 prepare 成功前 `gen/cards.json` 尚未发布到目标目录）。只有旧式独立 `plan_cards.py merge` 已产出 `gen/cards.json` 的直出流程才走 `--cards` 路线。
-- 每次新专题必须有；累计交付时历史账本里已有专题总结图（`image_scope=topic` + `image_origin` 为 `self` / `ai` / `ai_local`）可沿用，本批只新增其它卡不会重报缺专题图；若本批新增了核心板块、想更新总览图，可重跑 `topic --force`（或换一张无图载体卡）。
+- 每次新专题必须有；累计交付时历史账本里已有专题总结图（`image_scope=topic` + `image_origin` 为 `self` / `ai` / `ai_local`）可沿用，本批只新增其它卡不会重报缺专题图。若载体卡仍是旧的非 AI 自绘专题图（`image_origin=self`）且本机模型可用，默认命令 `topic` 会自动升级重画为 `ai_local`（无需 `--force`）；若是 `ai`/`ai_local` 想更新总览图，重跑 `topic --force`（或换一张无图载体卡）。
 - 旧专题兼容：`check_cards.py` / `delivery.py` 可加 `--allow-no-topic-image`（`--allow-no-self-image` 为同义别名）临时放行，但新专题不要依赖；历史上有多张单卡 AI 图的旧专题续写时加 `--allow-legacy-ai`（把 AI 配额规则降为告警）。
 
 ### 挂在哪条笔记
@@ -31,7 +31,7 @@
 - 不新建总览卡；默认选**第一条尚无配图的笔记**作载体（`anchor.selection=first_without_image`）。
 - 可用 `--point-id <id>` 或 `--kid <kid>` 指定载体卡；若指定的卡已有配图，会提示将替换其配图（`replaces_image`）。
 - 若全部笔记都已有图，默认选第一条并提示会替换该卡配图（`anchor.selection=replace_first`）。
-- 该卡已有专题总结图（`self` / `ai` / `ai_local`）且文件存在时，再次 `topic` 默认保留（`status=keep`）；要重画加 `--force`。
+- 该卡已有专题总结图且文件存在时：`ai`/`ai_local` 默认保留（`status=keep`），要重画加 `--force`；若是 `self` 旧自绘图，默认命令 `topic` 在本机模型可用时自动升级重画为 `ai_local`（`upgrade_from=self`），本机不可用才保留 `self`。
 
 ### 默认命令（auto：本机模型可用直出 ai_local；不可用降级非 AI，0 公网积分）
 
@@ -83,7 +83,7 @@ python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
   - `paper`：旧纸张风提示词（`prompt_mode=builtin-paper`，回退旧 `build_topic_prompt`/`build_prompt` 文案）。
   - 实测经验：大字稳、小字易乱码，圆圈编号 >4 易重号/跳号，插画易换角；单张约 3 分钟（首次拉起服务另加启动时间）。
 - 默认尺寸 1200×900（4:3，PNG/JPG；本机模型自动对齐 16 倍数并限 512–1536，如 1200×896）；`attach` 超过 1440px 宽自动等比缩小。
-- 配额与写回：公网 AI 每专题只允许 1 张专题总结图；载体卡已有专题图（`self`/`ai`/`ai_local`）且未 `--force`，`topic` 返回 `status=keep`；`config.json` 设 `ai_policy=off` 或 `ai_max_per_topic=0` 时：显式 `--provider ai` 或 `--ai-backend online` 直接报错退出，默认 `auto` 则降级本地非 AI（`ai_policy=off` 也禁 `ai_local`）。本机成功时写回 `image_origin=ai_local`、`image_scope=topic`，`manifest.json` 增记 `provider=local-ai`、`generator=qwen-image-2.1-turbo`、`style`、`seed`、`elapsed_s`、`model`、`prompt`；`topic-spec.json` 记录 `ai_backend`、`style`、`style_variant`、`style_source`、`style_reason`、`style_selection`、`generator`、`style_examples`（动态匹配/自动设计的依据与得分）。本机超时：stderr JSON `local_ai_timeout` + 退出码 2，卡片不改；其他失败退出 1。
+- 配额与写回：公网 AI 每专题只允许 1 张专题总结图；载体卡已有 `ai`/`ai_local` 专题图且未 `--force`，`topic` 返回 `status=keep`；若是 `self` 旧自绘图且本机模型可用，默认自动升级为 `ai_local`（`upgrade_from=self`、`replaces_image` 记录旧图），本机不可用才保持 `keep`；`config.json` 设 `ai_policy=off` 或 `ai_max_per_topic=0` 时：显式 `--provider ai` 或 `--ai-backend online` 直接报错退出，默认 `auto` 则降级本地非 AI（`ai_policy=off` 也禁 `ai_local`）。本机成功时写回 `image_origin=ai_local`、`image_scope=topic`，`manifest.json` 增记 `provider=local-ai`、`generator=qwen-image-2.1-turbo`、`style`、`seed`、`elapsed_s`、`model`、`prompt`；`topic-spec.json` 记录 `ai_backend`、`style`、`style_variant`、`style_source`、`style_reason`、`style_selection`、`generator`、`style_examples`（动态匹配/自动设计的依据与得分）。本机超时：stderr JSON `local_ai_timeout` + 退出码 2，卡片不改；其他失败退出 1。
 - `attach` 对 `scope=topic` 按 item 的 `origin`（`ai` / `ai_local` / `self`）写回；自绘专题图缺「自绘」会自动补「（自绘）」；单卡（非 `scope=topic`）`origin=ai`（公网）会被拒绝，`origin=ai_local` 允许且图注自动补「AI图：」前缀。
 
 ## 三、单卡按需配图（默认 0 积分本地/原文图；本机离线模型可用时可单卡出图，公网 AI 禁止单卡）
@@ -161,7 +161,7 @@ python3 scripts/card_illustration.py render --atoms "$OUT/plan/atoms/part-01.jso
 | `local_ai_unavailable`（退出码 1） | 本机不可用且用了 `--ai-backend local` 或 `render --provider ai-local`：按 `doctor` 的 `reasons` 修复环境；或 `topic` 改用 `--ai-backend auto`（退回公网三步）/ `--provider auto`（draw.io/Pillow），单卡改用 `diagram`/`render --provider drawio|pillow`。 |
 | `local_ai_timeout`（退出码 2） | 本机生成超时已 `/interrupt` 并跳过，卡片未改动：换 `--seed` 重试、放宽 `--timeout`（默认 900 秒），或先用 `local_image_backend.py status` / 查看 `logs/imagegen/server_*.log` 排查服务是否卡死。 |
 | 本机出图想换风格 / 固定复现 | 默认 `--style auto` 按内容动态匹配版式，无匹配时自动设计专题专属风格（`style_selection.source=designed`，落 `style_custom.json`）；可显式 `--style paper` 切旧纸张风、`--style cankao:pitfalls` 锁定某版式、`--style-file <json>` 用自定义风格文件（示例见 `references/illustration-styles/cankao/examples/`）；加 `--seed N` 固定种子，实际 seed 会记在 `manifest.json` 与输出 JSON。 |
-| `topic` 返回 `status=keep` 但想重画 | 该载体卡已有专题图：`--force` 重画，或换 `--point-id <另一张无图卡>`（默认会选第一条无图卡） |
+| `topic` 返回 `status=keep` 但想重画 | 该载体卡已有 `ai`/`ai_local` 专题图：`--force` 重画，或换 `--point-id <另一张无图卡>`；若已有 `self` 旧自绘图且本机可用，默认命令已会自动升级，无需 `--force` |
 | `illustration_spoiler_risk` | 总览图板块/标题撞上背面答案片段：改概念或分类词；或用 `--outline outline.json` 手工指定板块关键词 |
 | `drawio_unavailable` / `--provider drawio` 退出 1 | 本机没装 draw.io CLI 或导出失败：去掉 `--provider` 用默认 `auto`（自动降级 Pillow），或安装 draw.io 后 `diagram_render.py doctor` 复查 |
 | `diagram` 报缺 archify / node / Chrome | 安装含 `export-svg` 的 archify 及 node、Chrome；或加 `--provider auto` 降级 Pillow 主题图；`diagram_render.py doctor` 可查当前可用后端 |

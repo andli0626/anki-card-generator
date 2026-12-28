@@ -7,5 +7,5 @@
     "topic_provider": "auto",
     "card_provider": "local"
   },
-  "note": "本机全局默认配置。优先级：命令行 --style > cards.json 的 style 字段 > 本文件的 default_style。illustration：AI 绘图只允许每专题 1 张专题总结图（topic-only），单卡配图一律本地 0 积分；topic_provider=auto 为 draw.io 优先/Pillow 兜底，显式 --provider ai 才用 1 次 AI 积分。"
+  "note": "本机全局默认配置。优先级：命令行 --style > cards.json 的 style 字段 > 本文件的 default_style。illustration：AI 绘图只允许每专题 1 张专题总结图（topic-only）；topic_provider=auto 时若本机离线模型 probe 可用则强制 ai_local（0 公网积分），不可用才降级 draw.io/Pillow；本机可用但专题图非 ai_local 会被 check_cards/prepare 以 topic_illustration_local_required 阻断。"
 }

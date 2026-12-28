@@ -216,6 +216,8 @@ def merge(args, root, stage, old, chunks):
         argv.extend(["--ai-policy", args.ai_policy])
     if getattr(args, "allow_legacy_ai", False):
         argv.append("--allow-legacy-ai")
+    if getattr(args, "allow_local_ai_fallback", False):
+        argv.append("--allow-local-ai-fallback")
     old_cards = old.get("cards", [])
     # 累计交付/重导：历史账本里已有专题总结图（AI 文生图/本机模型/本地非 AI 自绘）时，本批只新增其它卡不重报缺专题图
     inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "ai_local", "self")
@@ -644,6 +646,9 @@ def main(argv=None):
                         help="透传 check_cards --ai-policy：默认取 config.json illustration.ai_policy（topic-only）")
     parser.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                         help="旧专题兼容：把历史单卡 AI 图/超配额 AI 图从硬错误降为告警（新专题不要加）")
+    parser.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
+                        help="显式允许本机离线模型可用时仍用非 AI 专题图（默认不允许：本机可用就必须 ai_local）；"
+                             "仅在用户明确要求非 AI 绘制时开启")
     parser.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                         help="旧专题兼容：存在 plan/pages.json 但缺页面图/缺报告/图没被引用时降为告警；"
                              "把静态复刻标成实拍等来源冒充仍拦")

@@ -1809,8 +1809,13 @@ def cmd_topic(args):
     existing_ok = bool(existing) and resolve_image_ref(existing, ctx, anchor) is not None
     existing_is_topic = (existing_ok and rec.get("image_scope") == "topic"
                          and rec.get("image_origin") in ("ai", "ai_local", "self"))
+    # 旧专题的专题图若是非 AI 自绘（image_origin=self），只要本次默认/显式路由确定
+    # 本机模型可用，就默认升级重画为 ai_local，而不是一直 keep 在旧自绘图上；
+    # 已是 ai/ai_local 的专题图仍默认保留，重画需 --force（避免重复出图/扣积分）。
+    upgrade_legacy_self = (existing_is_topic and rec.get("image_origin") == "self"
+                           and route_local and not args.force)
     status = "need"
-    if existing_is_topic and not args.force:
+    if existing_is_topic and not args.force and not upgrade_legacy_self:
         status = "keep"
     slug = safe_name(title, 24)
     filename = "topic-%s-%s.png" % (slug, fp)
@@ -1827,7 +1832,8 @@ def cmd_topic(args):
         "image_ref": make_image_ref(abs_out, ctx),
         "fingerprint": fp, "status": status,
         "existing_image": existing,
-        "replaces_image": existing if (existing and not existing_is_topic) else "",
+        "upgrade_from": "self" if upgrade_legacy_self else "",
+        "replaces_image": existing if (existing and (not existing_is_topic or upgrade_legacy_self)) else "",
         "width": args.width, "height": args.height,
     }
     if provider == "ai":
@@ -2030,6 +2036,8 @@ def cmd_topic(args):
         write_json_atomic(spec_path, spec)
         print(json.dumps({
             "status": "rendered", "provider": "local-ai", "fallback": None,
+            "upgrade_from": item.get("upgrade_from") or "",
+            "existing_image": item.get("existing_image") or "",
             "topic": title, "anchor": {"id": item["id"], "kid": item["kid"],
                                        "point_id": item["point_id"], "selection": how,
                                        "replaces_image": item["replaces_image"]},
@@ -2537,7 +2545,7 @@ def main(argv=None):
                          "drawio/pillow=强制非 AI；"
                          "ai=AI 专题总结图（每专题最多 1 张）：默认 --ai-backend auto，本机可用就调本机"
                          "（image_origin=ai_local，0 公网积分），本机不可用才退回旧三步出 prompt 等公网 AI 出图；"
-                         "已有专题总结图且未 --force 时保留")
+                         "已有 ai/ai_local 专题总结图且未 --force 时保留；旧 self 自绘专题图在本机可用时自动升级为 ai_local")
     tp.add_argument("--ai-backend", dest="ai_backend", choices=["auto", "local", "online"], default="auto",
                     help="AI 绘图后端：auto=本机可用就本机直出、否则退回公网三步（默认）；"
                          "local=只走本机（不可用报错退出）；online=用户明确要求公网 AI，不探测本机直接出 prompt/spec"

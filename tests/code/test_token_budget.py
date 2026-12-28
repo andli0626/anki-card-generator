@@ -176,7 +176,7 @@ class ReviewPacketAndFingerprintTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.atoms = self.root / "plan/atoms/part-01.json"
         self.chunks_path = self.root / "ingest/chunks.json"
-        self.args = ["--out", str(self.root), "--deck", "缓存与检索", "--category", "缓存"]
+        self.args = ["--out", str(self.root), "--deck", "缓存与检索", "--category", "缓存", "--allow-local-ai-fallback"]
         self.chunks = [
             {"id": "a", "rel": "a.md", "text": "缓存周期是30秒。" + "第一段缓存说明与边界条件。" * 120,
              "heading": ["缓存"], "chars": 620, "loc": {"line_start": 1, "line_end": 10}, "images": []},

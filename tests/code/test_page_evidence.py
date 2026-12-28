@@ -203,7 +203,7 @@ class DeliveryTests(unittest.TestCase):
         self.cloze = dict(point_id='timeout', chunk_id='a', type='cloze', text='缓存周期是{{c1::30秒}}。', extra='按原文设置。',
                           image='card2.png', image_caption='自绘：缓存周期', image_origin='self',
                           image_scope='card')
-        self.args = ['--out', str(self.root), '--deck', '练习', '--category', '练习']
+        self.args = ['--out', str(self.root), '--deck', '练习', '--category', '练习', '--allow-local-ai-fallback']
 
     def command(self, action, *flags):
         buf = io.StringIO()
