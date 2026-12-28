@@ -288,8 +288,19 @@ body{width:__W__px;height:__TOTAL_H__px;overflow:hidden;font-family:-apple-syste
 .tb.on i{background:#2f6bff}
 .divider{flex:0 0 auto;height:8px;background:#f2f3f5}
 /* ---- 源码直出（source_html） ---- */
-.src-page{width:100%;min-height:100%;flex:1 1 auto;background:#fff}
-.src-img{display:inline-block;width:24px;height:24px;background:#e5e8ef;border-radius:4px;vertical-align:middle}
+.src-page{width:100%;min-height:100%;flex:1 1 auto;background:#fff;position:relative;transform:translateZ(0);overflow-x:hidden}
+/* 零特异性底座：页面自己的 WXSS/CSS 永远优先，这里只兜底小程序默认外观 */
+:where(.src-page){font-size:16px;line-height:1.5;color:#000}
+:where(.src-page input,.src-page textarea){border:0;outline:0;background:transparent;font:inherit;color:inherit;padding:0;margin:0;line-height:inherit;-webkit-appearance:none;appearance:none;border-radius:0}
+:where(.src-page button){font:inherit;color:inherit;background:transparent;border:0;padding:0;margin:0;line-height:inherit}
+:where(.src-page button)::after{border:0}
+:where(.src-page img){display:inline-block;vertical-align:middle}
+:where(.src-page img[data-mode="aspectFill"]){object-fit:cover}
+:where(.src-page img[data-mode="aspectFit"]){object-fit:contain}
+:where(.src-page img[data-mode="widthFix"]){height:auto}
+:where(.src-page img.src-img){width:24px;height:24px;background:#e6e9ef;border-radius:4px;object-fit:cover}
+:where(.src-page img.src-img[data-mode="widthFix"]){aspect-ratio:750/360}
+.mp-bar{padding:0 96px 0 44px}.mp-bar .ab-back{border-color:inherit;position:absolute;left:16px;top:17px}
 """
 
 
@@ -624,6 +635,68 @@ def page_viewport(page):
     return int(vp[0]), int(vp[1])
 
 
+DECL_CSS_START = "/* ---- 声明式块 ---- */"
+DECL_CSS_END = "/* ---- 源码直出（source_html） ---- */"
+
+
+def scope_decl_css(css):
+    """把声明式块样式限定到 .decl 容器内，避免 .section/.card/.row 等通用类名污染源码直出页面。"""
+    a, b = css.find(DECL_CSS_START), css.find(DECL_CSS_END)
+    if a < 0 or b < 0 or b <= a:
+        return css
+    head, mid, tail = css[:a], css[a:b], css[b:]
+
+    def _repl(m):
+        sels = []
+        for one in m.group(1).split(","):
+            one = one.strip()
+            if one:
+                sels.append(("" if one.startswith("@") else ".decl ") + one)
+        return ",".join(sels) + "{"
+
+    mid = re.sub(r"([^{}@]+)\{", _repl, mid)
+    return head + mid + tail
+
+
+def wrap_decl(frag):
+    return '<div class="decl">%s</div>' % frag
+
+
+def miniprogram_appbar(page, blocks, root):
+    """小程序默认导航栏：按同名页面 json 的 navigationBarTitleText 生成；custom/无 json 不生成。"""
+    if not root:
+        return ""
+    rel = None
+    for b in blocks:
+        if isinstance(b, dict) and b.get("type") == "source_html":
+            f = str(b.get("file") or "")
+            if f.endswith(".wxml"):
+                rel = f
+                break
+    if not rel:
+        return ""
+    jp = Path(root) / (os.path.splitext(rel)[0] + ".json")
+    if not jp.is_file():
+        return ""
+    try:
+        cfg = json.loads(jp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(cfg, dict):
+        return ""
+    if str(cfg.get("navigationStyle") or "").lower() == "custom":
+        return ""
+    title = str(cfg.get("navigationBarTitleText") or page.get("title") or "").strip()
+    if not title:
+        return ""
+    bg = str(cfg.get("navigationBarBackgroundColor") or "#ffffff")
+    fg = "#ffffff" if str(cfg.get("navigationBarTextStyle") or "").lower() == "white" else "#111111"
+    return ('<div class="appbar mp-bar" style="background:%s;color:%s">'
+            '<i class="ab-back" style="border-color:%s"></i>'
+            '<div class="ab-title">%s</div><div class="ab-right"></div></div>'
+            % (esc(bg), fg, fg, esc(title)))
+
+
 def build_page_html(page, sources, root=None):
     """生成自包含 HTML。返回 (html_text, info)。可见文案在构建时收集并立刻做源码证据校验。"""
     name = page.get("name") or "?"
@@ -649,10 +722,15 @@ def build_page_html(page, sources, root=None):
                 main_parts.append(render_block(b, ctx))
             else:
                 main_parts.append(render_block(b, ctx))
-        # 非导航块放进 .wb-body，保证底色与内边距统一
+        # 非导航块放进 .wb-body，保证底色与内边距统一；声明式块包在 .decl 里避免样式串进源码直出页
         top_bits, body_bits = [], []
         for b, frag in zip(rest, main_parts):
-            (top_bits if (isinstance(b, dict) and b.get("type") == "navbar") else body_bits).append(frag)
+            if isinstance(b, dict) and b.get("type") == "navbar":
+                top_bits.append(frag)
+            elif isinstance(b, dict) and b.get("type") == "source_html":
+                body_bits.append(frag)
+            else:
+                body_bits.append(wrap_decl(frag))
         body = '<div class="web-layout">%s<div class="wb-main">%s<div class="wb-body">%s</div></div></div>' % (
             render_block(sidebar, ctx) if sidebar else "", "".join(top_bits), "\n".join(body_bits))
         top = ('<div class="chrome-web"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>'
@@ -669,15 +747,22 @@ def build_page_html(page, sources, root=None):
                 tabbar = b
             else:
                 rest.append(b)
-        top = status_bar_html(platform) + (render_block(navbar, ctx) if navbar else "")
-        bottom = (render_block(tabbar, ctx) if tabbar else "") + bottom_chrome(platform)
-        body = '<div class="pg">%s</div>' % "\n".join(render_block(b, ctx) for b in rest)
+        auto_bar = "" if navbar else (miniprogram_appbar(page, blocks, root) if platform == "miniprogram" else "")
+        top = status_bar_html(platform) + (render_block(navbar, ctx) if navbar else auto_bar)
+        tab_html = wrap_decl(render_block(tabbar, ctx)) if tabbar else ""
+        bottom = tab_html + bottom_chrome(platform)
+        parts = []
+        for b in rest:
+            frag = render_block(b, ctx)
+            parts.append(frag if (isinstance(b, dict) and b.get("type") == "source_html") else wrap_decl(frag))
+        body = '<div class="pg">%s</div>' % "\n".join(parts)
         frame_cls = "frame p-" + platform
     cap_html = ('<div class="wx-cap"><span class="d"><i></i><i class="m"></i><i></i></span>'
                 '<span class="sep"></span><span class="o"></span></div>') if platform == "miniprogram" else ""
     total_h = LABEL_BAR_H + h
     base_css = (BASE_CSS.replace("__W__", str(w)).replace("__H__", str(h)).replace("__TOTAL_H__", str(total_h))
                 .replace("__LABEL_H__", str(LABEL_BAR_H)).replace("__SIDE_W__", str(side_w)))
+    base_css = scope_decl_css(base_css)
     # 源码直出的项目 CSS 放在 BASE_CSS 之前：画架/外壳规则（body 尺寸、overflow）永远由 BASE_CSS 兜底
     extra_css = "\n".join(x for x in ctx.extra_css if x)
     css = (extra_css + "\n" + base_css) if extra_css else base_css
@@ -789,6 +874,25 @@ def validate_pages(plan, root, selected_only=True):
 
 def validate_pages_sources(root, p):
     load_sources(root, p.get("sources"), p["name"])
+
+
+def write_cards_atomic(path, data):
+    """写回 gen/cards.json 时保持 delivery.py 的规范格式（indent=2 + 结尾换行），
+    否则累计台账 identity.json 的 cards_hash 会对不上，publish 报「历史清单或包已被改动」。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o644)
+        except OSError:
+            pass
+        os.replace(tmp, str(path))
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def write_json_atomic(path, data):
@@ -989,7 +1093,7 @@ def cmd_render(args):
                 c["image_origin"] = "page_mock"
                 c["image_scope"] = "card"
                 attached.append({"card": n, "image": rel, "page": p["name"]})
-            write_json_atomic(cards_path, cards_data)
+            write_cards_atomic(cards_path, cards_data)
         print(json.dumps({"shots": len(shots), "out": str(out_dir), "attached": len(attached),
                           "contact_sheet": report.get("contact_sheet")}, ensure_ascii=False))
         return 0

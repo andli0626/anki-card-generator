@@ -42,9 +42,11 @@
 
 - **单链 / 少量节点**（3–5 步流程）→ `archify`（泳道好看、可关图例）或 `graphviz`（paper 配色、约 1s）；drawio 自动布局会把单链排成一行或一列，6 节点就是 1440×142 的「扁条」，字偏小（脚本会告警）。
 - **多层多节点**（每层 ≥2 个节点）→ `drawio` 设计图（分组容器清楚、可编辑）或 `graphviz architecture`。
-- **看源码结构**（模块依赖、表→类）→ `drawio --from python|sql|pyclasses`；整仓一屏会很密，按单个包/子目录出图，或先拆子域。
+- **drawio 设计图有容量上限**：自动布局把所有节点按全局 rank 摆放、不按分组分块。宁企通实测：**9 节点 / 4 分组 → 1440×428 可读**；**19 节点 / 6 分组 → 1440×400 扁条、分组框互相重叠、标签压线**（`code_figure` 会告警「drawio 设计图 N 节点 / M 分组…自动布局按全局 rank 摆放」）。多分组大图（多端总体架构、全系统调用网）改用 `graphviz architecture`（`layers` 当分层 cluster：宁企通 13 节点 5 层 → 1051×593 可读）或 `archify architecture`（12 组件 → 917×446 可读）；drawio 留给 ≤10–12 节点的单模块设计图。
+- **看源码结构**（模块依赖、表→类）→ `drawio --from python|sql|pyclasses`；整仓一屏会很密，按单个包/子目录出图，或先拆子域。实测 `--from javascript <Vue2 项目 src>` 会退化成 1440×36 扁条（触发「图过扁」告警），Vue/前端页面工程改用设计图 spec 或 `archify architecture`。
 - **要交可编辑文件** → `drawio`（`.drawio` 直接用 draw.io 打开拖）。
 - ER / 类图要快用 `graphviz er/class`；要精细字段/多重性表达用 archify 完整 candidate（`schemas/erd.schema.json`、`class.schema.json`）。
+- **archify 渲染耗时**：validate + export-svg 各约 40s（宁企通实测单图约 84s），默认超时已提到 90s，可用环境变量 `ANKI_ARCHIFY_TIMEOUT` / `ANKI_DRAWIO_TIMEOUT` / `ANKI_CHROME_TIMEOUT` 调整；超时会连进程组一起杀掉（node / 无头 Chrome 不残留）。
 
 `--type` 统一取值：`architecture / workflow / sequence / lifecycle / class / erd / dataflow / timeline`（别名 `flow→workflow`、`state→lifecycle`、`er→erd`）。后端映射：archify 同名直通；graphviz 映射为 `architecture/flow/sequence/state/class/er`，`dataflow/timeline` 不支持（直接报错）。
 
@@ -231,6 +233,9 @@ python3 "$SKILL_DIR/scripts/code_diagram.py" --attach gen/cards.json \
 | 缺 专题总结图 | 卡检报 `topic_illustration_required` | 跑 `card_illustration.py topic --atoms ...`（或 `--cards ...`）默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI 并写回（0 积分）；结构图仍按需挂卡 |
 | 一图挂太多卡 | 图册化 | 一图 ≤3 卡，超了拆图或改文字判据；旧专题兼容模式才看 `image_ratio` |
 | drawio 出图 1440×142 这种「扁条」/字偏小 | drawio-skill 自动布局把单链排成一行或一列（6 节点一行）；告警「图过扁」/「TB 布局过高已自动改 LR」 | 单链改 `archify`（泳道）或 `graphviz`；或拆成 2 张；要 drawio 就改多节点分层设计 |
+| drawio 设计图 N 节点 / M 分组时分组框重叠、标签压线 | 自动布局按全局 rank 摆放节点，不按 `groups` 分块；>12 节点或 ≥11 节点且宽高比 ≥3.2 时 `code_figure` 告警 | 拆成每张 ≤10–12 节点的子图；总体架构/调用网改 `graphviz architecture`（layers）或 `archify architecture` |
+| 报 `archify_timeout` / `archify_validate_timeout`（45s） | archify 冷启动 validate、export-svg 各约 40s，45s 上限偶发超时；旧版超时只杀直接子进程，node/Chrome 孙进程残留会拖垮后续渲染 | 默认超时已提 90s；急用 `ANKI_ARCHIFY_TIMEOUT=180`；确认没有残留 `render-architecture.mjs` 进程后重试（新版 `run_cmd` 会杀整个进程组） |
+| `--from javascript <Vue src>` 出 1440×36 扁平条 | drawio-skill javascript 导入不解析 Vue SFC / 仅按 import 建边，前端工程退化 | 前端工程用设计图 spec（≤10 节点）或 `archify architecture`；`--from` 以 python/sql/openapi 为主 |
 | drawio 设计图的分组标题显示成 group id（如 access） | 直接写 IR 时只给了 `properties.group`；drawio-skill 只认顶层 `group`/`groupLabel` 画容器 | 用 `code_figure` 紧凑设计图 spec（`groups[]`+`groups` 的 label 自动当容器标题），或手写 IR 时把 `group` 放节点顶层 |
 | `--from python 整仓` 一屏密密麻麻看不清 | 模块依赖图节点太多 | 按单个包/子目录出图，或先拆子域再合；同目录会撞图的先压成 1 张总览 + N 张子域 |
 | 报 `drawio_skill_unavailable` / `drawio_unavailable` / `archify_unavailable` | 缺 drawio-skill / draw.io CLI / archify 或 node / Chrome | `code_figure.py doctor --json` 查哪个缺；装对应工具或 `export DRAWIO_SKILL_HOME=...` / `ARCHIFY_HOME=...`；没装就先 `--tool graphviz` 显式改走 graphviz（不会自动降级） |

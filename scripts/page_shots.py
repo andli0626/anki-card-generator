@@ -290,7 +290,8 @@ def run(args):
                 attached.append((n, c.get("front", "")[:20], rel))
         tmp_cards = cards_path + ".tmp"
         with open(tmp_cards, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
+            # 与 delivery.py 写 gen/cards.json 的规范格式一致（indent=2 + 结尾换行），避免累计台账 cards_hash 失效
+            f.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         os.replace(tmp_cards, cards_path)
 
     json.dump(report, open(os.path.join(out_dir, "_report.json"), "w"), ensure_ascii=False, indent=1)

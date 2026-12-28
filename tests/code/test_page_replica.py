@@ -858,7 +858,8 @@ class TestSourceHtmlUnit(unittest.TestCase):
             self.assertNotIn("<script", html.lower())
             self.assertNotIn("onclick", html.lower())
             self.assertIn('class="src-img"', html)       # 图片走占位块，不引外链
-            self.assertNotIn("src=", html)
+            self.assertRegex(html, r'<img[^>]+class="src-img"[^>]+src="data:image/gif;base64,')
+            self.assertNotIn('src="a.png"', html)
             self.assertEqual(ctx.source_parts[0]["kind"], "html")
             css = "\n".join(ctx.extra_css)
             self.assertIn(".src-page{background:#f5f5f5}", css)  # body 规则改写到画架内
@@ -1065,6 +1066,154 @@ class TestLiveCaptionAndDelivery(unittest.TestCase):
                 delivery.main(argv + ["--allow-missing-page-shots"])
             out = json.loads(buf.getvalue())
             self.assertIn("pending", out)
+
+
+# --------------------------------------------------------------------------- 静态复刻保真回归（失真 BUG）
+PNG_1PX = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
+
+class TestSourceHtmlFidelity(unittest.TestCase):
+    """对照真实小程序（jt_service）失真问题固化的回归：标签选择器、图片属性、动态 class、JS 宽松相等、
+    内联 rpx、hidden、swiper 首项、远程图占位保尺寸、声明式样式隔离、小程序默认导航栏、fixed 容器化。"""
+
+    def _render(self, tmp, rel, block, platform="miniprogram", vp_w=375):
+        import base64
+        ctx = page_replica.Ctx(platform)
+        html = page_source_html.render_block(dict(block, file=rel), ctx, str(tmp), vp_w, platform)
+        return html, ctx, base64
+
+    def test_wxss_tag_selectors_and_image_attrs(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "img").mkdir()
+            (root / "img/bg.png").write_bytes(base64.b64decode(PNG_1PX))
+            write(root / "pages/index/index.wxml",
+                  '<view class="wrap"><image class="bg_img" style="width:300rpx;height:120rpx" '
+                  'src="../../img/bg.png" mode="aspectFill"/><text class="tt">标题</text></view>')
+            write(root / "pages/index/index.wxss",
+                  "view{display:flex} text{color:#f00} image{width:100rpx;height:50rpx}"
+                  ".bg_img{position:absolute;left:0;top:0}")
+            html, ctx, _ = self._render(tmp, "pages/index/index.wxml", {"data": {}})
+            self.assertIn('<img class="bg_img"', html)
+            self.assertIn('src="data:image/png;base64,', html)
+            self.assertIn('data-mode="aspectFill"', html)
+            self.assertIn("150.00px", html)              # 300rpx → 150px
+            css = "\n".join(ctx.extra_css)
+            self.assertIn("div{display:flex}", css)     # view → div
+            self.assertIn("span{color:#f00}", css)       # text → span
+            self.assertIn("img{width:50.00px", css)      # image → img 且 100rpx→50px
+            self.assertNotRegex(css, r"(?m)^(?:view|text|image)\b")
+
+    def test_remote_image_placeholder_keeps_class_size_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "p/index.wxml",
+                  '<image class="banner" style="width:750rpx;height:200rpx" mode="widthFix" '
+                  'src="{{base}}/a.png"/>')
+            html, _, _ = self._render(tmp, "p/index.wxml", {"data": {"base": "https://cdn.example.com"}})
+            self.assertRegex(html, r'<img class="src-img banner"')
+            self.assertIn('data-mode="widthFix"', html)
+            self.assertIn("375.00px", html)
+            self.assertNotIn("cdn.example.com", html)
+
+    def test_dynamic_class_and_js_loose_equality(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "p/index.wxml",
+                  '<view class="tab {{active==\'2\'?\'on\':\'\'}}">A</view>'
+                  '<view wx:if="{{num==\'0\'}}" class="zero">零</view>'
+                  '<view wx:if="{{flag==1}}" class="one">一</view>')
+            html, _, _ = self._render(tmp, "p/index.wxml", {"data": {"active": "2", "num": 0, "flag": True}})
+            self.assertIn('class="tab on"', html)
+            self.assertNotIn("{{", html)
+            self.assertIn("零", html)   # 0 == '0' 在 JS 为 true
+            self.assertIn("一", html)   # true == 1 在 JS 为 true
+            self.assertTrue(page_source_html._js_eq(0, "0"))
+            self.assertTrue(page_source_html._js_eq(1, "1"))
+            self.assertTrue(page_source_html._js_eq(True, 1))
+            self.assertFalse(page_source_html._js_eq(None, 0))
+
+    def test_hidden_and_swiper_first_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "p/index.wxml",
+                  '<view hidden class="h1">隐藏一</view>'
+                  '<view hidden="{{show}}" class="h2">可见二</view>'
+                  '<swiper class="sw"><swiper-item><text>第一屏</text></swiper-item>'
+                  '<swiper-item><text>第二屏</text></swiper-item></swiper>')
+            html, _, _ = self._render(tmp, "p/index.wxml", {"data": {"show": False}})
+            self.assertNotIn("隐藏一", html)
+            self.assertIn("可见二", html)
+            self.assertIn("第一屏", html)
+            self.assertNotIn("第二屏", html)
+
+    def test_inline_rpx_and_missing_src_var_tolerated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "p/index.wxml",
+                  '<view style="padding:24rpx;font-size:28rpx">内容</view>'
+                  '<image class="pic" src="{{jtPathServerImg+\'/jt/a.png\'}}"/>')
+            html, _, _ = self._render(tmp, "p/index.wxml", {"data": {}})
+            self.assertIn("12.00px", html)
+            self.assertIn("14.00px", html)
+            self.assertNotIn("rpx", html)
+            self.assertIn("src-img pic", html)
+
+    def test_decl_css_scoped_and_fixed_contained(self):
+        css = page_replica.BASE_CSS
+        scoped = page_replica.scope_decl_css(css)
+        a, b = css.find(page_replica.DECL_CSS_START), css.find(page_replica.DECL_CSS_END)
+        seg = scoped[a:b]
+        self.assertIn(".decl .section{", seg)
+        self.assertNotRegex(seg, r"(?m)^\.section\{")
+        tail = scoped[b:]
+        self.assertNotIn(".decl .src-page", tail)
+        self.assertIn("transform:translateZ(0)", tail)      # fixed 相对源码页面容器定位
+        self.assertIn(page_replica.wrap_decl("<p>x</p>"), '<div class="decl"><p>x</p></div>')
+
+    def test_cards_writer_keeps_delivery_canonical_format(self):
+        # page_replica 的 --attach 写回 gen/cards.json 必须与 delivery.py 同为 indent=2 + 结尾换行，
+        # 否则累计台账 identity.json 的 cards_hash 失效，publish 拒绝覆盖。
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "cards.json"
+            data = {"cards": [{"point_id": "x", "image": "figs/pages/a.png"}]}
+            page_replica.write_cards_atomic(p, data)
+            canonical = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+            self.assertEqual(p.read_text(encoding="utf-8"), canonical)
+            self.assertNotIn("indent=1", Path(page_replica.__file__).read_text(encoding="utf-8").split("def write_cards_atomic")[1].split("def write_json_atomic")[0])
+
+    def test_delivery_freeze_refreshes_changed_image_in_place(self):
+        # 已发布专题重渲染同名页面图后，delivery.freeze 应按新内容重新冻结（旧图不被沿用）
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base, staged = root / "gen", root / "stage"
+            (base / "figs/pages").mkdir(parents=True)
+            new_bytes = b"new-png-content"
+            (base / "figs/pages/a.png").write_bytes(new_bytes)
+            new_sha = hashlib.sha256(new_bytes).hexdigest()
+            old_sha = "0" * 64
+            card = {"point_id": "p", "front": "q", "back": "a", "image": "figs/pages/a.png"}
+            prev = {"media_snapshot": {"figs/pages/a.png": "assets/%s/a.png" % old_sha}}
+            delivery.freeze(card, base, staged, prev)
+            self.assertEqual(card["media_snapshot"]["figs/pages/a.png"], "assets/%s/a.png" % new_sha)
+            self.assertTrue((staged / "assets" / new_sha / "a.png").is_file())
+            # 原始文件已不存在时仍沿用已冻结副本
+            (base / "figs/pages/a.png").unlink()
+            card2 = dict(card)
+            card2.pop("media_snapshot")
+            delivery.freeze(card2, base, staged, prev)
+            self.assertEqual(card2["media_snapshot"]["figs/pages/a.png"], "assets/%s/a.png" % old_sha)
+
+    def test_miniprogram_appbar_from_page_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "p/index.wxml", '<view class="x">正文</view>')
+            write(root / "p/index.json", '{"navigationBarTitleText": "变更注册手机号"}')
+            blocks = [{"type": "source_html", "file": "p/index.wxml"}]
+            bar = page_replica.miniprogram_appbar({"title": "兜底"}, blocks, str(root))
+            self.assertIn("mp-bar", bar)
+            self.assertIn("变更注册手机号", bar)
+            self.assertIn("ab-back", bar)
+            write(root / "p/index.json", '{"navigationBarTitleText": "自定义", "navigationStyle": "custom"}')
+            self.assertEqual(page_replica.miniprogram_appbar({"title": "兜底"}, blocks, str(root)), "")
 
 
 if __name__ == "__main__":

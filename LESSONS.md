@@ -225,3 +225,24 @@
 - 根因：扩散模型对中文小字的字形建模弱，文字越多、字号越小越不稳；这是模型能力边界，不是提示词能完全解决的。
 - 规则：带多处文字的专题总结图/信息图默认改为**排字合成**——文字、卡片、箭头、图标全部由 HTML/CSS/SVG 精确排版，再由无头 Chrome 2x 截图（`anki-card-generator/scripts/topic_poster.py`，`image_origin=poster`；`local-image-gen/scripts/poster.py` 同源）。AI 只负责“无文字底图”（`--bg ai`，prompt 明确不要任何文字/字母/数字/水印；失败/`ai_policy=off` 回退纯 CSS 背景并写 warnings）。纯模型路线保留为显式 `--provider ai`；单卡 `render --provider ai-local` 无法排字，提示词限字（除主标题外 ≤3 个 ≤4 字短词、不要小字说明/英文长句/编号圆圈），文字多的单卡优先 `diagram`/`drawio`。排字合成不算 AI 图：`image_origin=poster` 在 `ai_policy=off` 下仍允许，不计公网配额。
 - 已固化为检查：`tests/code/test_topic_poster.py`（规格映射、默认 auto 优先 poster 即使本机模型可用也不调用模型、旧 self 自动升级、keep、`--theme dark`、`--bg ai` 策略回退/无文字底图、无 Chrome `poster_unavailable`、防剧透过滤/拒绝、attach、单卡限字、`check_cards` poster 规则与 `typeset_images`、Chrome 真渲染）；旧降级链测试显式 mock `chrome_available=False`；全量 366 项 + `SMOKE OK`。
+
+## 2026-12-28 · 小程序静态复刻严重失真（图丢属性/样式污染/fixed 越界）
+
+- 现象：按 WXML+WXSS 源码直出的 33 张页面复刻图被用户判定「严重失真」：背景图与图标变灰块、卡片按钮错位、缺导航栏、fixed 搜索框压到状态栏上、个别类被撑成红方块。
+- 根因：`image` 被替换成无属性的 `<i class="src-img">` 且未改写 `view/text/image` 标签选择器；`BASE_CSS` 声明式块的通用类（`.section/.row/.card`）未隔离覆盖了源码同名类；小程序默认导航栏未生成；`position:fixed` 直接按浏览器视口定位；动态 class 未求值、`==` 未按 JS 宽松相等、内联 rpx 未换算。
+- 规则：静态复刻必须按真实渲染保真——图片保留 class/style/mode 并内联本地图、标签选择器同步改名、声明式样式全部 `.decl` 隔离、小程序页面按 `.json` 注入默认导航栏、`fixed` 以 `.src-page` 为包含块；渲染完必须打开 contact sheet 与单页对照源码核对，不能只看「渲染成功」。
+- 已固化为检查：`tests/code/test_page_replica.py::TestSourceHtmlFidelity`（7 项），全量 382 tests + 冒烟。
+
+## 2026-12-28 · 宁企通多端大仓实战：code_scan 静默截断 / war 内前端资源淹没 / drawio 大图失序 / archify 超时残留进程
+
+- 现象：在宁企通工作区（17 万文件，APP/H5/web/web-emp/web-sfbsso/web-zwbg-soa/微信小程序）跑技能时：① `code_scan --only …` 输出只剩 4 个模块，`APP / web-emp / web-sfbsso` 凭空消失、`web` 被合并成一个"前端"模块，JSON/MD 无任何提示；② 调大 `--max-files 40000` 仍被 `web/*/src/main/webapp` 的框架 js 吃满；③ `code_figure render` 用 drawio 设计图画 19 节点 6 分组的总体架构图，得到 1440×400 扁条、分组框相互重叠、标签压线，`warnings` 为空；④ 首次 archify 渲染偶发 45s 超时后，下一次 validate 53s、export-svg 再超时——残留 `render-architecture.mjs` 进程 128% CPU 在后台空转；⑤ `--from javascript <Vue src>` 出 1440×36 扁条。
+- 根因：① `scan()` 在 `scanned > max_files` 时直接 break，不记录截断，也不核对 `--only` 哪些路径没扫到；② 顶层 `web/` 自己没 pom，`detect_maven_modules` 只认顶层 pom 或根 pom 声明的 modules，`web/*` 全落进一个逻辑模块，其海量 webapp 静态 JS 既把行数/页面数拉偏又最先触顶；③ drawio-skill autolayout 按全局 rank 排节点，不按 `groups` 分块，`_post_resize` 只对"宽>高×6"告警；④ `subprocess.run(timeout=…)` 只杀直接子进程，archify 的 node→无头 Chrome 孙进程不随父进程退出；45s 对 validate+export 各 ~40s 的冷启动余量太小；⑤ drawio javascript 导入不解析 Vue SFC。
+- 规则：`code_scan` 用独立 `truncated` 标记（`scanned >= max_files` 即停）并在 JSON/MD/stderr 三处告警，`only_missing` 报告 `--only` 中无产出的路径；`--only` 支持子路径（`web/epoint-web-yst/src/main/java`），war 工程裁掉 `webapp` 只扫 java+resources 与要看的前端子工程；顶层无 pom 但一级子目录有多个 pom 时按 artifactId 拆模块（父目录不再整包成模块），兜底识别也取 artifactId。图路由：drawio 设计图 ≤10–12 节点且 ≤4–6 分组，>12 节点或 ≥11 节点且宽高比 ≥3.2 时 `code_figure` 追加告警引导改 `graphviz architecture` / `archify architecture`；总体架构用 graphviz `layers` 分簇或 archify `architecture`。所有外部绘图子进程统一走 `diagram_render.run_cmd`（`start_new_session=True` + 超时/结束 `os.killpg` 清进程组），archify 超时默认 90s 并支持 `ANKI_ARCHIFY_TIMEOUT`/`ANKI_DRAWIO_TIMEOUT`/`ANKI_CHROME_TIMEOUT`。
+- 已固化为检查：`tests/code/test_code_scan_modules.py`（顶层 pom 取 artifactId、嵌套 Maven 拆模块且父目录不重复、嵌套 `--only` 裁掉 webapp 静态资源、`truncated` 标记与 MD 告警、`only_missing`）；`tests/code-figure/test_code_figure.py::LayoutWarnAndProcessTests`（drawio 13 节点/11 节点过扁告警、9 节点小图不告警、`run_cmd` 正常返回、超时后孙进程确已退出、`_env_timeout` 覆盖）；宁企通实测：子路径裁剪后 5.3s 扫完 2617 个 Java 文件 / 1035 接口不截断；drawio 9 节点 4 分组 1440×428 可读；graphviz 13 节点总体架构 1051×593、archify 12 组件 917×446、时序图 1255×615 可读；全量单测 + `SMOKE OK`。
+
+## 2026-12-28 · 重出包被台账拦住 & 旧图沿用（--attach 格式不匹配 / freeze 不刷新媒体）
+
+- 现象：修好渲染后重渲染页面并 `page_replica render --attach gen/cards.json` 挂图，再 `delivery.py publish` 报「历史清单或包已被改动，停止覆盖」；即使绕过，`delivery.freeze` 对已发布卡会沿用旧 `media_snapshot`，新图不会进包。
+- 根因：`page_replica.py`/`page_shots.py`/`code_shots.py` 写 `gen/cards.json` 用 `indent=1` 无结尾换行，而 `delivery.py` 规范是 `indent=2` + `\n`，字节级 `cards_hash` 对不上；`freeze` 只要 raw 路径在 `saved` 里就直接复用冻结资产，不比较原文件是否已变。
+- 规则：`--attach` 写回 cards.json 必须与 delivery 同格式；已交付专题重渲染同名图片后要能按新内容重新冻结并进入语义审核（原始文件缺失才沿用旧快照）。
+- 已固化为检查：`TestSourceHtmlFidelity.test_cards_writer_keeps_delivery_canonical_format`、`test_delivery_freeze_refreshes_changed_image_in_place`。

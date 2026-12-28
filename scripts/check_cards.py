@@ -300,7 +300,7 @@ def check_page_shots(cards, cards_dir, args, bad, warn, code_root=None, code_map
     return stats
 
 
-def _find_code_shot_report(cards, cards_dir, args):
+def _find_code_shot_report(cards, cards_dir, args, media_base=None):
     """定位代码截图报告 _report.json：--code-shots-report 优先，其次卡片图片所在目录，再看 gen/figs/code。"""
     explicit = getattr(args, "code_shots_report", None)
     if explicit:
@@ -312,30 +312,38 @@ def _find_code_shot_report(cards, cards_dir, args):
         if c.get("image_origin") == CODE_SHOT_ORIGIN and c.get("image"):
             img = c["image"]
             if not os.path.isabs(img):
-                for base in (cards_dir, os.path.dirname(cards_dir)):
+                bases = [cards_dir, os.path.dirname(cards_dir)]
+                if media_base:
+                    bases.insert(0, media_base)
+                for base in bases:
                     cands.append(os.path.join(os.path.dirname(os.path.join(base, img)), "_report.json"))
     cands += [os.path.join(cards_dir, "figs", "code", "_report.json"),
               os.path.join(os.path.dirname(cards_dir), "figs", "code", "_report.json")]
+    if media_base:
+        cands.append(os.path.join(media_base, "figs", "code", "_report.json"))
     for cand in cands:
         if os.path.isfile(cand):
             return cand
     return None
 
 
-def _find_code_shots_manifest(cards_dir):
-    for cand in (os.path.join(cards_dir, "plan", "code-shots.json"),
-                 os.path.join(os.path.dirname(cards_dir), "plan", "code-shots.json")):
+def _find_code_shots_manifest(cards_dir, media_base=None):
+    roots = [cards_dir, os.path.dirname(cards_dir)]
+    if media_base:
+        roots += [media_base, os.path.dirname(media_base)]
+    for r in roots:
+        cand = os.path.join(r, "plan", "code-shots.json")
         if os.path.isfile(cand):
             return cand
     return None
 
 
-def check_code_shots(cards, cards_dir, args, bad, warn, code_root=None):
+def check_code_shots(cards, cards_dir, args, bad, warn, code_root=None, media_base=None):
     """代码截图（image_origin=code_shot）校验：报告/图片/哈希、行区间与 code_ref、源码过期、重复与过量。"""
     stats = {"report": None, "total": 0, "ok": 0, "stale": 0, "cards": []}
     shot_cards = [(i, c) for i, c in enumerate(cards, 1)
                   if c.get("image_origin") == CODE_SHOT_ORIGIN and c.get("image")]
-    manifest = _find_code_shots_manifest(cards_dir)
+    manifest = _find_code_shots_manifest(cards_dir, media_base)
     manifest_selected = []
     if manifest:
         try:
@@ -352,7 +360,7 @@ def check_code_shots(cards, cards_dir, args, bad, warn, code_root=None):
                 "并挂卡（或把未采用的条目 selected 设为 false）" % (manifest, len(manifest_selected)))
         return stats
 
-    report_path = _find_code_shot_report(cards, cards_dir, args)
+    report_path = _find_code_shot_report(cards, cards_dir, args, media_base)
     rep, report_dir = None, None
     if report_path and os.path.isfile(report_path):
         stats["report"] = report_path
@@ -948,23 +956,29 @@ def check(argv=None, media_base=None):
             refs = [r.get("path") for r in (c.get("refs") or [])
                     if isinstance(r, dict) and r.get("path")]
             paths, missing, existed = [], [], []
-            for p in refs + source_paths(c.get("source")):
+            source_text = c.get("source") or ""
+            source_line_refs = [(m.group(1), int(m.group(2)))
+                                for m in CODE_LINE_RE.finditer(source_text)]
+            for p in refs + source_paths(source_text):
                 if not p or p.startswith("http") or p in paths:
                     continue
                 paths.append(p)
                 full = os.path.join(code_root, p)
                 if os.path.isfile(full):
                     existed.append(p)
-                    lm = CODE_LINE_RE.search(c.get("source") or "")
-                    if lm and lm.group(1).endswith(os.path.splitext(p)[1]):
+                    matched = [ln for rel, ln in source_line_refs
+                               if rel == p or p.endswith("/" + rel) or rel.endswith("/" + p)]
+                    if matched:
                         try:
                             if p not in file_line_cache:
                                 with open(full, "rb") as fh:
                                     file_line_cache[p] = sum(1 for _ in fh)
-                            if int(lm.group(2)) > file_line_cache[p]:
-                                warn("code_line_out_of_range", kid,
-                                     "%s 只有 %d 行，却引用到第 %s 行"
-                                     % (p, file_line_cache[p], lm.group(2)))
+                            for ln in matched:
+                                if ln > file_line_cache[p]:
+                                    warn("code_line_out_of_range", kid,
+                                         "%s 只有 %d 行，却引用到第 %s 行"
+                                         % (p, file_line_cache[p], ln))
+                                    break
                         except OSError:
                             pass
                 else:
@@ -1483,7 +1497,8 @@ def check(argv=None, media_base=None):
         code_root=code_root, code_map=code_map)
     # 代码截图（code_shot）：报告/哈希/行区间与 code_ref/源码过期/重复与用量
     code_shot_stats = check_code_shots(
-        cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn, code_root=code_root)
+        cards, os.path.dirname(os.path.abspath(args.cards)), args, bad, warn, code_root=code_root,
+        media_base=media_base)
     result["code_shots"] = code_shot_stats
     result["ok"] = not problems
     # 配图比例：默认按需配图，按 profile 建议区间告警；只有显式 --require-all-images 才逐卡必配

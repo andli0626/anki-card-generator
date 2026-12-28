@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,8 +41,47 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 DRAWIO_TIMEOUT = 45
-ARCHIFY_TIMEOUT = 45
-CHROME_TIMEOUT = 45
+ARCHIFY_TIMEOUT = 90
+
+
+def _env_timeout(name, default):
+    try:
+        v = float(os.environ.get(name) or default)
+        return v if v > 0 else default
+    except ValueError:
+        return default
+
+
+# 允许用环境变量调大/调小（ARCHIFY 实测冷启动 validate + export 各约 40s，45s 会偶发超时）
+ARCHIFY_TIMEOUT = _env_timeout("ANKI_ARCHIFY_TIMEOUT", ARCHIFY_TIMEOUT)
+DRAWIO_TIMEOUT = _env_timeout("ANKI_DRAWIO_TIMEOUT", DRAWIO_TIMEOUT)
+CHROME_TIMEOUT = _env_timeout("ANKI_CHROME_TIMEOUT", 45)
+
+
+def _kill_process_group(proc):
+    """杀掉子进程整组（start_new_session 后 pgid == pid），避免 node / 无头 Chrome 孙进程残留。"""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def run_cmd(cmd, timeout, cwd=None, env=None):
+    """带超时的子进程执行（替代 subprocess.run）；超时或结束后清理整个进程组。"""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        try:
+            out, err = proc.communicate(timeout=3)
+        except Exception:
+            out, err = "", ""
+        raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err)
+    finally:
+        _kill_process_group(proc)  # 正常退出后也兜底清理组内残留孙进程
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 # 纸感色板（与 anki-card-generator paper 样式同色系）
 PAPER = {
@@ -328,7 +368,7 @@ def export_drawio_png(drawio_bin, drawio_path, png_path, width=1200, theme="pape
         os.remove(tmp_png)
     cmd = [drawio_bin, "-x", "-f", "png", "--width", str(int(width)), "-o", tmp_png, str(drawio_path)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = run_cmd(cmd, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError("drawio_timeout: draw.io 导出超过 %ss" % timeout)
     except OSError as e:
@@ -618,7 +658,7 @@ def render_archify(dtype, spec, out_png, work_dir, theme="light", archify_home=N
     runner = str(Path(archify_home) / "bin" / "archify.mjs")
     cmd = [node_bin, runner, "export-svg", dtype, cand_path.name, svg_path.name, "--theme", theme]
     try:
-        proc = subprocess.run(cmd, cwd=str(work_dir), capture_output=True, text=True, timeout=ARCHIFY_TIMEOUT)
+        proc = run_cmd(cmd, timeout=ARCHIFY_TIMEOUT, cwd=str(work_dir))
     except subprocess.TimeoutExpired:
         raise RuntimeError("archify_timeout: export-svg 超过 %ss" % ARCHIFY_TIMEOUT)
     except OSError as e:
@@ -675,7 +715,7 @@ def archify_validate(dtype, candidate_path, repo_root=None, quality="showcase",
     if repo_root:
         cmd += ["--repo-root", str(repo_root)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = run_cmd(cmd, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError("archify_validate_timeout: validate 超过 %ss" % timeout)
     except OSError as e:
@@ -722,7 +762,7 @@ def build_drawio_from_source(source, source_type, out_drawio, title=None, direct
     if ir_output:
         cmd += ["--ir-output", str(ir_output)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = run_cmd(cmd, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError("drawio_build_timeout: diagramctl build 超过 %ss" % timeout)
     except OSError as e:
@@ -740,7 +780,7 @@ def validate_drawio_file(drawio_path, drawio_skill=None, timeout=DRAWIO_SKILL_TI
         raise RuntimeError("drawio_skill_unavailable: 未找到 drawio-skill 技能（设置 DRAWIO_SKILL_HOME 或安装 drawio-skill）")
     cmd = [sys.executable, _drawio_skill_script(skill, "validate.py"), str(drawio_path), "--json"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = run_cmd(cmd, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError("drawio_validate_timeout: validate.py 超过 %ss" % timeout)
     try:

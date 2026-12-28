@@ -81,8 +81,12 @@ def freeze(card, base, staged, previous=None):
     assets = {}
     for raw in dict.fromkeys(refs):
         if raw in saved:
-            assets[raw] = saved[raw]
-            continue
+            # 已冻结的副本只在原始文件缺失时沿用；原始文件仍在但内容已变（如重渲染页面静态复刻图）
+            # 时按新内容重新冻结，让修订进入语义审核，而不是继续发布旧图。
+            candidate = Path(base) / raw
+            if not candidate.is_file() or checksum(candidate) == Path(saved[raw]).parent.name:
+                assets[raw] = saved[raw]
+                continue
         _, files, missing = media_util.build_media_map([], str(base), [raw])
         if missing:
             raise ValueError("请补齐媒体 " + raw)

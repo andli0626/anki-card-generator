@@ -110,6 +110,14 @@ def _json_dump_atomic(path, data):
     os.replace(tmp, path)
 
 
+def _cards_dump_atomic(path, data):
+    """与 delivery.py 写 gen/cards.json 的规范格式一致（indent=2 + 结尾换行），避免累计台账 cards_hash 失效。"""
+    tmp = str(path) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
 def _slug(text):
     import re
     s = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_-]+", "-", str(text or "")).strip("-")
@@ -585,7 +593,7 @@ def cmd_render(args):
                 c["image_scope"] = "card"
                 c["image_fit"] = "contain"
                 attached.append({"card": n, "image": c["image"], "caption": it["caption"]})
-        _json_dump_atomic(args.attach, attach_doc)
+        _cards_dump_atomic(args.attach, attach_doc)
         report["attached"] = attached
         if backup:
             report["attach_backup"] = backup

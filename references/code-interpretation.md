@@ -56,6 +56,11 @@ python3 "$SKILL_DIR/scripts/code_scan.py" \
 
 侦察只解决「地图与线索」。接口清单、表名、页面路径可直接引用；**业务含义、状态流转、为什么这么做必须读码/问人确认**，禁止把类名机翻成业务结论。
 
+**多端大仓（实测：宁企通工作区 17 万文件）注意三点**：
+- `--max-files`（默认 20000）触发截断后，`code-map.json` 标 `"truncated": true`，MD 顶部与 stderr 都会告警「结果不完整」，`only_missing` 列出 `--only` 里没扫到代码的路径；看到告警就**别引用模块表**，用 `--only` 裁子路径或调大 `--max-files` 重扫（40k 仍可能被 war 内 `src/main/webapp` 静态 JS 吃满）。
+- `--only` 支持**子路径**（如 `--only web/epoint-web-yst/src/main/java,web/epoint-web-yst/src/main/resources,H5/二级页面H5包/ejs.m8.zwfw.appnqt/src,微信小程序/人才服务小程序`）：Maven war 工程的 `webapp` 里有大量框架/第三方 js，整包扫会把页面数撑到几千、接口数失真；只裁 `src/main/java` + `src/main/resources` + 真正要看的前端子工程，宁企通实测 5 秒扫完 2617 个 Java 文件 / 1035 个接口、不截断。
+- 顶层目录下是多个带 `pom.xml` 的子工程（`web/epoint-blxx-web`…）时，自动按 **artifactId 拆成独立模块**（父目录不再整包成一个模块）；顶层 pom 的兜底识别也取 artifactId。
+
 ### D1.1 工作空间里套着示例工程时，先裁作用域
 
 给的是「工作空间根」（`WK-Java/demo-f10/demo` 这种，里面既有所解读的应用，也有框架示例、`node_modules` 同级子包）时，直接 `--root` 扫全量会得到失真的结果：页面数、接口数、模块数都被示例代码撑大，出卡预估和「建议拆套」跟着错。

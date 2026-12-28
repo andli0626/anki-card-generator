@@ -68,6 +68,7 @@ DESIGN_KIND_ALIASES = {
 CAPTION_PREFIXES = ("架构图", "类图", "时序图", "流程图", "ER", "状态图", "自绘")
 WIDTH_WARN = 1440
 ASPECT_WARN = 1.8
+DRAWIO_NODE_WARN = 12
 MAX_ATTACH_CARDS = 3
 
 
@@ -421,6 +422,21 @@ def _post_resize(out_png, meta, warnings):
     return size
 
 
+def _drawio_layout_warnings(spec, meta, warnings):
+    """drawio 自动布局按全局 rank 排节点、不按分组分块：节点/分组多时分组框会被打散重叠（实测 19 节点出 1440×400 扁条）。"""
+    if not isinstance(spec, dict) or not isinstance(spec.get("nodes"), list):
+        return
+    n = len(spec["nodes"])
+    groups = spec.get("groups") if isinstance(spec.get("groups"), list) else []
+    w, h = meta.get("width") or 0, meta.get("height") or 0
+    aspect = (float(w) / h) if h else 0
+    if n > DRAWIO_NODE_WARN or (n > 10 and aspect >= 3.2):
+        warnings.append(
+            "drawio 设计图 %d 节点 / %d 分组（%d×%d）：自动布局按全局 rank 摆放，同组节点会被打散、分组框可能重叠；"
+            "拆成每张 ≤10 节点的子图，或改用 graphviz architecture（layers 分层）/ archify architecture"
+            % (n, len(groups), w, h))
+
+
 def _write_figure_meta(out_png, record):
     path = _figure_meta_path(out_png)
     with open(path, "w", encoding="utf-8") as f:
@@ -502,6 +518,8 @@ def _run_render(args):
         meta, src_info, warnings = _render_graphviz(args, gtype, spec)
 
     _post_resize(out_png, meta, warnings)
+    if tool == "drawio":
+        _drawio_layout_warnings(spec, meta, warnings)
     size = {"w": meta.get("width"), "h": meta.get("height")}
     title = None
     if isinstance(spec, dict):

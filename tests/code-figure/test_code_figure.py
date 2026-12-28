@@ -309,6 +309,74 @@ class FitPngTests(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class LayoutWarnAndProcessTests(unittest.TestCase):
+    """drawio 大图密度告警 + 子进程超时回收整组（防 archify/node/Chrome 孙进程残留）。"""
+
+    def test_drawio_layout_warn_on_many_nodes(self):
+        spec = {"nodes": [{"id": "n%d" % i, "label": "N%d" % i} for i in range(13)],
+                "groups": [{"id": "g", "label": "层"}]}
+        warnings = []
+        cf._drawio_layout_warnings(spec, {"width": 1440, "height": 400}, warnings)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("自动布局", warnings[0])
+        # 9 节点 / 4 分组小图不告警（实测 1440×428 可读）
+        small = {"nodes": [{"id": "n%d" % i, "label": "N%d" % i} for i in range(9)],
+                 "groups": [{"id": "g%d" % i, "label": "G%d" % i} for i in range(4)]}
+        warnings = []
+        cf._drawio_layout_warnings(small, {"width": 1440, "height": 428}, warnings)
+        self.assertEqual(warnings, [])
+        # 11 节点且过扁（宽高比 ≥3.2）也告警
+        wide = {"nodes": [{"id": "n%d" % i, "label": "N%d" % i} for i in range(11)]}
+        warnings = []
+        cf._drawio_layout_warnings(wide, {"width": 1440, "height": 380}, warnings)
+        self.assertEqual(len(warnings), 1)
+        # --from 源码建图（spec 为 None）不告警
+        warnings = []
+        cf._drawio_layout_warnings(None, {"width": 1440, "height": 36}, warnings)
+        self.assertEqual(warnings, [])
+
+    def test_run_cmd_normal_returns_completed(self):
+        proc = dr.run_cmd([sys.executable, "-c", "print('ok')"], timeout=10)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout.strip(), "ok")
+
+    def test_run_cmd_kills_process_group_on_timeout(self):
+        import time
+        tmp = tempfile.mkdtemp(prefix="cf_pg_")
+        try:
+            pidfile = os.path.join(tmp, "child.pid")
+            code = (
+                "import subprocess,sys,time\n"
+                "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'])\n"
+                "open(sys.argv[1],'w').write(str(p.pid))\n"
+                "time.sleep(30)\n"
+            )
+            with self.assertRaises(dr.subprocess.TimeoutExpired):
+                dr.run_cmd([sys.executable, "-c", code, pidfile], timeout=1.0)
+            with open(pidfile, encoding="utf-8") as f:
+                child = int(f.read().strip())
+            deadline = time.time() + 3
+            alive = True
+            while time.time() < deadline:
+                try:
+                    os.kill(child, 0)
+                except ProcessLookupError:
+                    alive = False
+                    break
+                time.sleep(0.1)
+            self.assertFalse(alive, "超时后孙进程仍存活：未清理整个进程组")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_archify_timeout_default_and_env_override(self):
+        self.assertGreaterEqual(dr.ARCHIFY_TIMEOUT, 60)
+        self.assertEqual(dr._env_timeout("ANKI_ARCHIFY_TIMEOUT_TEST_NOPE", 90), 90)
+        with mock.patch.dict(os.environ, {"ANKI_ARCHIFY_TIMEOUT_TEST_NOPE": "123"}):
+            self.assertEqual(dr._env_timeout("ANKI_ARCHIFY_TIMEOUT_TEST_NOPE", 90), 123)
+        with mock.patch.dict(os.environ, {"ANKI_ARCHIFY_TIMEOUT_TEST_NOPE": "abc"}):
+            self.assertEqual(dr._env_timeout("ANKI_ARCHIFY_TIMEOUT_TEST_NOPE", 90), 90)
+
+
 class RealRenderTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cf_real_")

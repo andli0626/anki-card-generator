@@ -14,7 +14,9 @@
 插值出的示例值必须写进 plan 的 sample_texts）；无法静态化的写法显式报错，提示改用声明式 blocks。
 """
 import ast
+import base64
 import html as _html
+import json
 import os
 import re
 from html.parser import HTMLParser
@@ -68,7 +70,51 @@ def _to_py(expr):
     s = s.replace("&&", " and ").replace("||", " or ")
     s = re.sub(r"!(?!=)", " not ", s)
     s = s.replace("===", "==").replace("!==", "!=")
-    return s
+    return s.strip()
+
+
+def _js_num(v):
+    """JS 数值化：bool→0/1，数字原样，字符串能转数字就转，其它返回 None。"""
+    if isinstance(v, bool):
+        return 1 if v else 0
+    if isinstance(v, (int, float)):
+        return v
+    if isinstance(v, str):
+        t = v.strip()
+        if not t:
+            return 0
+        try:
+            return float(t) if ("." in t or "e" in t.lower()) else int(t)
+        except ValueError:
+            return None
+    return None
+
+
+def _js_eq(a, b):
+    """WXML 表达式 `==` 是 JS 宽松相等：0 == '0'、1 == '1'、true == 1 都为真。"""
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, bool) and isinstance(b, bool):
+        return a == b
+    if isinstance(a, bool):
+        a = 1 if a else 0
+    if isinstance(b, bool):
+        b = 1 if b else 0
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, str) and isinstance(b, str):
+        return a == b
+    if isinstance(a, (int, float)) and isinstance(b, str):
+        n = _js_num(b)
+        return n is not None and a == n
+    if isinstance(a, str) and isinstance(b, (int, float)):
+        n = _js_num(a)
+        return n is not None and n == b
+    if isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple, dict)):
+        return _js_eq(_val_str(a), b)
+    if isinstance(b, (list, tuple)) and not isinstance(a, (list, tuple, dict)):
+        return _js_eq(a, _val_str(b))
+    return a == b
 
 
 _CMP_OPS = {
@@ -95,6 +141,9 @@ def _eval_node(node, scope, raw):
             return base[node.attr]
         if isinstance(base, (list, tuple)) and str(node.attr).isdigit():
             return base[int(node.attr)]
+        # WXML 语义：对未赋值/缺字段的对象取属性渲染为空，不报错
+        if base is None or isinstance(base, dict):
+            return ""
         _fail("模板表达式不支持属性 .%s（表达式 %r；改用 data 预计算）" % (node.attr, raw))
     if isinstance(node, ast.Subscript):
         base = _eval_node(node.value, scope, raw)
@@ -102,6 +151,8 @@ def _eval_node(node, scope, raw):
         try:
             return base[key]
         except Exception:  # noqa: BLE001
+            if base is None or isinstance(base, dict):
+                return ""
             _fail("模板表达式取值失败：%r（表达式 %r）" % (key, raw))
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
@@ -129,14 +180,44 @@ def _eval_node(node, scope, raw):
             return ~v
     if isinstance(node, ast.IfExp):
         return _eval_node(node.body if _eval_node(node.test, scope, raw) else node.orelse, scope, raw)
+    if isinstance(node, ast.BinOp):
+        left = _eval_node(node.left, scope, raw)
+        right = _eval_node(node.right, scope, raw)
+        if isinstance(node.op, ast.Add):
+            if isinstance(left, str) or isinstance(right, str):
+                return _val_str(left) + _val_str(right)
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        if isinstance(node.op, ast.Mult):
+            return left * right
+        if isinstance(node.op, ast.Div):
+            return left / right
+        if isinstance(node.op, ast.Mod):
+            return left % right
+        _fail("模板表达式运算符不支持：%r（改用 data 预计算）" % raw)
     if isinstance(node, ast.Compare):
         left = _eval_node(node.left, scope, raw)
         for op, comp in zip(node.ops, node.comparators):
-            fn = _CMP_OPS.get(type(op))
-            if not fn:
-                _fail("模板表达式比较运算不支持：%r" % raw)
             right = _eval_node(comp, scope, raw)
-            if not fn(left, right):
+            if isinstance(op, ast.Eq):
+                ok = _js_eq(left, right)
+            elif isinstance(op, ast.NotEq):
+                ok = not _js_eq(left, right)
+            else:
+                fn = _CMP_OPS.get(type(op))
+                if not fn:
+                    _fail("模板表达式比较运算不支持：%r" % raw)
+                a, b = left, right
+                if type(a) is not type(b):
+                    na, nb = _js_num(a), _js_num(b)
+                    if na is not None and nb is not None:
+                        a, b = na, nb
+                try:
+                    ok = fn(a, b)
+                except TypeError:
+                    ok = fn(left, right)
+            if not ok:
                 return False
             left = right
         return True
@@ -474,24 +555,80 @@ def _split_top(code, sep):
 
 
 # --------------------------------------------------------------------------- CSS / 属性工具
-def sanitize_css(css, vp_w):
+_CSS_TAG_MAP = {"view": "div", "text": "span", "navigator": "div", "scroll-view": "div",
+                "swiper": "div", "swiper-item": "div", "image": "img", "icon": "span",
+                "label": "span", "rich-text": "div", "picker": "div", "block": "div"}
+_CSS_TAG_RE = re.compile(r'(?<![\w.#:\-"\'\[\]])(?:' + "|".join(
+    sorted(_CSS_TAG_MAP, key=len, reverse=True)) + r')(?![\w-])')
+
+
+def convert_rpx(text, vp_w):
+    """把内联样式里的 rpx 统一换算成 px（750rpx = 视口宽）。"""
+    return re.sub(r"(?i)(\d+(?:\.\d+)?)rpx\b",
+                  lambda m: "%.2fpx" % (float(m.group(1)) * vp_w / 750.0), str(text or ""))
+
+
+def sanitize_css(css, vp_w, platform=None):
     css = re.sub(r"(?is)/\*.*?\*/", "", css or "")
     css = re.sub(r"(?i)@import\b[^;]*;", "", css)
     css = re.sub(r"(?is)@font-face\s*\{.*?\}", "", css)
     css = re.sub(r"(?i)url\(\s*[\"']?(?!data:)[^)]*\)", "none", css)
-
-    def _rpx(m):
-        return "%.2fpx" % (float(m.group(1)) * vp_w / 750.0)
-
-    css = re.sub(r"(?i)(\d+(?:\.\d+)?)rpx\b", _rpx, css)
+    css = convert_rpx(css, vp_w)
 
     def _root_sel(m):
         sel = m.group(1)
         sel = re.sub(r"(^|,)\s*(?:html|body|#app|\.app|page)\b",
                      lambda x: x.group(1) + ".src-page", sel)
+        if platform == "miniprogram":
+            # WXML 标签被映射成 div/span/img 后，WXSS 里的 view/text/image 元素选择器要同步改名，
+            # 否则 `.row image{width:40rpx}` 之类的规则全失效（尺寸/定位丢失 → 页面严重失真）
+            sel = _CSS_TAG_RE.sub(lambda x: _CSS_TAG_MAP[x.group(0)], sel)
         return sel + "{"
 
     return re.sub(r"([^{}@]+)\{", _root_sel, css).strip()
+
+
+# --------------------------------------------------------------------------- 图片资源（本地图内联成 data URI）
+_IMG_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+             ".svg": "image/svg+xml", ".webp": "image/webp", ".bmp": "image/bmp"}
+_MAX_ASSET_BYTES = 400 * 1024
+_BLANK_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+_ASSET_INDEX_CACHE = {}
+
+
+def _asset_index(root):
+    key = str(Path(root).resolve())
+    if key in _ASSET_INDEX_CACHE:
+        return _ASSET_INDEX_CACHE[key]
+    roots = [Path(key)]
+    parent = Path(key).parent
+    if (parent / "app.json").is_file() or (parent / "project.config.json").is_file():
+        roots.append(parent)
+    idx = {}
+    for base in roots:
+        for dp, dn, fn in os.walk(base):
+            dn[:] = [d for d in dn if d not in ("node_modules", ".git", "miniprogram_npm", "dist", "build")]
+            for f in fn:
+                if os.path.splitext(f)[1].lower() in _IMG_MIME:
+                    path = os.path.join(dp, f)
+                    slot = idx.setdefault(f, [])
+                    if path not in slot:
+                        slot.append(path)
+    _ASSET_INDEX_CACHE[key] = idx
+    return idx
+
+
+def _read_data_uri(path):
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if not data or len(data) > _MAX_ASSET_BYTES:
+        return None
+    mime = _IMG_MIME.get(os.path.splitext(path)[1].lower())
+    if not mime:
+        return None
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii"))
 
 
 def _class_str(v):
@@ -524,30 +661,84 @@ def _style_str(v):
 
 # --------------------------------------------------------------------------- 渲染器
 class Renderer:
-    def __init__(self, ctx, root, vp_w, platform, where=""):
+    def __init__(self, ctx, root, vp_w, platform, where="", base_rel=""):
         self.ctx = ctx
         self.root = Path(root) if root else Path(".")
         self.vp_w = vp_w
         self.platform = platform
         self.where = where
+        self.base_rel = base_rel or ""
         self.extra_css = []
 
     # ---- 文案登记：静态段与插值段分开登记，复合文案天然可核对
-    def interp(self, raw, scope, where, register=True):
+    def interp(self, raw, scope, where, register=True, escape=True):
         parts = re.split(r"\{\{(.*?)\}\}", str(raw or ""), flags=re.S)
         out = []
         for i, p in enumerate(parts):
             if i % 2 == 0:
                 if register and p.strip():
                     self.ctx.T(p, where)
-                out.append(_esc(p))
+                out.append(_esc(p) if escape else p)
             else:
                 val = eval_expr(p, scope, where)
                 s = _val_str(val)
                 if register and s.strip():
                     self.ctx.T(s, where + ".data")
-                out.append(_esc(s))
+                out.append(_esc(s) if escape else s)
         return "".join(out)
+
+    def _interp_plain(self, raw, scope, where="", tolerant=False):
+        """属性值插值（不转义、不登记可见文案），用于 class/style/src 等。
+
+        tolerant=True 用于 src 等资源地址：页面 data 里没抽到的变量按 WXML 运行时语义当作空值，
+        不因缺一个图片域名变量就整页报错（图片退化为占位块）。
+        """
+        if not tolerant:
+            return self.interp(raw, scope, where, register=False, escape=False)
+        parts = re.split(r"\{\{(.*?)\}\}", str(raw or ""), flags=re.S)
+        out = []
+        for i, p in enumerate(parts):
+            if i % 2 == 0:
+                out.append(p)
+            else:
+                try:
+                    out.append(_val_str(eval_expr(p, scope, where)))
+                except SourceHtmlError:
+                    out.append("")
+        return "".join(out)
+
+    # ---- 图片：本地已有资源内联成 data URI；远程缺失时保留占位图但保留 class/style
+    def _resolve_image(self, src):
+        s = (src or "").strip()
+        if not s:
+            return None
+        if s.startswith("data:"):
+            return s
+        path_part = s.split("?", 1)[0].split("#", 1)[0]
+        if not re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", path_part, re.I) and self.base_rel:
+            cand = os.path.normpath(os.path.join(str(self.root), os.path.dirname(self.base_rel), path_part))
+            if os.path.isfile(cand):
+                return _read_data_uri(cand)
+        if path_part.startswith("/") and not path_part.startswith("//"):
+            for base in (self.root, self.root.parent):
+                cand = os.path.normpath(os.path.join(str(base), path_part.lstrip("/")))
+                if os.path.isfile(cand):
+                    return _read_data_uri(cand)
+        name = os.path.basename(path_part)
+        if name and os.path.splitext(name)[1].lower() in _IMG_MIME:
+            cands = list(_asset_index(self.root).get(name) or [])
+            if len(cands) > 1:
+                top = self.base_rel.split("/")[0] if "/" in self.base_rel else ""
+                if top:
+                    same = [c for c in cands if ("%s%s%s" % (os.sep, top, os.sep)) in c.replace("/", os.sep)]
+                    if len(same) == 1:
+                        cands = same
+                if len(cands) > 1:
+                    rootp = str(self.root.resolve()) + os.sep
+                    cands = [c for c in cands if c.startswith(rootp)]
+            if len(cands) == 1:
+                return _read_data_uri(cands[0])
+        return None
 
     def render_text(self, raw, scope, where="text"):
         return self.interp(raw, scope, where, register=True)
@@ -609,7 +800,10 @@ class Renderer:
                 i += 1
                 continue
             cond = self._cond_of(node)
-            if cond is None or cond[0] != "if":
+            # WXML 同一元素上 wx:for 优先于 wx:if：条件表达式里可以用循环变量（item/index），
+            # 必须在循环展开后的子作用域里判条件，不能在外层提前求值
+            if cond is None or cond[0] != "if" or self._attr(node, "wx:for") is not None \
+                    or self._attr(node, "v-for") is not None:
                 out.append(self.render_el(node, scope))
                 i += 1
                 continue
@@ -655,9 +849,31 @@ class Renderer:
             cond = self._cond_of(el)
             if cond is not None and not self._cond_ok(cond, scope):
                 return ""
+        hidden = self._attr(el, "hidden")
+        if hidden is not None:
+            h = str(hidden).strip()
+            if h == "":
+                return ""
+            expr = self._strip_mustache(h)
+            if expr in ("true", "false"):
+                hv = expr == "true"
+            else:
+                hv = bool(eval_expr(expr, scope, "hidden"))
+            if hv:
+                return ""
         if self._attr(el, "v-show") is not None:
             if not eval_expr(self._attr(el, "v-show"), scope, "v-show"):
                 return ""
+        if el.tag == "swiper":
+            # 轮播只渲染第一张，避免所有 swiper-item 竖排堆叠
+            kept, seen = [], False
+            for c in el.children:
+                if isinstance(c, El) and c.tag == "swiper-item":
+                    if seen:
+                        continue
+                    seen = True
+                kept.append(c)
+            el = El(el.tag, el.attrs, kept)
         return self._render_el_once(el, scope)
 
     def _render_for(self, el, scope, spec, is_wx=False):
@@ -676,6 +892,8 @@ class Renderer:
         seq = eval_expr(expr, scope, "循环")
         if seq is None:
             seq = []
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            seq = list(range(min(max(seq, 0), 50)))  # wx:for="{{5}}" 直接按次数展开
         if isinstance(seq, dict):
             seq = list(seq.values())
         if not isinstance(seq, (list, tuple, str)):
@@ -746,7 +964,11 @@ class Renderer:
                 if is_expr:
                     classes.append(_class_str(eval_expr(val.code, scope, "class")))
                 else:
-                    classes.append(_class_str(val or ""))
+                    raw_cls = str(val or "")
+                    if "{{" in raw_cls:
+                        classes.append(self._interp_plain(raw_cls, scope, "class"))
+                    else:
+                        classes.append(_class_str(raw_cls))
                 continue
             if name == "style":
                 if is_expr:
@@ -769,9 +991,28 @@ class Renderer:
 
     def _render_el_once(self, el, scope, strip_for=False):
         tag = self._map_tag(el.tag)
+        is_img = el.tag in ("image", "img") or tag == "img"
         out_attrs, classes, styles = self._attrs(el, scope)
-        if el.tag == "img" or (tag == "img"):
-            return '<i class="src-img"></i>'
+        if is_img:
+            raw_src = self._attr(el, "src")
+            src_val = "" if raw_src is None else self._interp_plain(raw_src, scope, "src", tolerant=True)
+            uri = self._resolve_image(src_val)
+            mode = self._attr(el, "mode")
+            if mode:
+                out_attrs.append(("data-mode", mode))
+            if uri:
+                out_attrs.insert(0, ("src", uri))
+            else:
+                classes = ["src-img"] + classes
+                out_attrs.insert(0, ("src", _BLANK_GIF))
+            attr_html = ""
+            if classes:
+                attr_html += ' class="%s"' % _esc(" ".join(c for c in classes if c))
+            if styles:
+                attr_html += ' style="%s"' % _esc(";".join(convert_rpx(s, self.vp_w) for s in styles if s))
+            for k, v in out_attrs:
+                attr_html += ' %s="%s"' % (k, _esc(v))
+            return "<img%s>" % attr_html
         if tag is None:
             return self.render_nodes(el.children, scope)
         if "-" in el.tag or el.tag[:1].isupper():
@@ -787,7 +1028,7 @@ class Renderer:
         if classes:
             attr_html += ' class="%s"' % _esc(" ".join(c for c in classes if c))
         if styles:
-            attr_html += ' style="%s"' % _esc(";".join(s for s in styles if s))
+            attr_html += ' style="%s"' % _esc(";".join(convert_rpx(s, self.vp_w) for s in styles if s))
         for k, v in out_attrs:
             attr_html += ' %s="%s"' % (k, _esc(v))
         return "<%s%s>%s</%s>" % (tag, attr_html, inner, tag)
@@ -975,7 +1216,7 @@ def render_block(block, ctx, root, vp_w, platform):
         _p, css_txt = _read_file(root, css_rel, "CSS")
         css_list.append(css_txt)
 
-    renderer = Renderer(ctx, root, vp_w, platform, where=where)
+    renderer = Renderer(ctx, root, vp_w, platform, where=where, base_rel=str(rel))
     if ext in (".jsx", ".tsx"):
         el = extract_jsx_source(text)
         frag = renderer.render_el(el, data)
@@ -984,7 +1225,7 @@ def render_block(block, ctx, root, vp_w, platform):
         frag = renderer.render_nodes(nodes, data)
 
     if css_list and not ignore_style:
-        css = "\n".join(c for c in (sanitize_css(x, vp_w) for x in css_list) if c)
+        css = "\n".join(c for c in (sanitize_css(x, vp_w, platform) for x in css_list) if c)
         if css:
             ctx.extra_css.append(css)
     ctx.source_parts.append({"file": str(rel), "lines": "%d-%d" % (a, b), "part": part,

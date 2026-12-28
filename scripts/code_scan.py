@@ -241,13 +241,22 @@ def detect_maven_modules(root):
             result.append((d, art))
     if result:
         return result
-    # 兜底：一层含 pom/build.gradle 的目录
+    # 兜底：一层含 pom/build.gradle 的目录（pom 优先取 artifactId，与子模块口径一致）
     try:
         for name in sorted(os.listdir(root)):
             d = os.path.join(root, name)
-            if os.path.isdir(d) and name not in SKIP_DIRS and (
-                    os.path.isfile(os.path.join(d, "pom.xml")) or
-                    os.path.isfile(os.path.join(d, "build.gradle"))):
+            if not os.path.isdir(d) or name in SKIP_DIRS:
+                continue
+            pom = os.path.join(d, "pom.xml")
+            if os.path.isfile(pom):
+                art = name
+                t = read_text(pom, 4096) or ""
+                t_no_parent = re.sub(r"<parent>.*?</parent>", "", t, flags=re.S)
+                m = re.search(r"<artifactId>\s*([^<\s]+)\s*</artifactId>", t_no_parent)
+                if m:
+                    art = m.group(1)
+                result.append((d, art))
+            elif os.path.isfile(os.path.join(d, "build.gradle")):
                 result.append((d, name))
     except OSError:
         pass
@@ -321,7 +330,7 @@ def detect_manifest_dirs(root, covered):
         d = os.path.normpath(os.path.join(root, name))
         if not os.path.isdir(d) or name in SKIP_DIRS or name.startswith("."):
             continue
-        if any(d == c or d.startswith(c + os.sep) for c in covered):
+        if any(d == c or d.startswith(c + os.sep) or c.startswith(d + os.sep) for c in covered):
             continue
         if any(os.path.isfile(os.path.join(d, m)) for m in GENERIC_MANIFESTS):
             out.append((d, name))
@@ -343,7 +352,7 @@ def detect_logical_dirs(root, covered, min_files=3):
         d = os.path.normpath(os.path.join(root, name))
         if not os.path.isdir(d) or name in SKIP_DIRS or name.startswith("."):
             continue
-        if any(d == c or d.startswith(c + os.sep) for c in covered):
+        if any(d == c or d.startswith(c + os.sep) or c.startswith(d + os.sep) for c in covered):
             continue
         count = 0
         for dp, dns, fns in os.walk(d):
@@ -360,6 +369,45 @@ def detect_logical_dirs(root, covered, min_files=3):
     return out
 
 
+def detect_nested_maven_modules(root, covered):
+    """顶层目录本身没有 pom、但一级子目录是一组 Maven 工程（如 web/epoint-xxx）时的模块识别。
+
+    只认「直接子目录里有 pom.xml」的一层，不递归聚合 pom；父目录已被识别为模块时不重复拆。
+    """
+    out = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for name in names:
+        d = os.path.normpath(os.path.join(root, name))
+        if not os.path.isdir(d) or name in SKIP_DIRS or name.startswith("."):
+            continue
+        if any(d == c or d.startswith(c + os.sep) for c in covered):
+            continue
+        if os.path.isfile(os.path.join(d, "pom.xml")):
+            continue  # 自身就是 Maven 工程，走 detect_maven_modules
+        try:
+            kids = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for kid in kids:
+            kd = os.path.normpath(os.path.join(d, kid))
+            if kid in SKIP_DIRS or kid.startswith(".") or not os.path.isdir(kd):
+                continue
+            pom = os.path.join(kd, "pom.xml")
+            if not os.path.isfile(pom):
+                continue
+            art = kid
+            t = read_text(pom, 4096) or ""
+            t_no_parent = re.sub(r"<parent>.*?</parent>", "", t, flags=re.S)
+            m = re.search(r"<artifactId>\s*([^<\s]+)\s*</artifactId>", t_no_parent)
+            if m:
+                art = m.group(1)
+            out.append((kd, art))
+    return out
+
+
 def detect_modules(root, theme, exclude_abs=None):
     mods = []
     for detector in (detect_maven_modules, detect_gradle_modules, detect_npm_workspaces):
@@ -368,6 +416,9 @@ def detect_modules(root, theme, exclude_abs=None):
             mods = [(os.path.normpath(d), n) for d, n in found]
             break
     covered = {d for d, _ in mods} | {os.path.normpath(x) for x in (exclude_abs or []) if x}
+    for d, n in detect_nested_maven_modules(root, covered):
+        mods.append((d, n))
+        covered.add(d)
     for d, n in detect_manifest_dirs(root, covered):
         mods.append((d, n))
         covered.add(d)
@@ -1057,19 +1108,26 @@ def scan_single_html(text, relp):
 
 # ---------------------------------------------------------------- 扫描
 
+def _only_match(rel_path, only_list):
+    """--only 条目命中判定：rel_path 等于条目、位于条目之下、或是条目的祖先目录（支持按子路径裁作用域）。"""
+    for o in only_list:
+        if rel_path == o or rel_path.startswith(o + "/") or o.startswith(rel_path + "/"):
+            return True
+    return False
+
+
 def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, single_file=False):
     exclude_abs = {os.path.normpath(x) for x in (exclude_abs or []) if x}
     # --only：真实工作空间里常混着宿主框架、第三方子包、构建产物；
     # 不裁作用域时 vue-web/node_modules 这类目录会把自研模块的信号淹掉（行数、页面数全被拉偏）。
+    # 既支持顶层目录（web），也支持子路径（web/epoint-web-yst/src/main/java）。
     only = [x.strip().strip("/") for x in (only or []) if x and x.strip()]
-    only_tops = {x.split("/")[0] for x in only}
     modules = detect_modules(root, theme, exclude_abs)
-    if only_tops:
+    if only:
         kept = []
         for d, name in modules:
             pre = rel(d, root)
-            top = pre.split("/")[0]
-            if pre == "." or top in only_tops:
+            if pre == "." or _only_match(pre, only):
                 kept.append((d, name))
         modules = kept
     prefixes = []
@@ -1092,15 +1150,16 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
     ports = []
     dir_stats = {}
     scanned = skipped_size = 0
+    truncated = False
     html_best = None   # (非空行, 相对路径, 文本)：单文件应用的候选
     html_big = 0       # 非空行 ≥500 的 html 个数；有多个说明是多页站点/预览集合，不按单文件应用处理
 
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = rel(dirpath, root)
-        if only_tops:
+        if only:
             if rel_dir == ".":
-                dirnames[:] = [d for d in dirnames if d in only_tops]
-            elif rel_dir.split("/")[0] not in only_tops:
+                dirnames[:] = [d for d in dirnames if _only_match(d, only)]
+            elif not _only_match(rel_dir, only):
                 dirnames[:] = []
                 continue
         # 排除 Anki 产物目录（anki/<主题> 或自定义 --out），避免把自己生成的笔记/chunks 当源码
@@ -1117,9 +1176,10 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
             rp = rel(full, root)
             if ext not in CODE_EXTS and ext not in DOC_EXTS and fn not in ("Dockerfile",):
                 continue
-            scanned += 1
-            if scanned > max_files:
+            if scanned >= max_files:
+                truncated = True
                 break
+            scanned += 1
             text = read_text(full, max_kb)
             if text is None:
                 skipped_size += 1
@@ -1202,7 +1262,7 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
                 mod["pages"] += len(pages) - before[4]
                 mod["services"] += counters["services"]
                 mod["mappers"] += counters["mappers"]
-        if scanned > max_files:
+        if truncated:
             break
 
     # ---- 单文件应用：一个 html 里塞样式/内联库/应用脚本时，按分区建模 ----
@@ -1245,6 +1305,9 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
             "files", "apis", "entities", "jobs", "listeners", "pages", "services", "mappers"))
 
     module_list = [m for m in mod_map.values() if _active(m)]
+    scanned_paths = [m.get("path") or "." for m in module_list]
+    only_missing = [o for o in only if not any(
+        p == o or p.startswith(o + "/") or o.startswith(p + "/") for p in scanned_paths)]
     if not module_list and mod_map:  # 纯文档/配置仓：保留根模块占位
         module_list = list(mod_map.values())[:1]
     for m in module_list:
@@ -1310,6 +1373,9 @@ def scan(root, theme, max_files, max_kb, deck_id, exclude_abs=None, only=None, s
         "root": root, "theme": theme,
         "scanned_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "scanned_files": scanned, "skipped_oversize": skipped_size,
+        "truncated": truncated, "max_files": max_files,
+        "only": [x.strip().strip("/") for x in only],
+        "only_missing": only_missing,
         "languages": dict(sorted(languages.items(), key=lambda kv: -kv[1]["loc"])),
         "modules": module_list,
         "structure": structure,
@@ -1404,6 +1470,12 @@ def md_report(d):
     L = ["# %s · 工程地图（code_scan）" % d["theme"], "",
          "> 扫描时间：%s　｜　文件 %d（跳过超大 %d）　｜　**正则启发式结果，需结合源码复核**"
          % (d["scanned_at"], d["scanned_files"], d["skipped_oversize"]), ""]
+    if d.get("truncated"):
+        L += ["", "> ⚠️ **扫描已达 `--max-files` 上限（%d），结果不完整**：未扫到的目录会整块缺失（模块表可能漏工程）。"
+              "请用 `--only` 裁作用域（如只扫本次交付的子工程）或调大 `--max-files` 后重扫。" % d.get("max_files", 0), ""]
+    if d.get("only_missing"):
+        L += ["", "> ⚠️ `--only` 中的这些路径没有扫到任何代码（目录名写错 / 目录不存在 / 被截断 / 只有非代码文件）：%s"
+              % "、".join("`%s`" % x for x in d["only_missing"]), ""]
     L += ["## 规模与语言", "", "| 扩展名 | 文件 | 非空行 |", "|---|---:|---:|"]
     for ext, v in d["languages"].items():
         L.append("| `%s` | %d | %d |" % (ext, v["files"], v["loc"]))
@@ -1591,8 +1663,15 @@ def main():
     md_path = os.path.join(out, "code-map.md")
     json.dump(data, open(json_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     open(md_path, "w", encoding="utf-8").write(md_report(data))
+    if data.get("truncated"):
+        sys.stderr.write("WARN code_scan 已到 --max-files=%d 上限，结果不完整（漏扫目录）；用 --only 裁作用域或调大 --max-files\n"
+                         % args.max_files)
+    if data.get("only_missing"):
+        sys.stderr.write("WARN --only 中这些路径没有扫到代码：%s\n" % "、".join(data["only_missing"]))
     print(json.dumps({"code_map_json": json_path, "code_map_md": md_path,
                       "modules": len(data["modules"]), "counts": data["counts"],
+                      "truncated": bool(data.get("truncated")),
+                      "only_missing": data.get("only_missing") or [],
                       "deck_mode": data["deck_plan"]["mode"],
                       "estimated_cards": data["deck_plan"]["estimated_cards"],
                       "subdecks": [s["name"] for s in data["deck_plan"]["subdecks"]]},
