@@ -1470,6 +1470,27 @@ def md_report(d):
     L = ["# %s · 工程地图（code_scan）" % d["theme"], "",
          "> 扫描时间：%s　｜　文件 %d（跳过超大 %d）　｜　**正则启发式结果，需结合源码复核**"
          % (d["scanned_at"], d["scanned_files"], d["skipped_oversize"]), ""]
+    prof = d.get("project_profile") or {}
+    if prof:
+        L += ["## 工程类型与边界（project_profile）", "",
+              "- 工程类型：`%s`%s；扫描文件 %d" % (
+                  prof.get("project_type"), "（待确认）" if prof.get("needs_confirm") else "",
+                  prof.get("scanned_files", 0))]
+        if prof.get("subapps"):
+            L += ["", "| 子应用/子工程路径 | 类型/端 | 框架 | 版本 | 构建命令 | 备注 |", "|---|---|---|---|---|---|"]
+            for s in prof["subapps"][:20]:
+                L.append("| `%s` | %s | %s | %s | %s | %s |" % (
+                    s.get("path", ""), s.get("type", ""), s.get("framework", ""),
+                    s.get("version", ""), s.get("build_cmd", ""), "；".join(s.get("notes") or [])))
+        rf = prof.get("risk_flags") or []
+        if rf:
+            L += ["", "### 风险开关（默认值/位置）", ""]
+            L += ["- `%s:%s` `%s` = `%s`" % (x["file"], x["line"], x["name"], x["value"]) for x in rf[:20]]
+        sec = prof.get("secrets") or []
+        if sec:
+            L += ["", "### 凭据/内网地址位置（已脱敏，只记位置）", ""]
+            L += ["- `%s:%s`（%s）" % (x["file"], x["line"], x["kind"]) for x in sec[:30]]
+        L += ["", "> 完整画像见同目录 `project_profile.json` / `project_profile.md`（含语法候选、存储/接口/逻辑线索）。", ""]
     if d.get("truncated"):
         L += ["", "> ⚠️ **扫描已达 `--max-files` 上限（%d），结果不完整**：未扫到的目录会整块缺失（模块表可能漏工程）。"
               "请用 `--only` 裁作用域（如只扫本次交付的子工程）或调大 `--max-files` 后重扫。" % d.get("max_files", 0), ""]
@@ -1643,6 +1664,8 @@ def main():
     ap.add_argument("--single-file", dest="single_file", action="store_true",
                     help="按单文件应用扫描（一个 html 含 style+内联库+应用脚本）："
                          "识别 vendored 压缩块、路由注册表、顶层状态对象；默认在 html 占比 ≥60%% 时自动启用")
+    ap.add_argument("--no-profile", dest="no_profile", action="store_true",
+                    help="跳过工程画像（project_profile：类型/子应用边界/路由/开关/凭据位置/语法与七维线索）")
     args = ap.parse_args()
 
     root = os.path.abspath(os.path.expanduser(args.root))
@@ -1659,6 +1682,23 @@ def main():
     data = scan(root, theme, args.max_files, args.max_kb, args.deck_id,
                 exclude_abs=exclude, only=[x for x in (args.only or "").split(",") if x.strip()],
                 single_file=args.single_file)
+    profile_json = profile_md_path = None
+    project_type = None
+    if not getattr(args, "no_profile", False):
+        try:
+            import code_profile
+            prof = code_profile.scan_profile(
+                root, only=[x for x in (args.only or "").split(",") if x.strip()],
+                exclude_abs=exclude)
+            data["project_profile"] = prof
+            profile_json = os.path.join(out, "project_profile.json")
+            profile_md_path = os.path.join(out, "project_profile.md")
+            json.dump(prof, open(profile_json, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+            open(profile_md_path, "w", encoding="utf-8").write(code_profile.profile_md(prof))
+            project_type = prof.get("project_type")
+        except Exception as exc:  # noqa: BLE001 - 画像失败不阻断主扫描
+            sys.stderr.write("WARN 工程画像生成失败（已跳过 project_profile）：%s\n" % exc)
+            data["project_profile_error"] = str(exc)
     json_path = os.path.join(out, "code-map.json")
     md_path = os.path.join(out, "code-map.md")
     json.dump(data, open(json_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
@@ -1669,6 +1709,9 @@ def main():
     if data.get("only_missing"):
         sys.stderr.write("WARN --only 中这些路径没有扫到代码：%s\n" % "、".join(data["only_missing"]))
     print(json.dumps({"code_map_json": json_path, "code_map_md": md_path,
+                      "project_profile_json": profile_json,
+                      "project_profile_md": profile_md_path,
+                      "project_type": project_type,
                       "modules": len(data["modules"]), "counts": data["counts"],
                       "truncated": bool(data.get("truncated")),
                       "only_missing": data.get("only_missing") or [],

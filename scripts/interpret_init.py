@@ -892,6 +892,72 @@ def atoms_example(theme, d):
     return {"atoms": atoms}
 
 
+def build_scope_md(theme, root, d, mode):
+    """00-scope.md：先定类型与边界，再读码；凭据只写位置不写值。"""
+    prof = d.get("project_profile") or {}
+    ptype = prof.get("project_type") or "待确认"
+    stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        "# %s · 00 范围与边界（scope）" % theme, "",
+        "> 生成：%s　模式：`%s`" % (stamp, mode),
+        "- 工程根：`%s`" % root,
+        "- 工程类型：`%s`%s" % (ptype, "（自动判定待确认）" if prof.get("needs_confirm") else ""),
+        "- 本轮范围：待确认（列出本次交付的目录/模块/链路；其余列入「未覆盖/二期」）",
+        "- 版本假设：待确认（多端/多版本时按「端 × 子工程 × 版本」分行）",
+        "- 排除项：`.git/.svn/node_modules/dist/build/unpackage/PodsVendor/第三方库` 与宿主/框架生成物",
+        "",
+        "## 子应用/子工程边界", "",
+    ]
+    subs = prof.get("subapps") or []
+    if subs:
+        lines += ["| 路径 | 类型/端 | 框架 | 版本 | 构建入口 | 路由入口 | 本轮范围 | 备注 |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for s in subs[:40]:
+            lines.append("| `%s` | %s | %s | %s | %s | %s | 待确认 | %s |" % (
+                s.get("path", ""), s.get("type", ""), s.get("framework", ""), s.get("version", ""),
+                s.get("build_cmd", ""), s.get("route_entry", ""), "；".join(s.get("notes") or [])))
+    else:
+        lines.append("- 未识别到独立子应用（根目录即工程）；范围待确认。")
+    lines += ["", "## 路由/构建与开关线索", ""]
+    routes = prof.get("routes") or {}
+    mini = routes.get("miniprogram") or {}
+    uni = routes.get("uni_app") or {}
+    lines += [
+        "- 小程序：主包 %d 页 / 分包 %d 页（共 %d）" % (
+            mini.get("main_pages", 0), mini.get("sub_pages", 0), mini.get("total_pages", 0)),
+        "- uni-app：pages.json %d 页；router.js %d 个" % (
+            uni.get("pages_json_pages", 0), len(uni.get("router_files") or [])),
+        "- 多端矩阵 %d 行；风险开关 %d 处；凭据/内网地址位置 %d 处（已脱敏，仅位置）" % (
+            len(routes.get("matrix") or []), len(prof.get("risk_flags") or []), len(prof.get("secrets") or [])),
+    ]
+    if prof.get("risk_flags"):
+        lines += ["", "| 开关 | 默认值 | 位置 |", "|---|---|---|"]
+        for f in prof["risk_flags"][:15]:
+            lines.append("| `%s` | `%s` | `%s:%s` |" % (f["name"], f["value"], f["file"], f["line"]))
+    if prof.get("secrets"):
+        lines += ["", "凭据/内网地址只记录位置与类别（不复制原值）："]
+        for s in prof["secrets"][:20]:
+            lines.append("- `%s:%s`（%s）" % (s["file"], s["line"], s["kind"]))
+    lines += [
+        "", "## 脱敏与证据声明", "",
+        "- 不把真实 token/password/AESKey/内网 IP/账号口令写入解读笔记、卡片或截图。",
+        "- 所有业务结论带 `file:line`；无法核对的写「待确认」，注释不作为证据。",
+        "- 页面截图区分 `页面实拍：` 与 `页面复刻（静态）：`；静态复刻不得写成真机/运行截图。",
+        "",
+        "## 七维交付清单（缺维必须写「不适用 + 依据」）", "",
+        "- [ ] 功能：页面清单/角色入口/交互状态/核心链路 + 前端页面截图",
+        "- [ ] 架构：架构图/目录图/流程/时序/状态机/ER 图",
+        "- [ ] 代码：8–12 张文字代码卡 + 按需 0–5 张代码截图",
+        "- [ ] 语法：6–12 张语法卡（语言基础/框架机制/构建配置，绑定真实代码）",
+        "- [ ] 库表：表/实体/字段/索引/关联/ER/读写路径；无库写存储键",
+        "- [ ] 接口：接口清单/请求封装/调用链；无接口写纯前端/内存数据",
+        "- [ ] 逻辑：流程/规则表/状态机/校验矩阵/异常分支/风险点",
+        "",
+        "不适用记录示例：库表不适用：纯前端无数据库，数据存于 localStorage（`path/to/file.js:12`）。",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -915,6 +981,24 @@ def main():
     status = {}
     for relp, content in build_docs(theme, d, args.mode).items():
         status[relp] = write_if_absent(os.path.join(notes_dir, relp), content, args.force)
+
+    # 工程画像与边界声明（00-scope.md）；老 code-map 无 project_profile 时仍生成范围骨架
+    prof = d.get("project_profile")
+    if not prof:
+        pp = os.path.join(out, "gen", "project_profile.json")
+        if os.path.isfile(pp):
+            try:
+                prof = json.load(open(pp, encoding="utf-8"))
+            except (ValueError, OSError):
+                prof = None
+    scope_d = dict(d)
+    if prof:
+        scope_d["project_profile"] = prof
+        os.makedirs(os.path.join(out, "plan"), exist_ok=True)
+        write_if_absent(os.path.join(out, "plan", "code-profile.json"),
+                        json.dumps(prof, ensure_ascii=False, indent=2) + "\n", args.force)
+    status["00-scope.md"] = write_if_absent(
+        os.path.join(notes_dir, "00-scope.md"), build_scope_md(theme, root, scope_d, args.mode), args.force)
 
     # deck-plan + atoms 示例 + 目录
     os.makedirs(os.path.join(out, "figs"), exist_ok=True)
