@@ -436,6 +436,10 @@ def eval_page_plan(out, code_root, code_map, profile, cards):
     if len(selected) < min(3, fe) and fe > 0:
         res["checks"].append({"id": "page_coverage", "status": "warn",
                               "msg": "选中 %d 页 < 页面候选 %d 的至少 3 页抽样建议" % (len(selected), fe)})
+    if fe >= 10 and len(selected) < min(5, fe):
+        res["checks"].append({"id": "page_coverage_low", "status": "warn",
+                              "msg": "前端页面候选达 %d 页但仅预选/选中 %d 页；解读代码涉及前端页面应尽量多覆盖主要页面（实拍优先，跑不起来用静态模拟），"
+                                     "若因专题范围收窄不选需说明理由" % (fe, len(selected))})
     return res
 
 

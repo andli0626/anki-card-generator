@@ -313,6 +313,12 @@ class Ctx:
         self.source_parts = []
         self.root = None
         self.viewport_w = 0
+        self.extra_sources = []
+        self.unresolved_components = []
+        self.style_warnings = []
+        self.local_bg_images_inlined = 0
+        self.ui_stats = {"ui_components_rendered": 0, "child_components_expanded": 0}
+        self._uik_css_injected = False
 
     def T(self, s, where=""):
         s = "" if s is None else str(s)
@@ -776,6 +782,12 @@ def build_page_html(page, sources, root=None):
     issues = browser_shot.audit_offline_html(html_text)
     if issues:
         _fail("[%s] HTML 不是自包含离线页面：%s" % (name, "；".join(issues)))
+    # 展开过的本地子组件文件并入证据来源（原地 extend，让后续 report 的 sources 同步包含子组件哈希与区间）
+    if root and getattr(ctx, "extra_sources", None):
+        known_files = {str(s.get("file")) for s in sources}
+        add_specs = [s for s in ctx.extra_sources if str(s.get("file")) not in known_files]
+        if add_specs:
+            sources.extend(load_sources(root, add_specs, name))
     samples = page.get("sample_texts") or []
     if not isinstance(samples, list):
         _fail("[%s] sample_texts 必须是字符串数组" % name)
@@ -792,7 +804,14 @@ def build_page_html(page, sources, root=None):
         render_mode = "mixed"
     info = {"texts": [t for t, _ in ctx.texts], "sample_texts_used": used,
             "viewport": [w, h], "total_size": [w, total_h],
-            "render_mode": render_mode, "source_parts": list(ctx.source_parts)}
+            "render_mode": render_mode, "source_parts": list(ctx.source_parts),
+            "fidelity": {
+                "ui_components_rendered": (ctx.ui_stats or {}).get("ui_components_rendered", 0),
+                "child_components_expanded": (ctx.ui_stats or {}).get("child_components_expanded", 0),
+                "unresolved_components": list(ctx.unresolved_components or []),
+                "style_warnings": list(ctx.style_warnings or []),
+                "local_bg_images_inlined": ctx.local_bg_images_inlined or 0,
+            }}
     return html_text, info
 
 
@@ -1016,6 +1035,7 @@ def cmd_render(args):
                 "caption": p["caption"], "capture_kind": "page_mock",
                 "render_mode": info.get("render_mode") or "blocks",
                 "source_parts": info.get("source_parts") or [],
+                "fidelity": info.get("fidelity") or {},
                 "viewport": info["viewport"], "size": actual or list(exp),
                 "kb": round(png_file.stat().st_size / 1024.0, 1),
                 "png_sha256": browser_shot.file_sha256(str(png_file)),
@@ -1077,6 +1097,15 @@ def cmd_render(args):
                 md.append("- 来源：`%s:%s`（%s，sha256 `%s`）" % (src["file"], src["lines"], src["role"], src["sha256"][:16]))
             md.append("- 示例文案（sample_texts 声明，非源码原文）：%s"
                       % ("、".join("「%s」" % x for x in s["sample_texts_used"]) or "无"))
+            fid = s.get("fidelity") or {}
+            md.append("- 静态模拟保真：UI 组件渲染 %d 个、子组件展开 %d 次、CSS 本地背景图内联 %d 处"
+                      % (fid.get("ui_components_rendered", 0), fid.get("child_components_expanded", 0),
+                         fid.get("local_bg_images_inlined", 0)))
+            if fid.get("unresolved_components"):
+                md.append("- 未完全展开的组件/区域（建议用 blocks 补画或在 data 预计算后重渲）：%s"
+                          % "；".join("%s（%s）" % (x.get("name"), x.get("reason")) for x in fid["unresolved_components"][:10]))
+            if fid.get("style_warnings"):
+                md.append("- 样式编译提示：%s" % "；".join(str(w)[:120] for w in fid["style_warnings"][:10]))
             md.append("")
         md.append("## 复核\n")
         md.append("先打开 `%s` 看全量缩略图，再逐张 Read 原图核对：没截错页、文字不溢出、元素不重叠、"
@@ -1134,16 +1163,56 @@ def _line_count(path):
     return len(text.split("\n")) - (1 if text.endswith("\n") else 0)
 
 
-def build_plan_pages(candidates, root, per_platform=1):
-    """把代码扫描候选变成页面清单：每端分数最高的 per_platform 页预选为 selected=true，其余写原因说明。"""
+def select_candidate_indices(by_platform, per_platform=None, max_select=20):
+    """返回 {(plat, idx): reason_tag}：默认每端最佳页保底 + 跨端/跨模块轮询补足到 max_select。"""
+    order = ("web", "h5", "miniprogram", "android", "ios")
+    sorted_map = {p: sorted(by_platform.get(p) or [], key=lambda c: (-(c.get("score") or 0), c["page_file"]))
+                  for p in order}
+    if per_platform is not None and int(per_platform) > 0:
+        return {(p, i): "per_platform" for p, items in sorted_map.items() for i in range(min(int(per_platform), len(items)))}
+    picked = {}
+    if max_select is None or int(max_select) <= 0:
+        max_select = 20
+    max_select = int(max_select)
+    # 第 1 轮：每端最佳页保底
+    for p in order:
+        if sorted_map[p] and len(picked) < max_select:
+            picked[(p, 0)] = "best_of_platform"
+    # 后续轮：跨端轮询 + 同端优先挑不同目录模块
+    while len(picked) < max_select:
+        progressed = False
+        for p in order:
+            if len(picked) >= max_select:
+                break
+            used_dirs = {str(Path(sorted_map[p][i]["page_file"]).parent) for (pp, i) in picked if pp == p}
+            next_i = None
+            for i, c in enumerate(sorted_map[p]):
+                if (p, i) not in picked and str(Path(c["page_file"]).parent) not in used_dirs:
+                    next_i = i
+                    break
+            if next_i is None:
+                for i in range(len(sorted_map[p])):
+                    if (p, i) not in picked:
+                        next_i = i
+                        break
+            if next_i is not None:
+                picked[(p, next_i)] = "diverse_fill"
+                progressed = True
+        if not progressed:
+            break
+    return picked
+
+
+def build_plan_pages(candidates, root, per_platform=None, max_select=20):
+    """把代码扫描候选变成页面清单：默认每端最佳页保底并轮询补足到 max_select，其余写原因说明。"""
     by_platform = {}
     for c in candidates:
         by_platform.setdefault(c["platform"], []).append(c)
+    picked = select_candidate_indices(by_platform, per_platform=per_platform, max_select=max_select)
     used = set()
     pages = []
     for plat in ("web", "h5", "miniprogram", "android", "ios"):
-        items = by_platform.get(plat) or []
-        items = sorted(items, key=lambda c: (-(c.get("score") or 0), c["page_file"]))
+        items = sorted(by_platform.get(plat) or [], key=lambda c: (-(c.get("score") or 0), c["page_file"]))
         for i, c in enumerate(items):
             name = _slug(plat, Path(c["page_file"]).stem if plat not in ("h5", "web") else
                          ("-".join(Path(c["page_file"]).parts[-3:-1]) or Path(c["page_file"]).stem), used)
@@ -1153,12 +1222,17 @@ def build_plan_pages(candidates, root, per_platform=1):
             for rel in (c.get("related_files") or [])[:2]:
                 srcs.append({"file": rel, "lines": "1-%d" % max(1, _line_count(Path(root) / rel)),
                              "role": "related"})
-            sel = i < per_platform
+            tag = picked.get((plat, i))
+            sel = tag is not None
+            reason = ("预选：本端代表页（每端最佳页保底）；需补 source_html/data 或 blocks 并核对 sources 行号，跑不起来也要静态模拟"
+                      if tag == "best_of_platform" else
+                      "预选：按跨端与模块多样性补足选页；尽量保留截图，要删减需写清业务理由"
+                      if tag == "diverse_fill" else
+                      "候选页面（未进首批预选，非不重要）：涉及主要功能/业务链路的建议改 selected=true 补截图")
             entry = {
                 "name": name, "platform": plat, "title": title, "route": c.get("route") or "",
                 "state": "default", "capture_kind": "page_mock", "selected": sel,
-                "reason": ("预选：本端得分最高的候选页面；需按源码补 blocks/sample_texts 并核对 sources 行号"
-                           if sel else "候选页面（非本端首屏/主链路）：要讲解就改 selected=true 并补 blocks"),
+                "reason": reason,
                 "viewport": list(PLATFORMS[plat]["viewport"]), "sources": srcs,
                 "analysis_depth": "overview",
                 "sample_texts": [], "blocks": [], "cards": [],
@@ -1175,16 +1249,20 @@ def cmd_plan(args):
     import code_scan
     result = code_scan.scan_pages(str(root))
     cands = result.get("candidates") or []
-    pages = build_plan_pages(cands, root, per_platform=max(1, args.per_platform))
+    per_platform = args.per_platform if getattr(args, "per_platform", None) else None
+    if per_platform is not None and per_platform <= 0:
+        per_platform = None
+    max_select = getattr(args, "max_select", 20) or 20
+    pages = build_plan_pages(cands, root, per_platform=per_platform, max_select=max_select)
     out = Path(args.out).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     plan = {
         "schema": SCHEMA, "project": root.name,
         "root": os.path.relpath(str(root), str(out.parent)),
         "generated_at": time.strftime("%Y-%m-%d %H:%M"),
-        "note": ("由 page_replica.py plan 从代码扫描生成。selected=true 的页面优先用 source_html 块（file=页面源码，data=示例数据）"
-                 "做源码直出静态模拟；交互复杂/模板无法静态化时再补声明式 blocks，并核对 sources 行号；"
-                 "页面能在本机真实运行就改用 page_shots.py 实拍（capture_kind=page_live）；确实无前端页面才写空 pages 并写 reason。"),
+        "note": ("由 page_replica.py plan 从代码扫描生成。涉及前端页面的代码解读应尽量包含页面截图：能在本机真实运行优先 page_shots.py 实拍（capture_kind=page_live），"
+                 "跑不起来用 page_replica.py 静态模拟（capture_kind=page_mock）：selected=true 的页面优先用 source_html 块（自动展开同目录 Vue 子组件、UI 组件库、SCSS/Less 子集），"
+                 "交互复杂再补声明式 blocks，并核对 sources 行号；只有确实无前端页面或文件纯工具/类型声明不涉界面时才可写空 pages/不选页并写清 reason。"),
         "candidates_scanned": len(cands),
         "candidates_by_platform": result.get("counts") or {},
         "pages": pages,
@@ -1204,8 +1282,10 @@ def main(argv=None):
     p1 = sub.add_parser("plan", help="从工程扫描出多端页面候选并生成 plan/pages.json")
     p1.add_argument("--root", required=True, help="工程根目录")
     p1.add_argument("--out", required=True, help="输出清单路径（如 <专题>/plan/pages.json）")
-    p1.add_argument("--per-platform", dest="per_platform", type=int, default=1,
-                    help="每端预选为 selected=true 的页面数（默认 1）")
+    p1.add_argument("--per-platform", dest="per_platform", type=int, default=None,
+                    help="显式指定每端预选页数（兼容旧口径；不传则用默认策略：每端最佳页保底+跨端/跨模块轮询补足）")
+    p1.add_argument("--max-select", dest="max_select", type=int, default=20,
+                    help="默认策略下预选 selected=true 的最大页面数（默认 20；仅在不传 --per-platform 时生效）")
     p2 = sub.add_parser("render", help="按 pages.json 渲染静态复刻页面并截图、写报告、可选挂卡")
     p2.add_argument("--plan", required=True, help="plan/pages.json")
     p2.add_argument("--out", required=True, help="输出目录（如 gen/figs/pages）")

@@ -568,24 +568,415 @@ def convert_rpx(text, vp_w):
                   lambda m: "%.2fpx" % (float(m.group(1)) * vp_w / 750.0), str(text or ""))
 
 
-def sanitize_css(css, vp_w, platform=None):
-    css = re.sub(r"(?is)/\*.*?\*/", "", css or "")
+# --------------------------------------------------------------------------- SCSS/Less 轻量子集编译与 CSS 作用域
+_AT_RULE_KEEP = {"media", "supports", "keyframes", "font-face", "layer", "container", "document", "page", "charset"}
+
+
+def _strip_css_comments(text):
+    """去掉 /* */ 注释，以及引号外的 // 行注释（避免误删 http:// 或 data:image/svg+xml）。"""
+    s = re.sub(r"(?s)/\*.*?\*/", "", str(text or ""))
+    out, i, n, quote = [], 0, len(s), None
+    while i < n:
+        c = s[i]
+        if quote:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(s[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+            out.append(c)
+            i += 1
+            continue
+        if c == "/" and i + 1 < n and s[i + 1] == "/" and not s[max(0, i - 5):i].lower().endswith(("http:", "https:")):
+            while i < n and s[i] not in "\r\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _matching_brace(text, open_idx):
+    depth, i, n, quote = 0, open_idx, len(text), None
+    while i < n:
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _split_all_top(code, sep=","):
+    """按顶层分隔符切分为列表（忽略引号与 ()/[]/{} 内部），找不到分隔符时返回单元素列表。"""
+    s = str(code or "").strip()
+    if not s:
+        return []
+    parts, buf, depth, i, n, quote = [], [], 0, 0, len(s), None
+    while i < n:
+        c = s[i]
+        if quote:
+            buf.append(c)
+            if c == "\\" and i + 1 < n:
+                buf.append(s[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+            buf.append(c)
+            i += 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth = max(0, depth - 1)
+        if depth == 0 and s.startswith(sep, i):
+            parts.append("".join(buf).strip())
+            buf = []
+            i += len(sep)
+            continue
+        buf.append(c)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail or parts:
+        parts.append(tail)
+    return parts
+
+
+def _replace_mixin_calls(text, mixins, depth=0):
+    if depth > 8 or not mixins or not text:
+        return text or ""
+    pat = re.compile(r"@include\s+([\w-]+)\s*(\(([^)]*)\))?\s*;")
+    out, pos = [], 0
+    for m in pat.finditer(text):
+        out.append(text[pos:m.start()])
+        pos = m.end()
+        spec = mixins.get(m.group(1))
+        if not spec:
+            continue
+        params_s, body = spec
+        params = _split_all_top(params_s, ",") if params_s else []
+        args = _split_all_top(m.group(3) or "", ",")
+        sub = dict(zip([re.sub(r"^[$@]", "", p.split(":")[0].strip()) for p in params], args))
+        # 参数名统一按去掉 $/@ 前缀映射，方便把 $x 与 @x 都替换掉
+        named = {}
+        for p in params:
+            nm = p.split(":")[0].strip().lstrip("$@")
+            if ":" in p:
+                named[nm] = p.split(":", 1)[1].strip()
+        for k, v in zip(list(named.keys()), args):
+            named[k] = v
+        body2 = body
+        for nm, default in named.items():
+            val = sub.get(nm, default)
+            if val is not None:
+                body2 = re.sub(r"(?<![\w-])[$@]" + re.escape(nm) + r"(?![\w-])", val, body2)
+        out.append(_replace_mixin_calls(body2, mixins, depth + 1))
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _parse_style_nodes(text):
+    """把 CSS/SCSS 解析为 [(header, children_or_None)]；header 为 None 表示单条声明。"""
+    nodes, buf, i, n = [], [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"":
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == q:
+                    break
+                j += 1
+            buf.append(text[i:min(n, j + 1)])
+            i = min(n, j + 1)
+            continue
+        if c == "{":
+            header = "".join(buf).strip()
+            end = _matching_brace(text, i)
+            if end < 0:
+                # 花括号不配对：跳过余下文本，避免整页崩溃
+                break
+            inner = _parse_style_nodes(text[i + 1:end])
+            if header:
+                nodes.append((header, inner))
+            buf = []
+            i = end + 1
+            continue
+        if c == "}":
+            tail = "".join(buf).strip()
+            if tail:
+                nodes.append((None, tail))
+            buf = []
+            i += 1
+            continue
+        if c == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                nodes.append((None, stmt))
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        nodes.append((None, tail))
+    return nodes
+
+
+def _combine_selectors(parents, child_spec):
+    parts = [s.strip() for s in _split_all_top(child_spec, ",") if s.strip()]
+    if not parents:
+        return parts
+    out = []
+    for p in parents:
+        for c in parts:
+            if "&" in c:
+                out.append(c.replace("&", p))
+            else:
+                out.append((p + " " + c).strip())
+    return out
+
+
+def compile_style_subset(text, warnings=None):
+    """把 SCSS/Less 常见子集（变量、嵌套、&、@mixin/@include、@media）展开为纯 CSS。
+
+    无法静态化的复杂片段只跳过对应规则并记入 warnings，不整页报错。
+    """
+    warnings = warnings if warnings is not None else []
+    src = _strip_css_comments(text)
+    mixins = {}
+    # 提取 SCSS @mixin（花括号配对）
+    while True:
+        mm = re.search(r"@mixin\s+([\w-]+)\s*(\([^)]*\))?\s*\{", src)
+        if not mm:
+            break
+        close = _matching_brace(src, mm.end() - 1)
+        if close < 0:
+            warnings.append("mixin 花括号未闭合：%s" % mm.group(1))
+            src = src[:mm.start()]
+            break
+        mixins[mm.group(1)] = ((mm.group(2) or "").strip()[1:-1], src[mm.end():close])
+        src = src[:mm.start()] + src[close + 1:]
+
+    # 提取 $var / @var 变量声明（仅常规赋值语句）
+    variables = {}
+    var_pat = re.compile(r"(?:^|[;\n{}])\s*([$@])([\w-]+)\s*:\s*([^;{}]+?)\s*;")
+
+    def _take_var(m):
+        nm, val = m.group(2), m.group(3).strip()
+        val = re.sub(r"\s*!default\s*$", "", val)
+        variables[nm] = val
+        return m.group(0)[0] if m.group(0).startswith(("{", "}")) else ";"
+
+    src = var_pat.sub(_take_var, src)
+    src = _replace_mixin_calls(src, mixins)
+
+    # 二次替换变量值里的其它变量引用，再做插值与普通替换
+    for _ in range(4):
+        changed = False
+        for k, v in list(variables.items()):
+            nv = re.sub(r"(?<![\w-])[$@]([\w-]+)",
+                        lambda m: variables[m.group(1)] if m.group(1) in variables else m.group(0), v)
+            if nv != v:
+                variables[k] = nv
+                changed = True
+        if not changed:
+            break
+
+    def _interp_hash(m):
+        inner = m.group(1).strip()
+        inner = re.sub(r"([$@])([\w-]+)", lambda x: variables.get(x.group(2), ""), inner)
+        return inner
+
+    src = re.sub(r"#\{([^}]*)\}", _interp_hash, src)
+    src = re.sub(r"(?<![\w-])[$@]([\w-]+)",
+                 lambda m: variables.get(m.group(1), m.group(0)), src)
+    # 仍残留未定义的 $var / @var 变量（排除 @media 等 at-rule）：对应声明可能失效，由浏览器忽略
+
+    out = []
+
+    def _render_rule(pairs, selectors, sink):
+        hdr, body = pairs[0]
+        h = hdr.strip()
+        low = h.lower()
+        if low.startswith("@media") or low.startswith("@supports") or low.startswith("@container"):
+            sub = []
+            _render_children(body, selectors, sub)
+            inner = "".join(sub)
+            if inner.strip():
+                sink.append("%s{%s}" % (h, inner))
+            return
+        if low.startswith("@keyframes") or low.startswith("@-webkit-keyframes") or low.startswith("@-moz-keyframes"):
+            frames = []
+            for fh, fb in body:
+                if fh is not None:
+                    fd = [str(b).rstrip(";") for hh, b in fb if hh is None and ":" in str(b)]
+                    frames.append("%s{%s}" % (fh, ";".join(fd)))
+            if frames:
+                sink.append("%s{%s}" % (h, "".join(frames)))
+            return
+        if low.startswith("@"):
+            return
+        try:
+            sels = _combine_selectors(selectors, h)
+        except Exception as e:  # noqa: BLE001
+            warnings.append("选择器展开失败 %s：%s" % (h[:40], e))
+            return
+        decls = []
+        for ch_hdr, ch_body in body:
+            if ch_hdr is None:
+                s = str(ch_body).strip().rstrip(";")
+                if s.startswith("@include"):
+                    continue
+                if ":" in s and not s.startswith("@"):
+                    decls.append(s)
+        child_pairs = [(ch_hdr, ch_body) for ch_hdr, ch_body in body if ch_hdr is not None]
+        if decls and sels:
+            sink.append("%s{%s}" % (", ".join(sels), ";".join(decls)))
+        _render_children(child_pairs, sels, sink)
+
+    def _render_children(nodes, selectors, sink):
+        for hdr, body in nodes:
+            if hdr is not None:
+                _render_rule([(hdr, body)], selectors, sink)
+
+    _render_children(_parse_style_nodes(src), [], out)
+    return "".join(out)
+
+
+def _clean_selector(sel, platform=None):
+    s = sel.strip()
+    s = re.sub(r"::?v-deep\s*", "", s)
+    s = re.sub(r":deep\(([^)]*)\)", r"\1", s)
+    s = s.replace(">>>", " ").replace("/deep/", " ")
+    s = re.sub(r"\[data-v-[0-9a-fA-F]+\]", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if platform == "miniprogram":
+        s = _CSS_TAG_RE.sub(lambda x: _CSS_TAG_MAP[x.group(0)], s)
+    return s
+
+
+def _scope_selector_list(sel_text, platform=None):
+    out = []
+    for raw in _split_all_top(sel_text, ","):
+        s = _clean_selector(raw, platform)
+        if not s:
+            continue
+        if s == ":root" or s.startswith(":root"):
+            s = ".src-page" + s[len(":root"):]
+        m = re.match(r"^(html|body|#app|\.app|page)(?![\w-])(.*)$", s)
+        if m:
+            rest = m.group(2)
+            if rest.startswith(".") or rest.startswith(":") or rest.startswith("["):
+                s = ".src-page" + rest
+            else:
+                s = ".src-page" + rest
+        elif s.startswith(".src-page"):
+            pass
+        else:
+            s = ".src-page " + s
+        if s and s not in out:
+            out.append(s)
+    return ", ".join(out)
+
+
+def _scope_flat_css(css, platform=None):
+    """对已扁平化的 CSS 做作用域隔离（支持 @media/@supports 递归与 @keyframes 保护）。"""
+    out, buf, i, n = [], [], 0, len(css)
+    while i < n:
+        c = css[i]
+        if c in "'\"":
+            q = c
+            j = i + 1
+            while j < n and css[j] != q:
+                j += 2 if css[j] == "\\" else 1
+            buf.append(css[i:min(n, j + 1)])
+            i = min(n, j + 1)
+            continue
+        if c == "{":
+            header = "".join(buf).strip()
+            end = _matching_brace(css, i)
+            if end < 0:
+                break
+            body = css[i + 1:end]
+            low = header.lower()
+            if low.startswith("@media") or low.startswith("@supports") or low.startswith("@container") or low.startswith("@layer"):
+                inner = _scope_flat_css(body, platform)
+                if inner:
+                    out.append("%s{%s}" % (header, inner))
+            elif low.startswith("@keyframes") or low.startswith("@-webkit-keyframes") or low.startswith("@-moz-keyframes"):
+                out.append("%s{%s}" % (header, body))
+            elif not header.startswith("@"):
+                scoped = _scope_selector_list(header, platform)
+                if scoped and body.strip():
+                    out.append("%s{%s}" % (scoped, body.strip()))
+            buf = []
+            i = end + 1
+            continue
+        if c == "}":
+            i += 1
+            buf = []
+            continue
+        buf.append(c)
+        i += 1
+    return "".join(out)
+
+
+def sanitize_css(css, vp_w, platform=None, url_resolver=None):
+    """清洗并扁平化页面样式：编译 SCSS/Less 子集、剔除 @import/@font-face/外链 url，统一限定到 .src-page 作用域。
+
+    url_resolver(url_str) -> data URI 或 None：传入时本地存在的背景图会内联成 data URI，其余外链仍为 none。
+    """
+    raw = str(css or "")
+    try:
+        css = compile_style_subset(raw)
+    except Exception:  # noqa: BLE001 —— 子集编译兜底失败时退回朴素扁平处理
+        css = _strip_css_comments(raw)
     css = re.sub(r"(?i)@import\b[^;]*;", "", css)
-    css = re.sub(r"(?is)@font-face\s*\{.*?\}", "", css)
-    css = re.sub(r"(?i)url\(\s*[\"']?(?!data:)[^)]*\)", "none", css)
+    css = re.sub(r"(?is)@font-face\s*\{[^{}]*\}", "", css)
+
+    def _url_sub(m):
+        u = (m.group(1) or "").strip()
+        if u.lower().startswith("data:"):
+            return "url(%s)" % u
+        if url_resolver is not None:
+            try:
+                resolved = url_resolver(u)
+            except Exception:  # noqa: BLE001
+                resolved = None
+            if resolved:
+                return "url(%s)" % resolved
+        return "none"
+
+    css = re.sub(r"url\(\s*['\"]?([^)'\"]*)['\"]?\s*\)", _url_sub, css)
     css = convert_rpx(css, vp_w)
-
-    def _root_sel(m):
-        sel = m.group(1)
-        sel = re.sub(r"(^|,)\s*(?:html|body|#app|\.app|page)\b",
-                     lambda x: x.group(1) + ".src-page", sel)
-        if platform == "miniprogram":
-            # WXML 标签被映射成 div/span/img 后，WXSS 里的 view/text/image 元素选择器要同步改名，
-            # 否则 `.row image{width:40rpx}` 之类的规则全失效（尺寸/定位丢失 → 页面严重失真）
-            sel = _CSS_TAG_RE.sub(lambda x: _CSS_TAG_MAP[x.group(0)], sel)
-        return sel + "{"
-
-    return re.sub(r"([^{}@]+)\{", _root_sel, css).strip()
+    return _scope_flat_css(css, platform)
 
 
 # --------------------------------------------------------------------------- 图片资源（本地图内联成 data URI）
@@ -669,6 +1060,16 @@ class Renderer:
         self.where = where
         self.base_rel = base_rel or ""
         self.extra_css = []
+        self._uik_count = 0
+        self.comp_map = {}        # tag.lower() / 原名 → {"type": "vue", "file": rel} 或 JSX 组件名
+        self.jsx_funcs = {}       # JSX 本地函数组件名 → (params_str, El_ast)
+        self._vue_cache = {}      # rel → {template_nodes, styles, props, state, css_added}
+        self._child_css_added = set()
+        self._child_depth = 0
+        self._child_count = 0
+        self._child_stack = []
+        self._slot_stack = []
+        self._jsx_child_html = []  # 栈顶保存 JSX 父级 children 渲染结果 HTML
 
     # ---- 文案登记：静态段与插值段分开登记，复合文案天然可核对
     def interp(self, raw, scope, where, register=True, escape=True):
@@ -708,37 +1109,348 @@ class Renderer:
         return "".join(out)
 
     # ---- 图片：本地已有资源内联成 data URI；远程缺失时保留占位图但保留 class/style
-    def _resolve_image(self, src):
+    def _resolve_image(self, src, base_rel=None):
         s = (src or "").strip()
         if not s:
             return None
         if s.startswith("data:"):
             return s
+        base_rel = self.base_rel if base_rel is None else base_rel
         path_part = s.split("?", 1)[0].split("#", 1)[0]
-        if not re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", path_part, re.I) and self.base_rel:
-            cand = os.path.normpath(os.path.join(str(self.root), os.path.dirname(self.base_rel), path_part))
+        if not re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", path_part, re.I) and base_rel:
+            cand = os.path.normpath(os.path.join(str(self.root), os.path.dirname(base_rel), path_part))
             if os.path.isfile(cand):
-                return _read_data_uri(cand)
+                uri = _read_data_uri(cand)
+                if uri:
+                    return uri
         if path_part.startswith("/") and not path_part.startswith("//"):
             for base in (self.root, self.root.parent):
                 cand = os.path.normpath(os.path.join(str(base), path_part.lstrip("/")))
                 if os.path.isfile(cand):
-                    return _read_data_uri(cand)
+                    uri = _read_data_uri(cand)
+                    if uri:
+                        return uri
         name = os.path.basename(path_part)
         if name and os.path.splitext(name)[1].lower() in _IMG_MIME:
             cands = list(_asset_index(self.root).get(name) or [])
-            if len(cands) > 1:
-                top = self.base_rel.split("/")[0] if "/" in self.base_rel else ""
+            if len(cands) > 1 and base_rel:
+                top = str(base_rel).split("/")[0] if "/" in str(base_rel) else ""
                 if top:
                     same = [c for c in cands if ("%s%s%s" % (os.sep, top, os.sep)) in c.replace("/", os.sep)]
                     if len(same) == 1:
                         cands = same
-                if len(cands) > 1:
-                    rootp = str(self.root.resolve()) + os.sep
-                    cands = [c for c in cands if c.startswith(rootp)]
+            if len(cands) > 1:
+                rootp = str(self.root.resolve()) + os.sep
+                cands = [c for c in cands if c.startswith(rootp)]
             if len(cands) == 1:
-                return _read_data_uri(cands[0])
+                uri = _read_data_uri(cands[0])
+                if uri:
+                    return uri
         return None
+
+    def _css_url_resolver(self, css_rel):
+        def _res(u):
+            uri = self._resolve_image(u, base_rel=css_rel)
+            if uri:
+                self.ctx.local_bg_images_inlined += 1
+            return uri
+        return _res
+
+    def _add_style_list(self, css_texts, base_rel):
+        u = _ensure_ctx(self.ctx)
+        for c in css_texts:
+            css = sanitize_css(c, self.vp_w, self.platform, url_resolver=self._css_url_resolver(base_rel))
+            if css:
+                self.ctx.extra_css.append(css)
+
+    def _note_unresolved(self, name, reason):
+        u = _ensure_ctx(self.ctx)
+        item = {"name": str(name), "reason": str(reason), "where": self.where}
+        if item not in u.unresolved_components and len(u.unresolved_components) < 80:
+            u.unresolved_components.append(item)
+
+    # ---- UI 组件库与子组件展开入口
+    def _render_ui_or_child(self, el, scope):
+        """返回渲染好的 HTML，或 None 表示交回默认渲染。"""
+        tag_low = str(el.tag).lower()
+        # 1) <slot> 占位回填（有插槽内容用父级插槽，否则用子组件默认内容）
+        if tag_low == "slot":
+            if not self._slot_stack:
+                return self.render_nodes(el.children, scope)
+            slot_nodes, slot_scope = self._slot_stack[-1]
+            sname = self._attr(el, "name") or "default"
+            picked = []
+            if sname == "default":
+                default_tpl = []
+                for n in slot_nodes:
+                    if not isinstance(n, El):
+                        continue
+                    if n.tag == "template":
+                        has_default_dir = any(str(k).lower() in ("#default", "v-slot:default", "v-slot") for k, _ in n.attrs)
+                        if has_default_dir:
+                            default_tpl.extend(n.children)
+                            continue
+                    is_named = self._attr(n, "slot") or any(str(k).startswith(("v-slot", "#")) and str(k).lower() not in ("#default", "v-slot:default") for k, _ in n.attrs)
+                    if not is_named:
+                        picked.append(n)
+                picked.extend(default_tpl)
+            else:
+                for n in slot_nodes:
+                    if not isinstance(n, El):
+                        continue
+                    nm = self._attr(n, "slot") or ""
+                    for k, v in n.attrs:
+                        ks = str(k)
+                        if ks in ("#" + sname, "v-slot:" + sname):
+                            nm = sname
+                    if nm == sname:
+                        if n.tag == "template":
+                            picked.extend(n.children)
+                        else:
+                            picked.append(n)
+            if not picked:
+                return self.render_nodes(el.children, scope)
+            # 父级插槽文案与当前子组件作用域无关，用父作用域渲染
+            saved_base, saved_where = self.base_rel, self.where
+            self.base_rel, self.where = slot_scope.get("__base_rel__", self.base_rel), slot_scope.get("__where__", self.where)
+            try:
+                return self.render_nodes(picked, {k: v for k, v in slot_scope.items() if not k.startswith("__")})
+            finally:
+                self.base_rel, self.where = saved_base, saved_where
+
+        # 2) 本地 Vue 子组件（按 comp_map 匹配标签名）
+        entry = self.comp_map.get(tag_low)
+        if entry is not None and isinstance(entry, dict) and entry.get("type") == "vue":
+            return self._render_vue_child(el, scope, entry)
+
+        # 3) JSX 同文件函数组件（大小写敏感，如 <StatCard />）
+        if el.tag in self.jsx_funcs:
+            return self._render_jsx_child_func(el, scope, self.jsx_funcs[el.tag])
+
+        # 4) UI 组件库标签（el-*/van-*/a-*/u-* 或常见 JSX 大写组件名）
+        import page_ui_kit
+        sp = page_ui_kit.split_ui_tag(el.tag)
+        if sp:
+            html = page_ui_kit.render_ui_kit(self, el, scope, sp[0], sp[1])
+            if html is not None:
+                self._inject_uik_css(page_ui_kit.UI_KIT_CSS)
+                self.ctx.ui_stats["ui_components_rendered"] += 1
+                return html
+            return None
+        short = page_ui_kit.JSX_SHORT_COMPONENTS.get(str(el.tag))
+        if short and ("-" in el.tag or el.tag[:1].isupper()):
+            lib = "el" if el.tag[:1].isupper() or self.platform in ("web", "h5") else "van"
+            html = page_ui_kit.render_ui_kit(self, el, scope, lib, short)
+            if html is not None:
+                self._inject_uik_css(page_ui_kit.UI_KIT_CSS)
+                self.ctx.ui_stats["ui_components_rendered"] += 1
+                return html
+        return None
+
+    def _inject_uik_css(self, css_text):
+        if not getattr(self.ctx, "_uik_css_injected", False):
+            self.ctx.extra_css.append(css_text)
+            setattr(self.ctx, "_uik_css_injected", True)
+
+    def _load_vue_info(self, rel):
+        if rel in self._vue_cache:
+            return self._vue_cache[rel]
+        _p, full = _read_file(self.root, rel, "子组件源码")
+        u = _ensure_ctx(self.ctx)
+        warns_before = len(u.style_warnings)
+        tpl, styles = _extract_vue(full, rel, ignore_style=False, warnings=u.style_warnings)
+        info = {
+            "text": full,
+            "template_nodes": parse_html_fragment(tpl),
+            "styles": styles,
+            "props": _parse_vue_prop_defaults(full),
+            "state": _extract_vue_local_state(full),
+            "comp_map": _build_vue_comp_map(full, rel, self.root),
+            "tpl_lines": (1, max(1, full.count("\n"))),
+        }
+        self._vue_cache[rel] = info
+        return info
+
+    def _render_vue_child(self, el, scope, entry):
+        rel = entry["file"]
+        tag_name = el.tag
+        if self._child_depth >= 4 or self._child_count >= 200:
+            self._note_unresolved(tag_name, "超过子组件展开深度(4)/实例上限(200)，已保留插槽内容")
+            return self.render_nodes(el.children, scope)
+        if rel in self._child_stack:
+            self._note_unresolved(tag_name, "子组件循环引用已截断")
+            return self.render_nodes(el.children, scope)
+
+        try:
+            info = self._load_vue_info(rel)
+        except SourceHtmlError as e:
+            self._note_unresolved(tag_name, "读取子组件失败：%s" % e)
+            return self.render_nodes(el.children, scope)
+
+        # 登记子组件源码到证据列表（去重）
+        extra_sources = getattr(self.ctx, "extra_sources", None)
+        if extra_sources is None:
+            extra_sources = []
+            setattr(self.ctx, "extra_sources", extra_sources)
+        if not any(s.get("file") == rel for s in extra_sources):
+            n_lines = max(1, len(info["text"].splitlines()))
+            extra_sources.append({"file": rel, "lines": "1-%d" % n_lines, "role": "component"})
+            self.ctx.source_parts.append({"file": rel, "lines": "1-%d" % n_lines, "part": "component",
+                                          "kind": "vue", "title": tag_name, "css": bool(info["styles"])})
+
+        if rel not in self._child_css_added:
+            self._add_style_list(info["styles"], rel)
+            self._child_css_added.add(rel)
+
+        child_scope = dict(info["state"])
+        for pk, pv in info["props"].items():
+            child_scope[pk] = pv
+        parent_cls, parent_sty = self._fill_props_from_attrs(el, scope, child_scope, extra_skip=("class", "style"))
+
+        self._child_depth += 1
+        self._child_count += 1
+        self._child_stack.append(rel)
+        self._slot_stack.append((el.children, dict(scope, __base_rel__=self.base_rel, __where__=self.where)))
+        saved_base, saved_where = self.base_rel, self.where
+        saved_comp_map = self.comp_map
+        self.comp_map = info.get("comp_map") or {}
+        self.base_rel = rel
+        self.where = "%s (child of %s)" % (rel, saved_where)
+        try:
+            frag = self.render_nodes(info["template_nodes"], child_scope)
+            if parent_cls or parent_sty:
+                frag = '<div class="src-child %s" style="%s">%s</div>' % (
+                    _esc(parent_cls), _esc(convert_rpx(parent_sty, self.vp_w)), frag)
+            u = _ensure_ctx(self.ctx)
+            u.ui_stats["child_components_expanded"] += 1
+            return frag
+        except SourceHtmlError as e:
+            self._note_unresolved(tag_name, "子组件含无法静态化表达式（可在 data 预计算或改用 blocks）：%s" % str(e)[:120])
+            return self.render_nodes(el.children, scope)
+        finally:
+            self.comp_map = saved_comp_map
+            self.base_rel, self.where = saved_base, saved_where
+            self._slot_stack.pop()
+            self._child_stack.pop()
+            self._child_depth -= 1
+
+    def _fill_props_from_attrs(self, el, scope, target_scope, extra_skip=()):
+        extra_skip_l = {s.lower() for s in extra_skip}
+        parent_cls, parent_sty = "", ""
+        for k, v in el.attrs:
+            ks = str(k).lower()
+            if ks in extra_skip_l:
+                if ks == "class":
+                    if isinstance(v, ExprNode):
+                        parent_cls = _class_str(eval_expr(v.code, scope, "class"))
+                    else:
+                        parent_cls = self._interp_plain(v or "", scope, "class", tolerant=True) if "{{" in str(v) else str(v or "")
+                elif ks == "style":
+                    if isinstance(v, ExprNode):
+                        parent_sty = _style_str(eval_expr(v.code, scope, "style"))
+                    else:
+                        parent_sty = self.interp(v or "", scope, "style", register=False)
+                continue
+            if ks.startswith(("v-if", "v-else", "v-show", "v-for", "v-on", "@", "v-cloak", "v-once", "ref", "key", "slot", "#")):
+                continue
+            if ks == "v-model" or ks.startswith("v-model:"):
+                real = "value" if ks == "v-model" else ks.split(":", 1)[1]
+                val = self._attr_val(scope, real, v, bound=True)
+                self._set_prop_key(target_scope, real, val)
+                continue
+            if ks.startswith("v-bind:") or ks.startswith(":"):
+                real = ks.split(":", 1)[1]
+                val = self._attr_val(scope, real, v, bound=True)
+                self._set_prop_key(target_scope, real, val)
+                continue
+            if ks.startswith("v-"):
+                continue
+            val = self._attr_val(scope, ks, v)
+            self._set_prop_key(target_scope, ks, val)
+        return parent_cls, parent_sty
+
+    def _attr_val(self, scope, name, raw, bound=False):
+        """求值属性值。bound=True（:prop / v-bind / v-model）时即使 parser 给的是 str 也按 JS 表达式求值。"""
+        if isinstance(raw, ExprNode):
+            return eval_expr(raw.code, scope, "prop:" + name)
+        s = "" if raw is None else str(raw)
+        if bound:
+            code = s.strip()
+            if "{{" in code and code.startswith("{{"):
+                code = self._strip_mustache(code)
+            try:
+                return eval_expr(code, scope, "prop:" + name)
+            except SourceHtmlError:
+                pass
+        if "{{" in s:
+            return self._interp_plain(s, scope, name, tolerant=True)
+        return s
+
+    def _set_prop_key(self, target_scope, prop_name, val):
+        target_scope[prop_name] = val
+        camel = prop_name.split("-")[0] + "".join(p[:1].upper() + p[1:] for p in prop_name.split("-")[1:] if p)
+        target_scope[camel] = val
+        norm = "".join(ch for ch in prop_name.lower() if ch.isalnum())
+        target_scope.setdefault("__norm__" + norm, val)
+        # 若目标作用域已有同规范化键名（如子组件 props 声明了驼峰名），同步更新该键
+        for existing in list(target_scope.keys()):
+            if not existing.startswith("__") and "".join(ch for ch in existing.lower() if ch.isalnum()) == norm:
+                target_scope[existing] = val
+
+    def _render_jsx_child_func(self, el, scope, spec):
+        if self._child_depth >= 4 or self._child_count >= 200:
+            self._note_unresolved(el.tag, "JSX 子组件超过展开深度/实例上限")
+            return self.render_nodes(el.children, scope)
+        params_s, body_el = spec
+        props = {}
+        for k, v in el.attrs:
+            ks = str(k)
+            if ks in ("key", "ref"):
+                continue
+            if ks.startswith("on"):
+                continue
+            props[ks] = eval_expr(v.code, scope, "JSX prop") if isinstance(v, ExprNode) else _val_str(v)
+        children_html = self.render_nodes(el.children, scope)
+        child_scope = dict(scope)
+        props_names = [p.strip() for p in _split_all_top(_strip_parens(params_s), ",") if p.strip()]
+        if props_names and not props_names[0].startswith("{"):
+            pname = props_names[0].split("=")[0].strip()
+            props_d = dict(props)
+            props_d["children"] = HtmlRaw(children_html)
+            child_scope[pname] = props_d
+        else:
+            # 解构参数 ({ title, count = 0 }) 或 { title, count = 0 }
+            inner_p = _strip_parens(params_s).strip()
+            if inner_p.startswith("{") and inner_p.endswith("}"):
+                inner_p = inner_p[1:-1]
+            for item_s in _split_all_top(inner_p, ","):
+                item_s = item_s.strip()
+                if not item_s:
+                    continue
+                key = item_s.split("=")[0].strip()
+                dv = None
+                if "=" in item_s:
+                    default_code = item_s.split("=", 1)[1].strip()
+                    try:
+                        dv = eval_expr(default_code, scope, "JSX 默认参数")
+                    except SourceHtmlError:
+                        dv = default_code.strip("'\"")
+                if ":" in item_s and not item_s.startswith("..."):
+                    alias = item_s.split(":")[-1].split("=")[0].strip()
+                    child_scope[alias] = props.get(key) if props.get(key) is not None else dv
+                elif key and not key.startswith("..."):
+                    child_scope[key] = props.get(key) if props.get(key) is not None else dv
+        child_scope["children"] = HtmlRaw(children_html)
+        child_scope["__children_html__"] = HtmlRaw(children_html)
+        self._child_depth += 1
+        self._child_count += 1
+        try:
+            return self.render_el(body_el, child_scope)
+        except SourceHtmlError as e:
+            self._note_unresolved(el.tag, "JSX 子组件无法完全静态化：%s" % str(e)[:100])
+            return children_html
+        finally:
+            self._child_depth -= 1
 
     def render_text(self, raw, scope, where="text"):
         return self.interp(raw, scope, where, register=True)
@@ -992,6 +1704,10 @@ class Renderer:
     def _render_el_once(self, el, scope, strip_for=False):
         tag = self._map_tag(el.tag)
         is_img = el.tag in ("image", "img") or tag == "img"
+        if not is_img and el.tag not in UNWRAP_TAGS:
+            custom = self._render_ui_or_child(el, scope)
+            if custom is not None:
+                return custom
         out_attrs, classes, styles = self._attrs(el, scope)
         if is_img:
             raw_src = self._attr(el, "src")
@@ -1040,6 +1756,8 @@ class Renderer:
             return ""
         if "<" not in code:
             v = eval_expr(code, scope, "JSX 文本")
+            if isinstance(v, HtmlRaw):
+                return str(v)
             s = _val_str(v)
             if s.strip():
                 self.ctx.T(s, self.where + ".jsx")
@@ -1096,6 +1814,242 @@ class Renderer:
         return _esc(_val_str(v))
 
 
+def _extract_vue_script(full):
+    m = re.search(r"(?is)<script\b([^>]*)>(.*?)</script\s*>", full or "")
+    return m.group(2) if m else ""
+
+
+def _parse_js_literal(expr):
+    """把简单 JS 字面量（字符串/数字/布尔/null/数组/纯字面量对象）转成 Python 值。"""
+    s = str(expr or "").strip().rstrip(",").strip()
+    if not s:
+        return ""
+    s = re.sub(r"\bundefined\b", "null", s)
+    s = re.sub(r"([{,])\s*([A-Za-z_$][\w-]*)\s*:", r"\1 '\2':", s)
+    return ast.literal_eval(_to_py(s))
+
+
+def _parse_vue_prop_defaults(script_text):
+    """读取 props 声明里的默认值与已声明 prop 名（对象形式或数组形式）。"""
+    defaults = {}
+    m = re.search(r"(?:props\s*:\s*|defineProps\s*\(\s*)\{", script_text or "")
+    if m:
+        end = _matching_brace(script_text, m.end() - 1)
+        if end > m.end():
+            body = script_text[m.end():end]
+            # 顶层逗号切分每个 prop 项
+            for item in _split_all_top(body, ","):
+                if ":" not in item:
+                    continue
+                key, spec = item.split(":", 1)
+                key = key.strip().strip("'\"").lstrip("_")
+                spec = spec.strip()
+                if not key:
+                    continue
+                val = ""
+                dm = re.search(r"\bdefault\s*:\s*(.+)$", spec, re.S)
+                raw_def = dm.group(1).strip() if dm else None
+                if raw_def is None and re.match(r"^(?:String|Number|Boolean|Array|Object)$", spec):
+                    val = False if spec == "Boolean" else ("0" if spec == "Number" and False else "")
+                    if spec in ("Number", "String"):
+                        val = ""  # 默认空字符串，避免布尔数字混淆
+                    elif spec == "Array":
+                        val = []
+                    elif spec == "Object":
+                        val = {}
+                if raw_def is not None:
+                    raw_def = raw_def.strip().rstrip(",").strip()
+                    if raw_def in ("true", "false"):
+                        val = raw_def == "true"
+                    else:
+                        try:
+                            val = _parse_js_literal(raw_def)
+                        except Exception:  # noqa: BLE001
+                            val = ""
+                defaults[key] = val
+            return defaults
+    ma = re.search(r"(?:props\s*:\s*|defineProps\s*\(\s*)\[([^\]]*)\]", script_text or "")
+    if ma:
+        for k in re.findall(r"['\"]([^'\"]+)['\"]", ma.group(1)):
+            defaults[k] = ""
+    return defaults
+
+
+def _extract_vue_local_state(full_text):
+    """提取子组件自身 data() 与 script setup 里 ref/reactive/常量字面量初值，避免子组件内部变量缺失。"""
+    script = _extract_vue_script(full_text)
+    state = {}
+    # Options API: data() { return { ... } } 或 data: { ... }
+    m = re.search(r"\bdata\s*\(\s*\)\s*\{\s*(?:[\w\s]+:\s*[^;]+;\s*)*return\s*\{", script) or \
+        re.search(r"\bdata\s*:\s*\{", script)
+    if m:
+        open_idx = m.end() - 1
+        end = _matching_brace(script, open_idx)
+        if end > open_idx:
+            body = script[open_idx + 1:end]
+            for item in _split_all_top(body, ","):
+                if ":" not in item:
+                    continue
+                k, v = item.split(":", 1)
+                k = k.strip().strip("'\"")
+                v = v.strip()
+                if not re.match(r"^[A-Za-z_$][\w$]*$", k):
+                    continue
+                try:
+                    state[k] = _parse_js_literal(v)
+                except Exception:  # noqa: BLE001 —— 函数/复杂表达式留给未解析兜底
+                    continue
+    # script setup / 普通 <script>: const x = ref(...) / reactive(...) / 字面量
+    for cm in re.finditer(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:ref|shallowRef)\s*\((.*?)\)\s*;?", script, re.S):
+        try:
+            state[cm.group(1)] = _parse_js_literal(cm.group(2))
+        except Exception:  # noqa: BLE001
+            continue
+    for cm in re.finditer(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*reactive\s*\((\{.*?\})\s*\)\s*;?", script, re.S):
+        try:
+            state[cm.group(1)] = _parse_js_literal(cm.group(2))
+        except Exception:  # noqa: BLE001
+            continue
+    for cm in re.finditer(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(\[[^\n;]*\]|\{[^{};]*\}|'[^'\n]*'|\"[^\"\n]*\"|\d+(?:\.\d+)?|true|false|null)\s*(?:;|$|\n)", script):
+        k, v = cm.group(1), cm.group(2).strip()
+        if k in ("props", "emit") or v.startswith("{") and "=>" in v:
+            continue
+        try:
+            state.setdefault(k, _parse_js_literal(v))
+        except Exception:  # noqa: BLE001
+            continue
+    return state
+
+
+def _to_kebab(name):
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1-\2", str(name or ""))
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", s)
+    return s.replace("_", "-").lower()
+
+
+def _resolve_module_file(root, base_rel, spec):
+    s = (spec or "").strip()
+    if not s or s.startswith(("http://", "https://", "//")):
+        return None
+    root = Path(root)
+    cands = []
+    if s.startswith("@/") or s.startswith("~@/"):
+        rest = s.split("@/", 1)[1]
+        cands.extend(["src/" + rest, rest])
+    elif s.startswith("~/"):
+        cands.append(s[2:])
+    elif s.startswith("./") or s.startswith("../"):
+        base_dir = os.path.dirname(str(base_rel))
+        cands.append(os.path.normpath(os.path.join(base_dir, s)).replace(os.sep, "/"))
+    else:
+        # 裸导入只考虑指向 src/ 内部的别名目录（如 @views/ 或 components/），其余视为第三方包跳过
+        if s.startswith(("src/", "components/", "views/", "pages/")):
+            cands.append(s)
+    exts = [".vue", ".jsx", ".tsx", ".js", ".ts"] if not os.path.splitext(cands[0])[1] else [""] if cands else []
+    for c in cands:
+        for ext in exts:
+            rel = c + ext
+            if (root / rel).is_file():
+                return rel
+            idx_rel = (c.rstrip("/") + "/index" + ext)
+            if ext in (".vue", ".jsx", ".tsx") and (root / idx_rel).is_file():
+                return idx_rel
+    return None
+
+
+def _build_vue_comp_map(full_text, current_rel, root):
+    script = _extract_vue_script(full_text)
+    imports = {}
+    for m in re.finditer(r"\bimport\s+([A-Za-z_$][\w$]*)\s+from\s+['\"]([^'\"]+)['\"]", script or ""):
+        local_name, spec = m.group(1), m.group(2)
+        if local_name in ("Vue", "React"):
+            continue
+        rel = _resolve_module_file(root, current_rel, spec)
+        if rel and rel.endswith(".vue"):
+            imports[local_name] = rel
+    cmap = {}
+    for local_name, rel in imports.items():
+        for key in (local_name.lower(), _to_kebab(local_name)):
+            cmap.setdefault(key, {"type": "vue", "file": rel, "name": local_name})
+    # components: { Foo, Bar: FooBar } 注册名覆盖/补充
+    cm = re.search(r"\bcomponents\s*:\s*\{([^}]*)\}", script or "")
+    if cm:
+        for item in _split_all_top(cm.group(1), ","):
+            if not item:
+                continue
+            parts = item.split(":")
+            key_name = parts[0].strip().strip("'\"")
+            local_name = parts[-1].strip()
+            if local_name in imports and key_name:
+                cmap[key_name.lower()] = {"type": "vue", "file": imports[local_name], "name": local_name}
+                cmap[_to_kebab(key_name)] = {"type": "vue", "file": imports[local_name], "name": local_name}
+    # script setup 无需 components 声明，上面的 import 映射已直接生效
+    return cmap
+
+
+def _extract_page_jsx(text, full_text, a, b, jsx_funcs):
+    """定位页面 JSX：优先默认导出组件的 JSX，避免多组件文件抓到首个子组件的 return。"""
+    ft = full_text or ""
+    m_def = re.search(r"\bexport\s+default\s+(?:function\s+)?([A-Z][\w$]*)", ft)
+    if m_def:
+        nm = m_def.group(1)
+        # export default function Name 的起点行在选区内，或 export default Name 的函数定义在选区内
+        pos = m_def.start()
+        fm = re.search(r"(?:function\s+%s\b|const\s+%s\s*=)" % (re.escape(nm), re.escape(nm)), ft)
+        if fm:
+            pos = fm.start()
+        line_no = ft.count("\n", 0, pos) + 1
+        if a <= line_no <= b and nm in jsx_funcs:
+            return jsx_funcs[nm][1]
+    return extract_jsx_source(text)
+
+
+def _extract_jsx_local_funcs(text):
+    """提取同文件函数组件：function Foo(props){ return (<JSX/>); } 或 const Foo = (...) => (<JSX/>)。"""
+    funcs = {}
+    for m in re.finditer(r"\bfunction\s+([A-Z][\w$]*)\s*\(([^)]*)\)\s*\{", text or ""):
+        name, params = m.group(1), m.group(2)
+        tail = text[m.end():m.end() + 4000]
+        rm = re.search(r"\breturn\s*\(?\s*(<)", tail)
+        if rm:
+            lt = m.end() + rm.start(1)
+            try:
+                el, _end = parse_jsx(text, lt)
+                funcs[name] = (params, el)
+            except Exception:  # noqa: BLE001
+                continue
+    for m in re.finditer(r"\bconst\s+([A-Z][\w$]*)\s*=\s*(?:function\s*)?\(([^)]*)\)\s*=>\s*\(?(?=\s*<)", text or ""):
+        name, params = m.group(1), m.group(2)
+        lt = text.find("<", m.end(), m.end() + 60)
+        if lt < 0:
+            continue
+        try:
+            el, _end = parse_jsx(text, lt)
+            funcs.setdefault(name, (params, el))
+        except Exception:  # noqa: BLE001
+            continue
+    return funcs
+
+
+class HtmlRaw(str):
+    """标记已经渲染好的 HTML 字符串，在 JSX {} 子节点里直接输出不再转义。"""
+
+
+def _ensure_ctx(ctx):
+    """给 page_replica.Ctx 或测试里的自定义 ctx 补齐保真统计字段。"""
+    if not hasattr(ctx, "unresolved_components") or ctx.unresolved_components is None:
+        ctx.unresolved_components = []
+    if not hasattr(ctx, "style_warnings") or ctx.style_warnings is None:
+        ctx.style_warnings = []
+    if not hasattr(ctx, "local_bg_images_inlined"):
+        ctx.local_bg_images_inlined = 0
+    if not hasattr(ctx, "ui_stats") or ctx.ui_stats is None:
+        ctx.ui_stats = {"ui_components_rendered": 0, "child_components_expanded": 0}
+    if not hasattr(ctx, "extra_sources") or ctx.extra_sources is None:
+        ctx.extra_sources = []
+    return ctx
+
+
 # --------------------------------------------------------------------------- 源码读取与部件抽取
 def _line_count(path):
     text = Path(path).read_bytes().decode("utf-8", errors="replace")
@@ -1122,7 +2076,7 @@ def _read_file(root, rel, what="源码"):
     return path, path.read_bytes().decode("utf-8", errors="replace")
 
 
-def _extract_vue(text, where, ignore_style=False):
+def _extract_vue(text, where, ignore_style=False, warnings=None):
     m = re.search(r"(?is)<template\b[^>]*>(.*)</template\s*>", text)
     if not m:
         _fail("Vue 文件里没找到 <template>：%s" % where)
@@ -1133,9 +2087,16 @@ def _extract_vue(text, where, ignore_style=False):
     for sm in re.finditer(r"(?is)<style\b([^>]*)>(.*?)</style\s*>", text):
         attrs, body = sm.group(1), sm.group(2)
         lang = re.search(r"""lang\s*=\s*["']([^"']+)""", attrs)
-        if lang and lang.group(1).lower() not in ("css", ""):
-            _fail("Vue <style lang=%s> 不能直接内联：%s（请把编译后的 CSS 写进 css_from，或加 \"ignore_style\": true）"
-                  % (lang.group(1), where))
+        lname = (lang.group(1).lower() if lang else "")
+        if lname in ("scss", "less"):
+            body = compile_style_subset(body, warnings=warnings)
+        elif lname in ("sass", "stylus"):
+            # 缩进式预处理器无法直接展开：跳过该样式块并记录告警，不拖垮整页
+            if warnings is not None:
+                warnings.append("%s 的 <style lang=%s> 为缩进语法未展开，建议补 css_from 或局部 blocks" % (where, lname))
+            continue
+        elif lname not in ("css", ""):
+            body = compile_style_subset(body, warnings=warnings)
         styles.append(body)
     return template, styles
 
@@ -1172,6 +2133,7 @@ def _extract_html(text, root, rel):
 
 def render_block(block, ctx, root, vp_w, platform):
     """渲染 source_html 块：返回 HTML 片段；CSS 追加进 ctx.extra_css，来源部件记进 ctx.source_parts。"""
+    u = _ensure_ctx(ctx)
     if not isinstance(block, dict):
         _fail("source_html 块必须是对象")
     rel = block.get("file")
@@ -1187,12 +2149,13 @@ def render_block(block, ctx, root, vp_w, platform):
     ext = os.path.splitext(str(rel))[1].lower()
     part = block.get("part") or ("template" if ext in (".vue", ".wxml", ".jsx", ".tsx") else "body")
     ignore_style = bool(block.get("ignore_style"))
+    # [(css_text, base_rel_for_url)]
     css_list = []
     title = ""
     where = "%s:%d-%d" % (rel, a, b)
     if ext == ".vue":
-        template, styles = _extract_vue(text, where, ignore_style=ignore_style)
-        css_list = styles
+        template, styles = _extract_vue(text, where, ignore_style=ignore_style, warnings=ctx.style_warnings)
+        css_list = [(s, str(rel)) for s in styles]
     elif ext == ".wxml":
         template = text
         if not ignore_style:
@@ -1200,10 +2163,10 @@ def render_block(block, ctx, root, vp_w, platform):
             sib = stem + ".wxss"
             if (Path(root) / sib).is_file():
                 _p, wxss = _read_file(root, sib, "WXSS 样式")
-                css_list.append(wxss)
+                css_list.append((wxss, sib))
     elif ext in (".html", ".htm"):
         template, styles, title = _extract_html(text, root, rel)
-        css_list = styles
+        css_list = [(s, str(rel)) for s in styles]
         part = "body"
     elif ext in (".jsx", ".tsx"):
         template = None
@@ -1211,23 +2174,45 @@ def render_block(block, ctx, root, vp_w, platform):
         _fail("source_html 暂不支持这种源码：%s（支持 .vue/.wxml/.html/.htm/.jsx/.tsx）" % rel)
 
     for css_rel in block.get("css_from") or []:
-        if ignore_style:
-            break
+        css_rel = str(css_rel)
+        # ignore_style 只忽略页面自带样式，显式指定的 css_from 仍然加载
+        p_css = Path(css_rel) if os.path.isabs(css_rel) else (Path(root) / css_rel)
+        if p_css.is_file() and p_css.stat().st_size > 1_500_000:
+            u.style_warnings.append("css_from 文件超过 1.5MB 已跳过：%s" % css_rel)
+            continue
         _p, css_txt = _read_file(root, css_rel, "CSS")
-        css_list.append(css_txt)
+        css_list.append((css_txt, css_rel))
 
     renderer = Renderer(ctx, root, vp_w, platform, where=where, base_rel=str(rel))
+    if ext == ".vue":
+        script_full = _extract_vue_script(full)
+        renderer.comp_map = _build_vue_comp_map(full, str(rel), root)
+        # 若父页面 scope 有 props 之外的对象，也能通过 data 预计算传入子组件
     if ext in (".jsx", ".tsx"):
-        el = extract_jsx_source(text)
+        renderer.jsx_funcs = _extract_jsx_local_funcs(full)
+        el = _extract_page_jsx(text, full, a, b, renderer.jsx_funcs)
         frag = renderer.render_el(el, data)
     else:
         nodes = parse_html_fragment(template)
         frag = renderer.render_nodes(nodes, data)
 
-    if css_list and not ignore_style:
-        css = "\n".join(c for c in (sanitize_css(x, vp_w, platform) for x in css_list) if c)
-        if css:
-            ctx.extra_css.append(css)
+    # 页面 CSS 放在内置 UI 组件样式之前：页面自定义规则可覆盖默认外观
+    if css_list and (not ignore_style or block.get("css_from")):
+        page_css = []
+        for txt, base_rel in css_list:
+            css = sanitize_css(txt, vp_w, platform, url_resolver=renderer._css_url_resolver(base_rel))
+            if css:
+                page_css.append(css)
+        if page_css:
+            ctx.extra_css.extend(page_css)
+    if getattr(ctx, "_uik_css_injected", False):
+        # UI_KIT_CSS 原本在渲染中途被 append 到 extra_css 末尾；这里将其挪到页面 CSS 之前，让页面样式优先生效
+        import page_ui_kit
+        try:
+            ctx.extra_css.remove(page_ui_kit.UI_KIT_CSS)
+        except ValueError:
+            pass
+        ctx.extra_css.insert(0, page_ui_kit.UI_KIT_CSS)
     ctx.source_parts.append({"file": str(rel), "lines": "%d-%d" % (a, b), "part": part,
                              "kind": ext.lstrip("."), "title": title,
                              "css": bool(css_list) and not ignore_style})

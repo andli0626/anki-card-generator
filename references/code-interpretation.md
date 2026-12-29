@@ -244,7 +244,7 @@ atoms 写法：
 | 运行实拍 | 页面能在本机真实启动 | `page_live` | `页面实拍：` | `page_shots.py` |
 | 静态复刻（静态网页模拟） | 缺私服依赖 / 后端 / 设备宿主，跑不起来 | `page_mock` | `页面复刻（静态）：` | `page_replica.py`（`blocks` 或 `source_html`） |
 
-**必含口径**：解读前端代码工程时页面图是必含项，不是可选配图；`code_scan.py` 会给出 `frontend_pages.has_pages/candidate_count/by_platform`（纯 `.html/.htm` 业务页也算候选），`code-map.json` 里的 `page_candidates` 非空就视为有前端页面。此时缺 `plan/pages.json` 报 `page_plan_missing`，清单 `selected` 为空（即使写了 `reason`）报 `page_plan_empty_despite_frontend`，`delivery.py prepare/publish` 同样拒绝；只有 `code-map` 无候选（或旧专题/用户明确确认无页面后加 `--allow-missing-page-shots`）才允许空清单。
+**尽量包含口径（解读的代码涉及前端页面即适用，不限纯前端工程）**：笔记应尽量包含前端页面截图，无真机截图就用静态网页代码模拟界面、尽量与真机效果一致并截图保存到笔记中；`code_scan.py` 会给出 `frontend_pages.has_pages/candidate_count/by_platform`（纯 `.html/.htm` 业务页也算候选），`code-map.json` 里的 `page_candidates` 非空就视为有前端页面。此时缺 `plan/pages.json` 报 `page_plan_missing`，清单 `selected` 为空（即使写了 `reason`）报 `page_plan_empty_despite_frontend`，`delivery.py prepare/publish` 同样拒绝；只有 `code-map` 无候选（或旧专题/用户明确确认无页面后加 `--allow-missing-page-shots`）才允许空清单。
 
 结构图/流程图继续用于架构、调用链、时序，**不替代页面外观**。
 
@@ -292,7 +292,7 @@ spec 是一个 JSON，`shots[]` 每项 = 一页截图：
 
 **必出的一类卡：UI 声明 vs 代码执行**。原型里的「P2 不可签署」「四项校验全过才可执行」常常只是文案/静态勾选，代码里没有对应拦截。每条缺口一张卡，正面问「界面说 X，代码真的拦吗？」，背面写：UI 怎么声称 / 代码实际判据（`file:line`）/ 后果。这类卡是解读质量的试金石，比再补两个页面有用。
 
-规模与配图：页面 12–18 张（核心链路 + 有状态差异的页），单卡不超 2 图；配图口径：每次专题至少 1 条笔记带 专题总结图（`card_illustration.py topic` 默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题（缺省/auto 本机可用优先本机 ai_local））；其余按需且禁止单卡 AI，不是每张卡都有图。关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制。
+规模与配图：页面截图尽量覆盖核心页面（常见 12–20 张：核心链路 + 多端代表页 + 有状态差异的页），单卡不超 2 图；配图口径：每次专题至少 1 条笔记带 专题总结图（`card_illustration.py topic` 默认本机离线模型可用就直出 ai_local、不可用降级本地非 AI；显式 `--ai-backend online` 才走公网 AI 生成 1 张/专题（缺省/auto 本机可用优先本机 ai_local））；其余按需且禁止单卡 AI，不是每张卡都有图。关键页面/流程优先用页面截图或结构图，确需补图的卡用 `card_illustration.py diagram --point-id`（archify）或 `render --point-id --provider drawio`（兜底 Pillow）本地绘制。
 
 **跑不起来的工程：不走实拍，改走静态复刻（page_mock），别硬拍也别退回结构图**。先判定「能不能起服务」，别把时间花在 `npm install` 上：
 
@@ -314,7 +314,7 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
   --out gen/figs/pages --attach gen/cards.json --image-prefix figs/pages/
 ```
 
-`plan` 每端预选得分最高的一页（`selected=true`），其余标 `selected=false` 写原因；人工挑核心业务链页面后改 `selected`。选页口径：**每端至少一页，主链路有状态差异的页补一张状态图**（如同一 H5 页「有数据 / 空态」各一张），不追求逐页覆盖。每页在清单里填：`platform`（web/h5/miniprogram/android/ios）、`viewport`、`sources`（源码文件 + 行号区间）、画面写法（声明式 `blocks`，或下文 `source_html` 源码直出，可混用）、`sample_texts`（示例数据）、`caption`、`cards`（挂卡卡号）。
+`plan` 默认按「每端最佳页保底 + 跨端/跨模块轮询补足」预选最多 20 页（`--max-select` 可调；显式 `--per-platform N` 恢复每端固定 N 页），其余标 `selected=false` 写非空原因；人工核对核心业务链页面后可继续把关键页改 `selected=true`。选页口径：**每端至少一页，尽量覆盖主要功能页面；主链路有状态差异的页补一张状态图**（如同一 H5 页「有数据 / 空态」各一张，弹窗/抽屉可用 `:visible` 开关变量置 true 拍打开态）。`code_audit.py` 对前端候选 ≥10 页但选中 <5 页记 `page_coverage_low` 告警。每页在清单里填：`platform`（web/h5/miniprogram/android/ios）、`viewport`、`sources`（源码文件 + 行号区间）、画面写法（声明式 `blocks`，或下文 `source_html` 源码直出，可混用）、`sample_texts`（示例数据）、`caption`、`cards`（挂卡卡号）。
 
 **静态网页模拟的两种写法：`blocks` 声明式 vs `source_html` 源码直出**。页面结构复杂、手写 `blocks` 容易失真时，优先用 `source_html`：不跑 npm、不手写 HTML，直接拿现有前端源码静态展开成自包含 HTML。
 
@@ -330,15 +330,15 @@ python3 "$SKILL_DIR/scripts/page_replica.py" render --plan plan/pages.json \
 
 | 源码类型 | `file` 指向 | 自动读取 | 静态展开 / 净化 |
 |---|---|---|---|
-| Vue | `.vue` | `<template>` + `<style>`（`scoped` 直接内联） | `v-for`/`v-if`/`v-else`/`v-show`/`v-model`/`{{ }}`；去掉 `@click`、`v-on:`、`v-html` |
+| Vue | `.vue` | `<template>` + `<style>`（`scoped` 直接内联） | `v-for`/`v-if`/`v-else`/`v-show`/`v-model`/`{{ }}`；Element/Vant/AntD/uView 常见 UI 组件渲染成真实外观；同目录 import 的本地子组件递归展开（props/默认值/本地 data/具名与默认插槽，子组件并入 `sources`）；去掉 `@click`、`v-on:`、`v-html` |
 | 小程序 | `.wxml` | 自动带同名 `.wxss`（`rpx` 按视口宽换算 px） | `wx:for`/`wx:if`/`wx:else`/`wx:elif`/`{{ }}`；去掉 `bind*`/`catch*` |
 | 静态 HTML | `.html` / `.htm` | `<body>` + 内联 `<style>` + 同目录 `<link rel=stylesheet>` | 去掉 `<script>`、`on*` 事件、外链/远程资源（本地图走占位块，不留 `src`） |
-| React | `.jsx` / `.tsx` | `return (` 的 JSX 片段 | `{rows.map(...)}`、`{cond && <JSX/>}`、`{cond ? <A/> : <B/>}`、`{expr}`、`className={...}`；去掉 `onClick` 等 |
+| React | `.jsx` / `.tsx` | `return (` 的 JSX 片段 | `{rows.map(...)}`、`{cond && <JSX/>}`、`{cond ? <A/> : <B/>}`、`{expr}`、`className={...}`；同文件内大写函数组件（如 `<FilterBar items={...}/>`）自动展开；去掉 `onClick` 等 |
 
 - `data` 提供模板里用到的变量（含循环项字段）；`data` 里的字符串值与 `sample_texts` 必须能在 `sources` 行区间里找到，否则渲染直接报错停止（不产图、不写回卡）。
 - 只做静态求值，不执行任意 JS：不支持函数调用/复杂方法（如 `rows.filter(x => ...)`）会报错并提示「改用 data 预计算或 blocks」。
-- Vue `<style lang="scss">`/Less 不内联编译：写 `"ignore_style": true` 只用骨架，或用 `"css_from": ["dist/app.css"]` 指定编译产物；样式统一清洗（去 `@import`/`@font-face`/非 data 的 `url()`，`html/body/#app/.app/page` 规则改写到 `.src-page` 容器内，`rpx` 按视口宽换算）。
-- 报告 `_report.json` 的 `shots[]` 会写 `render_mode: "source_html" | "blocks"`、`source_parts: [{file, lines, part, kind, title, css}]`、`sample_texts_used`；图注、图顶标识条、`image_origin=page_mock` 与 `blocks` 路径完全一致，静态模拟永不冒充实拍。
+- **样式保真（SCSS/Less + 本地背景图 + 作用域隔离）**：`<style lang="scss">`/Less 直接用内置子集编译器展开（变量、`$var`/Less `@var` 注意 Less 的 `@media`/`@import` 边界、`@mixin`/`@include`、嵌套、`&`/`&:hover`/`&-title` 拼接、`#{$var}` 插值、`@media` 递归），一般无需 `ignore_style`；确实要用编译产物或框架全量 CSS 时用 `"css_from": ["dist/app.css"]`（显式指定时不受 `ignore_style` 影响）。所有规则统一加 `.src-page` 前缀隔离（含 `@media` 内部；`@keyframes` 内部与 `@font-face` 特殊处理，外部 `@font-face` 剔除），不会污染卡片外层 `.card`；CSS `url()` 指向本地图片/背景图（相对 CSS 文件自身目录解析）内联成 `data:` URI，远程 `url()` 与 `@import` 仍清除；无法编译的片段跳过并记 `style_warnings`。
+- 报告 `_report.json` 的 `shots[]` 会写 `render_mode: "source_html" | "blocks"`、`source_parts: [{file, lines, part, kind, title, css}]`、`sample_texts_used`；图注、图顶标识条、`image_origin=page_mock` 与 `blocks` 路径完全一致，静态模拟永不冒充实拍。另含 `fidelity` 字段（UI 组件渲染数、子组件展开数、未解析组件 `unresolved_components`、样式告警 `style_warnings`、内联背景图数）——渲染后先看 `unresolved_components` 与 `_contact-sheet.jpg`，有未展开大块组件时用 `data` 预计算或 `blocks` 补齐重渲，让画面尽量贴近真机。
 - 纯 HTML 多页站点（jQuery/layui/原生）：`page_replica.py plan` 也会把业务 `.html` 列为候选（排除挂载壳 `public/index.html`、打包产物、`docs/` 文档站与第三方目录），可直接 `source_html` 指向该文件并由它引同目录 CSS。
 
 静态复刻的硬约束（违反即硬错误，不产图、不写回卡片）：

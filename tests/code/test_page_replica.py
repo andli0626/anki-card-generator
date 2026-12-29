@@ -699,7 +699,7 @@ class TestPageScan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code = five_platform_project(tmp)
             out = Path(tmp) / "topic/plan/pages.json"
-            rc, so, se = run_main(["plan", "--root", str(code), "--out", str(out)])
+            rc, so, se = run_main(["plan", "--root", str(code), "--out", str(out), "--per-platform", "1"])
             self.assertEqual(rc, 0, se)
             plan = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(plan["schema"], page_replica.SCHEMA)
@@ -908,17 +908,19 @@ class TestSourceHtmlUnit(unittest.TestCase):
                 self._render(tmp, "src/page2.vue", {"data": {}})
             self.assertIn("data", str(cm2.exception))
 
-    def test_scss_style_requires_ignore_style_or_css_from(self):
+    def test_scss_style_compiles_and_ignore_style_skips(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(Path(tmp) / "src/page.vue",
                   '<template><div><p>企业服务</p></div></template>'
-                  '<style lang="scss">.a { .b { color: red; } }</style>')
-            with self.assertRaises(page_source_html.SourceHtmlError) as cm:
-                self._render(tmp, "src/page.vue", {})
-            self.assertIn("ignore_style", str(cm.exception))
-            html, ctx = self._render(tmp, "src/page.vue", {"ignore_style": True})
+                  '<style lang="scss">$c: #333; .a { .b { color: $c; } }</style>')
+            html, ctx = self._render(tmp, "src/page.vue", {})
             self.assertIn("企业服务", html)
-            self.assertEqual(ctx.extra_css, [])
+            joined = "\n".join(ctx.extra_css)
+            self.assertIn(".src-page .a .b", joined)
+            self.assertIn("#333", joined)
+            html2, ctx2 = self._render(tmp, "src/page.vue", {"ignore_style": True})
+            self.assertIn("企业服务", html2)
+            self.assertEqual(ctx2.extra_css, [])
 
 
 class TestSourceHtmlEvidence(unittest.TestCase):

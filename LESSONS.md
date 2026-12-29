@@ -267,3 +267,17 @@
 - 根因：分类规则只散落在各轨道文档（如代码解读写「业务承接默认 06」），主流程与写卡规则未明确要求先定分类；`plan_cards.build_card` 缺分类时静默兜底「未分类」。
 - 规则：用户已明确分类直接采用；未说明时必须二选一——按内容自定并在开工前告知用户（可改），或先问用户输入所属分类。专题目录、牌组归属、卡面 `category` 三处口径一致，不得留空或写「未分类」。
 - 已固化为检查：`tests/cards/test_classification_rule.py`（SKILL/references 规则存在、writing-rules 与 brief 含分类提醒、build_card 不再兜底「未分类」、check_cards 拦截空分类 `no_category` 与占位 `uncategorized_category`）。
+
+## 2026-12-29 · 静态网页模拟中布尔属性、绑定属性与 JSX 入口的三个失真陷阱
+
+- 现象：源码直出 Vue/JSX 页面时，`<van-nav-bar left-arrow>` 不画左箭头、`<van-cell is-link>` 不画右箭头；`:title="title"` 传给子组件后渲染成字面量 `title`；多组件 `.jsx` 文件渲染的是第一个子组件的内容而不是默认导出页面。
+- 根因：① `page_ui_kit.flag` 把无值 HTML 布尔属性（值为 `""`）当成假值；② `parse_html_fragment` 属性值统一是 `str` 而非 `ExprNode`，`_attr_val` 只对 `ExprNode` 调 `eval_expr`；③ `extract_jsx_source` 取文件里第一个 `return (`，在多组件文件里抓到首个子组件的 JSX。
+- 规则：布尔属性裸写（值 `""`/`None`）一律视为 true，仅显式 `false`/`0`/`v-bind:false` 为假；`:`/`v-bind`/`v-model` 属性值无论 `ExprNode` 还是 `str` 都按表达式求值；JSX 页面入口优先定位 `export default` 对应组件的函数 JSX，找不到再回退首个 `return (`。HTML 模板无值布尔属性判断不能复用「非空字符串」真值逻辑。
+- 已固化为检查：`tests/code/test_source_html_fidelity_v2.py`（`test_vant_and_antd_components`、`test_nested_child_expansion_and_sources_merge`、`test_jsx_same_file_function_component_expands`、`test_dialog_open_state_via_data`）。
+
+## 2026-12-29 · 子组件循环引用与无样式背景图要在证据链内闭环
+
+- 现象：子组件互相 import 时若直接递归展开会栈溢出；CSS 背景图 `url()` 被一刀切清空后，带背景图的横幅/卡片完全变样；页面通用类名 `.card` 裸写会污染卡片外层结构。
+- 根因：子组件展开缺少路径栈去重与深度/实例上限；`_url_sub` 只放行 `data:`；`sanitize_css` 只对部分选择器加 `.src-page`。
+- 规则：子组件展开维护 `_child_stack`（循环即截断并记 `unresolved_components`）、深度 ≤4、实例 ≤200，子组件文件并入 `sources` 后再跑 `verify_texts`；CSS `url()` 优先按 CSS 文件自身目录解析本地文件内联成 `data:`（远程 URL 仍清除）；所有普通选择器（含 `@media` 内部）统一加 `.src-page` 前缀，`@keyframes` 内部与 `@font-face` 例外处理。
+- 已固化为检查：`tests/code/test_source_html_fidelity_v2.py`（`test_circular_child_reference_truncated`、`test_local_background_url_inlined_offline_safe`、`test_sanitize_css_scope_isolation_and_fontface`、`test_style_scope_does_not_leak_to_card`）。
