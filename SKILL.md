@@ -31,9 +31,17 @@ agent_created: true
 
 **代码工程解读最短链路（三命令）**：`code_scan.py --root <repo> --out "$OUT/gen"`（默认带工程画像：类型/子应用边界/路由/开关/凭据位置/语法候选）→ `code_pack.py --root <repo> --out "$OUT/plan/context-pack" --theme <主题>`（脱敏 Context Pack）→ `code_audit.py --out "$OUT" --code-root <repo> [--strict]`（七维覆盖 + 反幻觉 + 分类型验收；`delivery.py prepare/publish --code-root` 也会自动调用，可 `--no-code-audit` 关闭）。解读前先读 [质量清单](references/code-reading-checklist.md)，七维产出、语法卡与提示词分别见 [语法卡](references/code-syntax-cards.md) 与 [提示词库](references/code-prompts.md)。
 
+## 0. 先定笔记分类（用户没说明时必须二选一）
+
+- **用户明确说了分类**（如「归到 05-全栈与后端」「分类写 XX」）→ 直接采用，不改写。
+- **用户未说明分类** → 禁止静默套用历史/默认分类，也禁止留空或写「未分类」；必须二选一：
+  1. **自己定**：对照 [仓库模式](references/repo-mode.md) 的 `10-牌组` 八个一级分类与卡面知识分类口径，按内容选最贴切的一类；开工前先向用户一句话说明「本次分类：<分类>（按内容自定，可改）」；
+  2. **让用户定**：内容跨类、拿不准或有多个同等候选时，先给 2–3 个候选问用户笔记所属分类，得到答复再开工。
+- 分类确定后三处口径保持一致：① 专题落点 `10-牌组/<分类>/<牌组>/`；② `--deck` 牌组归属；③ 卡面 `category`（`--category` 或每条 atom 的 `category`）。任何一处不得留空或写「未分类」。
+
 ## 1. 核对环境并规划
 
-离线工作只检查依赖，缺依赖说明影响，不擅自安装。新专题用 `id_alloc.py`（只读）核对可用父 `deck_id`（模型 ID 全库共用 `1800000000200` / `1800000000202`）；已有专题沿用台账原 ID 与牌组全名。
+离线工作只检查依赖，缺依赖说明影响，不擅自安装。新专题的 `$OUT` 落点与 `$DECK` 归属先按第 0 步已确认的分类确定；新专题用 `id_alloc.py`（只读）核对可用父 `deck_id`（模型 ID 全库共用 `1800000000200` / `1800000000202`）；已有专题沿用台账原 ID 与牌组全名。
 
 ```bash
 python3 scripts/ensure_genanki.py --check
@@ -52,6 +60,7 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 只读一次 `plan/writing-rules.md` 和各有效批次 `plan/part-XX.md`（不再默认整读 `note-methods.md`；只有需要七类问法/康奈尔映射等扩展写法时才按标题查其小节）。先在 `plan/points.json` 记预期考点（`point_id`/`chunk_id`/`goal`，跳过项写 `skip_reason`），再写 `plan/atoms/part-XX.json`（`{"atoms":[...]}`），补交或改写复用原 `point_id`。
 
 - 问答一卡一问、背面 2–4 条判据，数字/单位/命令回查原文；填空只挖 1 个 `{{c1::答案}}` 不重复抄原文；判断/选择给结论与错因；代码卡带真实片段、`code_ref` 与 `code_notes`。多来源加 `chunks` 数组并保留主 `chunk_id`。
+- 分类口径：每条 atom 的 `category` 必须填（知识分类，如「构建」「状态管理」），与本专题在第 0 步已确认的分类一致；用户已指定按用户，未指定按已告知的自定分类或用户答复填写，不得留空或写「未分类」。
 - **专题总结图（每次新专题必做，`prepare` 前完成；默认排字合成 `poster`：由 HTML/CSS/SVG + 无头 Chrome 精确排字，0 积分、约 1 秒；本机没 Chrome 才降级本机离线模型 `ai_local`，再不可用降级 draw.io/Pillow 自绘）**：必须 1 条笔记带 `image_scope=topic` + `image_origin=poster`（排字合成，默认）/ `ai_local`（无 Chrome 时本机离线模型）/ `self`（都不可用时本地绘制）/ `ai`（公网 AI 专题总结图，每专题最多 1 张）+ 图注「专题图：」开头（`self` 自绘还须含「（自绘）」；`poster`/`ai`/`ai_local` 不能含「自绘」），挂在已有笔记上，不新建总览卡（缺图 `prepare` 报 `topic_illustration_required`）。**硬门禁：本机离线模型 probe 可用时，专题总结图可为 `poster` 或 `ai_local`；若仍是 `self`/`ai`，`check_cards.py`/`prepare` 直接报 `topic_illustration_local_required` 阻断，必须用下面的 `card_illustration.py topic ... --force` 重画。禁止自写 HTML/Pillow 脚本把 `self` 塞进 atoms 绕过本命令。** 仅用户明确要求非 AI 绘制时才可加 `--allow-local-ai-fallback`（或 `illustration.ai_policy=off`）：
   1. `python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json [--outline <json>] [--theme light|dark] [--bg css|ai] [--style cankao|cankao:dark]` 一条命令直接出图并写回。默认 `auto`：**本机有 Chrome → 排字合成 `poster`**（聚合成总览：标题 + 3–6 个板块 + 每块 1–2 个短关键词 → 套 `cankao` 参考风格模板 `ga-chengdu`：1200×900、水彩绿叶/飞鸟/城市天际线+马卡龙圆图标卡片，HTML/CSS/SVG 排字 + 无头 Chrome 2x 截图，超长自动缩字并检测溢出，实测约 1 秒；写回 `image_origin=poster`、图注「专题图：…——一图看懂本专题的板块与核心概念」，`manifest.json` 记 `provider=topic-poster`/`template=ga-chengdu`/`style`/`theme`/`background`/`render_s`/`source`，`topic-spec.json` 记 `poster` 块）；`--theme dark`（或 `--style cankao:dark`）出深色霓虹版；`--bg ai` 先让本机模型只画一张**无文字底图**再叠字（`ai_policy=off` 自动回退纯 CSS 并写 warnings，失败也回退）。**本机无 Chrome** 才降级：本机离线模型可用 → `ai_local`（原纯模型 auto 路线）；也不可用 → draw.io 纸感总览图（失败降级 Pillow，写回 `self`）。输出 `status=rendered` 即完成；已有旧 `self` 自绘专题图在可出 `poster` 或本机模型可用时默认自动升级（`upgrade_from=self`）；已有 `poster`/`ai`/`ai_local` 专题图默认 `status=keep`（换卡或 `--force` 才重画）。页面截图仍必须用 `page_replica.py`/`page_shots.py`，不得用专题图替代页面外观证据。
   2. 想手工定板块：写 `{"title":"…","sections":[{"label":"…","items":["…"]}]}` 加 `--outline` 重跑（排字合成与纯模型都生效）；图内文字只用概念/分类词，撞上背面答案片段（≥4 字）会被自动过滤，残留会以 `illustration_spoiler_risk` 拒绝。显式 `--provider poster` 严格要求本机 Chrome（不可用 stderr JSON `poster_unavailable` 退出 1）；显式 `--provider drawio|pillow` 强制本地非 AI；`ANKI_TOPIC_POSTER_DISABLE=1` 临时关闭排字合成（测试/回退旧路线用）。

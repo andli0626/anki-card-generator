@@ -260,3 +260,10 @@
 - 根因：旧流程页面维度只要求 `plan/pages.json` + 截图（`page_mock`/`page_live`），没有把模板组件树、事件→handler 副作用、生命周期、路由/接口与契约缺口落成可核验的结构化分析，也没有对应卡字段与门禁；模型写卡缺少带 `file:line` 的静态证据源，且容易把源码行号数字抄进正文触发 `ungrounded_number`。
 - 规则：前端页面解读在截图之外必须补「六视图」静态解剖：`scripts/page_analysis.py scan` 只读解析 WXML+JS / Vue SFC / JSX / HTML，产出 `plan/page-analysis.json`（schema `page-analysis/v1`，每页组件树、data、事件→handler→副作用、call_chain、生命周期、routes/api_calls、unresolved、带 sha256 的 evidence），`report` 生成 `解读笔记/页面解剖总览.md`；`plan/pages.json` 每页标 `analysis_depth`（默认 overview，重点页 deep + `analysis_required_aspects`）；解剖卡 atom 填 `page` / `page_aspect`（appearance/component/data/interaction/lifecycle/gap/contract）/ `page_analysis_ref`；正文不放源码行号数字，精确出处放 `refs`。门禁阶段 1 默认 warning（`page_analysis_missing/stale/uncovered/page_aspect_invalid`），`--require-page-analysis` 升硬错误，`--allow-missing-page-analysis` 兼容降级；解析不了的 handler 写 `unresolved`，卡面明确写未定位不编造。
 - 已固化为检查：`tests/code/test_page_analysis.py`（10 项：WXML/Vue 扫描、报告、missing/stale、严格/兼容门禁、overview 覆盖、build_card 透传）；批次 206 试点 6 个 deep 页（33 页回填外观 aspect + 24 张解剖卡，共 268 卡，`--require-page-analysis` 通过并导入同步）。
+
+## 2026-12-29 · 分类未说明时不得静默默认或留空
+
+- 现象：用户未明确说明笔记分类时，旧规则没有统一口径，可能默认套用历史分类或产出「未分类」占位卡。
+- 根因：分类规则只散落在各轨道文档（如代码解读写「业务承接默认 06」），主流程与写卡规则未明确要求先定分类；`plan_cards.build_card` 缺分类时静默兜底「未分类」。
+- 规则：用户已明确分类直接采用；未说明时必须二选一——按内容自定并在开工前告知用户（可改），或先问用户输入所属分类。专题目录、牌组归属、卡面 `category` 三处口径一致，不得留空或写「未分类」。
+- 已固化为检查：`tests/cards/test_classification_rule.py`（SKILL/references 规则存在、writing-rules 与 brief 含分类提醒、build_card 不再兜底「未分类」、check_cards 拦截空分类 `no_category` 与占位 `uncategorized_category`）。

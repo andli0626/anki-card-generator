@@ -1103,8 +1103,11 @@ def check(argv=None, media_base=None):
         types[typ] = types.get(typ, 0) + 1
         if typ not in TYPES:
             bad("type_invalid", kid, "type=%s 不在允许集合" % typ)
-        if not c.get("category"):
+        cat_val = str(c.get("category") or "").strip()
+        if not cat_val:
             bad("no_category", kid, "缺 category（分类）")
+        elif cat_val.startswith("未分类"):
+            bad("uncategorized_category", kid, "category 仍是占位值「%s」，须填真实分类" % cat_val)
         if not c.get("source"):
             bad("no_source", kid, "缺 source（来源）")
         if not re.search(r"\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}", str(c.get("source")) + str(c.get("generated_at"))):

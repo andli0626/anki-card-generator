@@ -5,7 +5,7 @@
 split:
   python3 plan_cards.py split --chunks OUT/ingest/chunks.json --out OUT/plan \
     --topic "F10 技术架构" --per-1k 3-6 --max-cards 60 --budget-chars 4000 \
-    --type-mix "qa:65,cloze:25,judge:5,mcq:5"
+    --type-mix "qa:80,cloze:12,judge:4,mcq:4"
   → OUT/plan/part-01.md（方法论 + 原文 + 候选锚点 + 输出 schema）
   → OUT/plan/part-01.json（待填模板）
 
@@ -34,6 +34,8 @@ from datetime import datetime
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断", "mcq": "选择", "code": "代码", "img": "看图"}
+# 默认题型配比：问答为主（80%），其余题型合计 20%（填空 12 / 判断 4 / 选择 4）
+DEFAULT_TYPE_MIX = "qa:80,cloze:12,judge:4,mcq:4"
 
 ANCHORS = [
     ("定义", re.compile(r"(是指|定义为|称为|叫做|即为|指的是)")),
@@ -103,6 +105,7 @@ SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
   - `judge`：陈述须有原文依据，`back` 写 `答案：正确/错误` + 错在哪条 + 正确表述。
   - `mcq`：`front` 题干下分行写 A–D 四项，`back` 写 `答案：X` + 各干扰项错因；凑不出 3 个真实干扰项就改 `qa`。
 - 代码卡：真实片段、`code_ref`（`file:start-end`）与简短 `code_notes`（2–5 条解释为什么），核实过才填 `code_result`；保留 5–15 行关键代码、单行 ≤72 字符。
+- 分类：每条 atom 的 `category` 必填（知识分类，如「部署流水线」「构建环境」）；用户已指定分类就按用户口径写，未指定按 SKILL.md「先定笔记分类」已确认的自定分类或用户答复写；不得留空、不得写「未分类」。
 {profile_rules}
 ## 原子 JSON（写回各批指定的 `atoms/part-XX.json`）
 - 外层 `{{"atoms":[...]}}`；每条必填 `point_id`（稳定短横线 ID，改写题干时保留）、`chunk_id`（只能用本批列出的 ID；综合多节时另加 `chunks` 数组）、`category`、`type`。
@@ -168,7 +171,9 @@ def build_brief_md(chunks, data, args, total_chars, est, index, media_total):
             lines.append("- 重复：`%s` = `%s`" % (d.get("file"), d.get("same_as")))
         lines.append("")
 
-    lines += ["## 章节与子牌组建议",
+    lines += ["## 分类规则",
+              "- 用户明确给出的分类优先；未说明时按 SKILL.md「先定笔记分类」自定并告知用户，或先询问用户，不得留空或写「未分类」。", "",
+              "## 章节与子牌组建议",
               "- 建议按章拆子牌组：**%s**（一级章节 %d 个，实质章节 %d 个）" % (
                   "是" if chap["recommend_subdeck"] else "否",
                   chap["chapter_count"], chap["substantive_count"])]
@@ -242,7 +247,7 @@ def parse_mix(mix):
                 except ValueError:
                     pass
     if not out:
-        out = {"qa": 65, "cloze": 25, "judge": 5, "mcq": 5}
+        out = parse_mix(DEFAULT_TYPE_MIX)
     return out
 
 
@@ -688,7 +693,7 @@ def build_card(a, chunk, gen_at, deck_default_cat, doc_titles=(), files_meta=Non
     typ = a.get("type") or "qa"
     if typ not in TYPES:
         typ = "qa"
-    cat = a.get("category") or deck_default_cat or "未分类"
+    cat = (a.get("category") or deck_default_cat or "").strip()
     heads = chunk.get("heading") or []
     # 文档级标题（只有一个层级的那种 H1）不进出处：单篇长文档的第一级就是文章标题，
     # 带上它信息条会被撑爆，而且对「回查原文哪一节」没有增量信息
@@ -1074,7 +1079,7 @@ def main(argv=None):
     sp.add_argument("--budget-chars", dest="budget_chars", type=int, default=4000)
     sp.add_argument("--by-page", dest="by_page", action="store_true",
                     help="按原文件（网页/章节）分 part，一页一批；多页合抓时优先用")
-    sp.add_argument("--type-mix", dest="type_mix", default="qa:65,cloze:25,judge:5,mcq:5")
+    sp.add_argument("--type-mix", dest="type_mix", default=DEFAULT_TYPE_MIX)
     sp.add_argument("--profile", choices=("tech", "book", "article"), default="tech",
                     help="writing-rules.md 的场景补充规则；默认 tech")
     sp.add_argument("--inline-rules", dest="inline_rules", action="store_true",
@@ -1102,7 +1107,7 @@ def main(argv=None):
     mg.add_argument("--category", default="")
     mg.add_argument("--style", default=None,
                     help="显示样式：classic/paper/cornell/code/dark；不传取本机全局 config.json（默认 paper）")
-    mg.add_argument("--type-mix", dest="type_mix", default="qa:65,cloze:25,judge:5,mcq:5")
+    mg.add_argument("--type-mix", dest="type_mix", default=DEFAULT_TYPE_MIX)
     mg.add_argument("--notes", choices=["both", "cornell", "obsidian", "none"], default="both")
     mg.add_argument("--vault", default=None)
     mg.add_argument("--stamp-time", dest="stamp_time", action="store_true", default=True)
