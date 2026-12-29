@@ -5,7 +5,7 @@
 <!-- STYLE-SYNC:END -->
 
 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
-问答为主，混填空/判断/选择；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带专题总结图（默认排字合成 `poster`：本机有 Chrome 时由 HTML/CSS/SVG + 无头 Chrome 精确排字、套 `cankao` 风格 `ga-chengdu` 模板、0 积分约 1 秒、文字不乱码，支持 `--theme dark` 与 `--bg ai` 无文字底图；无 Chrome 才降级本机离线模型 `ai_local` → draw.io/Pillow 自绘；纯模型 AI 路线保留为显式 `--provider ai`——默认 `--ai-backend auto` 本机 ComfyUI · Qwen-Image-2.1 Turbo 可用就直出 `ai_local`、默认 `--style auto` 按内容匹配 `cankao` 多版式（无匹配自动设计专属风格）、0 公网积分，不可用或显式 `--ai-backend online` 才退回公网三步、每专题配额 1 张；单卡 `render --provider ai-local` 已限字防乱码，公网 AI 禁止单卡），其余按需配图**（原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
+问答为主，混填空/判断/选择（默认题型配比 **问答 80% / 填空 12% / 判断 4% / 选择 4%**，统一由 `plan_cards.DEFAULT_TYPE_MIX` 控制，`--type-mix` 可覆盖；代码卡/看图卡不参与四类配比）；**笔记分类必须显式确定**——用户说明了直接采用，未说明时须按内容自定并在开工前告知（可改）或先询问，禁止静默默认、留空或写「未分类」，`check_cards` 以 `no_category` / `uncategorized_category` 把关；每张卡带分类、生成时间与来源；**每次新专题至少 1 条笔记带专题总结图（默认排字合成 `poster`：本机有 Chrome 时由 HTML/CSS/SVG + 无头 Chrome 精确排字、套 `cankao` 风格 `ga-chengdu` 模板、0 积分约 1 秒、文字不乱码，支持 `--theme dark` 与 `--bg ai` 无文字底图；无 Chrome 才降级本机离线模型 `ai_local` → draw.io/Pillow 自绘；纯模型 AI 路线保留为显式 `--provider ai`——默认 `--ai-backend auto` 本机 ComfyUI · Qwen-Image-2.1 Turbo 可用就直出 `ai_local`、默认 `--style auto` 按内容匹配 `cankao` 多版式（无匹配自动设计专属风格）、0 公网积分，不可用或显式 `--ai-backend online` 才退回公网三步、每专题配额 1 张；单卡 `render --provider ai-local` 已限字防乱码，公网 AI 禁止单卡），其余按需配图**（原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案）与图片点击放大；技术类精读默认给**示例代码卡**（判据 + 5–9 行代码 + 行内注释 + `// 输出：`，手机端块内横滑）；
 工程/架构类笔记可用 `scripts/tree_diagram.py` 现画目录树、模块分层、包结构图；**代码工程的架构图/设计图/流程图/时序图/状态机/ER/类图**用 `scripts/code_figure.py` 统一入口（按需路由 drawio-skill（可编辑 `.drawio` + 校验）/ archify（泳道紧凑图）/ graphviz（`code_diagram.py` 六类，paper 配色，手机优先），`--tool auto` 按 spec 方言判定、失败即退出不降级）；**书籍解读的知识点结构图**可用 `scripts/concept_diagram.py` 现画流程/层级/对比/论证链/时间线（graphviz，paper 配色，手机优先）。
 
 五条轨道/场景：A 文档/网页拆点、**D 代码工程解读（业务承接/技术精讲/资产盘点 → 解读笔记 + 模块拆套）**、**E 技能工程解读（skills 仓库/技能平台 → 包清单/安装链/技能质量 → 分层与生命周期笔记）**、B 本机牌组续写、**C 微信读书解读（笔记导出/截图包/PDF/GUI 四入口 → 章节地图 → 解读稿 → 书中图与自绘图 → 自动出卡，仅 macOS 需要截图入口）**。
@@ -161,7 +161,22 @@ python3 scripts/id_alloc.py --root <牌组根> --subs 5     # 只读分配不冲
 ```
 
 按模块建议拆套/`父::模块` 子牌组（单模块预估 ≥10 卡或 ≥3000 行或 ≥12 接口；整套 45–80 张、>80 或多业务域拆多套），结论需用户确认；`check_cards` 校验代码文件真实存在、行号不越界、建议模块是否有卡覆盖。
-解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。`code-map.json` 的 `symbols/relations` 给类图候选，读码后按维度用 `code_figure.py`（drawio / archify / graphviz 按需路由，见 `references/code-diagrams.md` 第 2 节）画 2–3 张正式图：
+解读范围固定覆盖六段生命周期（目录 / 环境 / 开发调试 / 构建部署 / 测试验收 / 变更维护），每段 3–8 张卡，避免「只会读业务、装不起来也发不出去」。
+
+**v1.28.0 起：七维产出标准 + 三命令最短链路**。解读内容默认覆盖 **功能（前端页面截图必含）/ 架构（架构图）/ 代码（代码卡 + 代码截图 + 详细解读）/ 语法（编码基础）/ 库表 / 接口 / 逻辑** 七维，某一维不适用须写依据或在 `plan/content-coverage.json` 标 `not_applicable`；写卡前先读质量清单 `references/code-reading-checklist.md`，语法卡见 `references/code-syntax-cards.md`，提示词模板见 `references/code-prompts.md`。
+
+```bash
+# 1) 侦察 + 工程画像（类型/子应用边界/路由/开关/凭据位置/语法候选，凭据只出位置不出原值）
+python3 scripts/code_scan.py --root /path/to/repo --out <主题目录>/gen
+# 2) 脱敏 Context Pack（给 AI 的只带入参包）
+python3 scripts/code_pack.py --root /path/to/repo --out <主题目录>/plan/context-pack --theme "<主题>"
+# 3) 七维审计（覆盖/证据抽样/反幻觉/分类型验收/六维评分；delivery prepare/publish 带 --code-root 自动调用）
+python3 scripts/code_audit.py --out <主题目录> --code-root /path/to/repo [--strict]
+```
+
+**前端页面截图与静态解剖**：解读涉及前端页面（含全栈工程里的前端页面）时笔记尽量包含页面截图——有真机/运行条件优先 `page_shots.py` 实拍（`page_live`），跑不起来用 `page_replica.py` 静态网页代码模拟界面、尽量贴近真机效果并截图入卡（`page_mock`，v1.30.0 起 `page_ui_kit.py` 支持 Element/Vant/AntD/uView 组件真实外观、本地 Vue 子组件与同文件 JSX 函数组件展开、SCSS/Less 子集编译、`.src-page` 作用域隔离、本地背景图内联，报告带 `fidelity` 统计）；选页默认「每端最佳页保底 + 跨端/跨模块轮询」至多 20 页，候选 ≥10 页而选中 <5 页记 `page_coverage_low` 告警；`plan/pages.json` 缺失或 `selected` 为空会被 `page_plan_missing` / `page_plan_empty_despite_frontend` 拦下。截图之外还要做**页面静态解剖**（`page_analysis.py scan` → `plan/page-analysis.json` 与 `解读笔记/页面解剖总览.md`，提取组件树/数据/交互→副作用/生命周期/路由/契约缺口，带 `file:line` + `sha256` 证据）：页面卡写 `page` / `page_aspect` / `page_analysis_ref`，`check_cards`/`delivery` 校验 `page_analysis_missing/stale/uncovered/page_aspect_invalid`（默认告警，`--require-page-analysis` 升硬错误），详见 `references/page-analysis.md`。
+
+`code-map.json` 的 `symbols/relations` 给类图候选，读码后按维度用 `code_figure.py`（drawio / archify / graphviz 按需路由，见 `references/code-diagrams.md` 第 2 节）画 2–3 张正式图：
 
 ```bash
 python3 scripts/code_figure.py render --type architecture --spec figs/arch.design.json --out figs/架构.png   # 分层架构（drawio 设计图，groups=分层容器）
@@ -187,15 +202,24 @@ python3 scripts/code_diagram.py --spec figs/skill-arch.json --out figs/架构分
 
 技能超过 40 个时不要逐技能出卡：按「定位分层 / 资产结构 / 包与安装 / 生命周期 / 技能规范 / 治理与供应链」六维出 45–60 张，技能明细放附录。数量一律以本次 `skill-map.json` 为准，写卡前回读 `config/products.yaml`、`scripts/bin/eai-zwbg`、`skills/*/SKILL.md` 确认。
 
+## 近期版本（v1.26.0 → v1.30.1）
+
+- [v1.26.0 静态复刻失真修复与工程图健壮性](docs/技能实测记录-2026-12-28-宁企通多端架构图与工程图健壮性修复.md)：修复静态复刻丢属性/样式污染/fixed 越界等失真并支持页面重渲染、重出包媒体刷新、工程图超宽缩放与超时进程组清理。
+- [v1.27.0 前端页面静态解剖](docs/技能升级说明-2026-12-28-v1.27.0-前端页面静态解剖.md)：新增 `page_analysis.py`（组件/数据/交互/生命周期/缺口/契约六视图静态解析，`plan/page-analysis.json`），页面卡支持 `page`/`page_aspect`/`page_analysis_ref`，`check_cards`/`delivery` 接入解剖门禁（阶段 1 默认告警，`--require-page-analysis` 升硬错误）。
+- [v1.28.0 代码解读七维能力增强](docs/技能升级说明-2026-12-28-v1.28.0-代码解读方案七维能力增强.md)：七维产出标准 + D11 语法卡规范 + 提示词库/质量清单；新增 `code_profile.py`（工程画像）、`code_pack.py`（脱敏 Context Pack）、`code_audit.py`（七维覆盖/证据抽样/反幻觉/六维评分，`delivery --code-root` 自动接入）。
+- [v1.29.0 分类规则与默认题型配比](docs/技能升级说明-2026-12-29-v1.29.0-分类规则与默认题型配比.md)：未说明分类时须自定并告知或先询问，禁止静默默认/留空/「未分类」；默认题型配比调整为 问答 80% / 填空 12% / 判断 4% / 选择 4%（`plan_cards.DEFAULT_TYPE_MIX`）。
+- [v1.30.0 前端页面截图与静态模拟保真](docs/技能升级说明-2026-12-29-v1.30.0-前端页面截图与静态模拟保真.md)：默认选页改为每端保底 + 跨端/跨模块轮询至 20 页并新增 `page_coverage_low` 告警；`page_ui_kit.py` 提供 Element/Vant/AntD/uView 真实外观映射，`source_html` 支持本地 Vue 子组件与同文件 JSX 函数组件展开、SCSS/Less 子集编译与 `.src-page` 作用域隔离、本地 CSS 背景图内联，报告新增 `fidelity` 统计。
+- [v1.30.1 真实工程回归问题修复](docs/技能升级说明-2026-12-29-v1.30.1-回归问题修复.md)：`delivery.review()` 按 kid/整数下标/页面名映射 problem 并 fail-closed 阻断；`code_audit` code 维张数范围随总量缩放、`extract_refs` 兼容 `path`+`line_start/line_end`；修复 `.json` 被截成 `.js` 的 `code_source_missing` 误报；新增 `html_unescaped_lt` 告警。
+
 ## 目录
 
 - `SKILL.md`：工作流、排版口径、故障处置（含轨道 C/D/E 入口）
-- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察（code_scan.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/工程图统一入口（code_figure.py：drawio·archify·graphviz 路由）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，微信读书笔记解析（weread_notes.py）/封面认书（weread_cover.py）/章节地图（weread_map.py）/书籍整体介绍（weread_intro.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
+- `scripts/`：抓取、摄取、分批、合并、校验、出包、**出包体检（verify_apkg.py）**、预览、**导入 + 导入后内容级校验（anki_import.py）**，**代码侦察与工程画像（code_scan.py / code_profile.py）/脱敏输入包（code_pack.py）/七维审计（code_audit.py）/技能工程侦察（skill_scan.py）/解读骨架（interpret_init.py）/ID 分配（id_alloc.py）/工程图统一入口（code_figure.py：drawio·archify·graphviz 路由）/代码图六类（code_diagram.py）/工程结构图（tree_diagram.py）**，**前端页面静态解剖（page_analysis.py）/静态复刻与保真（page_replica.py / page_source_html.py / page_ui_kit.py）/页面实拍（page_shots.py）/代码截图（code_shots.py）/专题排字合成（topic_poster.py）**，微信读书笔记解析（weread_notes.py）/封面认书（weread_cover.py）/章节地图（weread_map.py）/书籍整体介绍（weread_intro.py）/截图/OCR/流水线/裁图（weread_figures.py）/自绘结构图（concept_diagram.py），以及**统一排版（card_format.py）**
 - `styles/`：classic / paper / cornell / code / dark 五套卡片样式 + `_align.css`（全局左对齐／编号逐行／配图靠左／手机宽表横滑·断词·安全区·大图放大，出包与预览自动加载）
 - 章节子牌组：`plan_cards.py chapters` 检测目录与章节并给拆分建议，`merge --subdeck chapter` 按章建 `父::序号 章名`；build/verify/check/import/preview 全链路支持，子 deck id 稳定。**已导入的旧单牌组不要直接改名拆 `::`（guid 会变、被当新卡），先在 Anki 内迁移**
 - `config.json`：**本机全局默认**，当前 `default_style=paper`；优先级 命令行 `--style` > cards.json 的 style > config.json
 - `templates/`：书籍介绍（全书第 0 块：封面/评分/主要章节/阅读建议）、解读笔记（全书层）、章节精读（章层）三套书籍解读模板
-- `references/`：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
+- `references/`：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**前端页面静态解剖（page-analysis.md）**、**代码截图规范（code-shots.md）**、**代码解读提示词库（code-prompts.md）**、**代码解读质量清单（code-reading-checklist.md）**、**语法卡规范（code-syntax-cards.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**
 - `tests/weread/`：合成书页回归（gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）
 - `tests/code_diagram/specs/`：六类代码图合成 spec（architecture/class/sequence/flow/er/state），可直接改写复用
 - `tests/code-figure/specs/`：`code_figure.py` 四方言样例（drawio 设计图 / drawio IR / archify 泳道 / graphviz flow）；测试 `tests/code-figure/test_code_figure.py`
