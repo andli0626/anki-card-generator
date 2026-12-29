@@ -281,3 +281,11 @@
 - 根因：子组件展开缺少路径栈去重与深度/实例上限；`_url_sub` 只放行 `data:`；`sanitize_css` 只对部分选择器加 `.src-page`。
 - 规则：子组件展开维护 `_child_stack`（循环即截断并记 `unresolved_components`）、深度 ≤4、实例 ≤200，子组件文件并入 `sources` 后再跑 `verify_texts`；CSS `url()` 优先按 CSS 文件自身目录解析本地文件内联成 `data:`（远程 URL 仍清除）；所有普通选择器（含 `@media` 内部）统一加 `.src-page` 前缀，`@keyframes` 内部与 `@font-face` 例外处理。
 - 已固化为检查：`tests/code/test_source_html_fidelity_v2.py`（`test_circular_child_reference_truncated`、`test_local_background_url_inlined_offline_safe`、`test_sanitize_css_scope_isolation_and_fontface`、`test_style_scope_does_not_leak_to_card`）。
+
+
+## 2026-12-29 · 真实工程回归暴露：review 漏关联硬问题导致带病放行 / 审计阈值数学互斥
+
+- 现象：110 张真实牌组开 `--require-page-analysis` 跑 `delivery.py prepare`，`review/quality.json` 明明有 24 个 hard problems、`ok:false`，但 `review/tasks.json` 里 110 张卡 `warnings` 全空，写 pass 就能批准出包；`code_audit` 的 code 维永远 warn（8–12 张与 12–25% 在 110 张下互斥）；`refs` 写 `{"path","line_start","line_end"}` 不被 `extract_refs` 识别；`source` 里的 `app.json` 被 `CODE_PATH_RE` 截成 `app.js` 误报缺文件。
+- 根因：① `check_cards.check_page_analysis` 的循环变量 `kid` 是 1 基整数下标而非卡号，`page_analysis_uncovered` 用页面名做 `card`，`delivery.review()` 只按 `c["kid"]`（`K-0001`）建 errors 索引，整数/页面名键匹配不到任何卡被静默丢弃；② code 维把「8–12 张」写死，总量 >100 时 12 张 <12% 需要 ≥14 张却超上限；③ `extract_refs.walk` 只认 `file`+`start/line/lines`，不认 `path`+`line_start/line_end`；④ 正则分支 `js` 排在 `json` 前且无词边界。
+- 规则：`prepare/publish` 放行前必须同时确认 `review/quality.json` 的 `problems == []`，不能只看 `tasks.json` 是否为空；`delivery.review()` 对任何无法关联到卡片或页面的硬问题必须 fail-closed 抛错；页面级硬问题挂到该页 `page=<name>` 的卡；`code_audit` 张数阈值须随总量缩放；引用支持 `file/path` 双形状。
+- 已固化为检查：`tests/code/test_v1301_regression_fixes.py`（`test_int_index_kid_and_page_problems_map_to_cards`、`test_unmapped_problem_is_fail_closed`、`test_page_aspect_problem_reports_real_kid`、`test_large_deck_allows_scaled_code_count`、`test_path_with_line_start_and_line_end`、`test_json_files_not_truncated_to_js`、`test_raw_lt_in_back_is_warned` 等 10 项）。

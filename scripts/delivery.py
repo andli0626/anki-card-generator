@@ -334,22 +334,43 @@ def fingerprint_ok(vote_fp, full_fp, all_full_fps):
 def review(args, root, stage, old, history, cfg, report, sources):
     existing = unique(old.get("cards", []), "point_id")
     approved = dict(existing)
+    cards = cfg["cards"]
     errors = defaultdict(list)
+    kid_by_index, page_kids = {}, defaultdict(list)
+    for idx, c in enumerate(cards, 1):
+        kid = c.get("kid") or "K-%04d" % idx
+        kid_by_index[idx] = kid
+        pg = c.get("page")
+        if isinstance(pg, str) and pg:
+            page_kids[pg].append(kid)
+    known_kids = set(kid_by_index.values())
     for problem in report["problems"]:
-        if problem["card"] == "-":
-            code = problem.get("code") or "check_error"
-            msg = "%s: %s" % (code, problem["msg"])
+        code = problem.get("code") or "check_error"
+        msg = problem.get("msg")
+        pk = problem.get("card")
+        if pk == "-":
+            msg = "%s: %s" % (code, msg)
             if code == "topic_illustration_required":
                 msg += ('。prepare 前用一条本地非 AI 命令直出专题图（draw.io 优先、Pillow 兜底，0 积分）；'
                         '或 topic --provider ai 生成专题图（默认本机离线模型可用就直接调本机、0 公网积分，'
                         '本机不可用退回旧三步；显式 --ai-backend online 才走公网 AI，每专题最多 1 张）')
             raise ValueError(msg)
-        errors[problem["card"]].append(problem["msg"])
+        if isinstance(pk, str) and pk in known_kids:
+            errors[pk].append(msg)
+        elif isinstance(pk, int) and not isinstance(pk, bool) and pk in kid_by_index:
+            # 兼容卡检历史上用 1 基整数下标回报的卡级问题，映射回真实 kid
+            errors[kid_by_index[pk]].append(msg)
+        elif isinstance(pk, str) and pk in page_kids:
+            # 页面级硬问题（如 page_analysis_uncovered）：挂到该页已有卡片上，让对应卡进入待处理
+            for k in page_kids[pk]:
+                errors[k].append("%s: %s" % (code, msg))
+        else:
+            # fail-closed：任何无法关联到卡片的硬问题都必须阻断出包，绝不静默放行
+            raise ValueError("卡检发现无法关联到卡片的硬问题（card=%r）：%s: %s" % (pk, code, msg))
     tasks, changes = [], {"added": [], "updated": [], "retained": []}
     pending = read(stage / "review/merge.json")["pending"]
     decisions = Path(args.decisions) if args.decisions else root / "review/decisions.json"
     votes = unique(read(decisions), "point_id") if decisions.exists() else {}
-    cards = cfg["cards"]
     counts = Counter(c.get("point_id") for c in cards)
     warnings = defaultdict(list)
     for warning in report["warnings"]:

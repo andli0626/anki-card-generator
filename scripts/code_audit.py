@@ -14,6 +14,7 @@ import argparse
 import datetime
 import glob
 import json
+import math
 import os
 import random
 import re
@@ -141,14 +142,24 @@ def extract_refs(card):
 
     def walk(v):
         if isinstance(v, dict):
-            if "file" in v and ("line" in v or "start" in v or "lines" in v):
-                line = v.get("lines") or v.get("line") or v.get("start")
+            # 兼容两种常用引用形状：{"file":..., "start"/"line"/"lines":...}
+            # 与 {"path":..., "line_start":..., "line_end":...}
+            path = v.get("file") or v.get("path")
+            if path and any(k in v for k in ("line", "start", "lines", "line_start")):
+                line = v.get("lines")
+                if line is None:
+                    line = v.get("line")
+                if line is None:
+                    line = v.get("start")
+                if line is None:
+                    line = v.get("line_start")
+                end = v.get("end") if v.get("end") is not None else v.get("line_end")
                 if isinstance(line, str):
                     m = re.match(r"(\d+)(?:-(\d+))?", line)
                     if m:
-                        add(v.get("file"), m.group(1), m.group(2))
-                elif isinstance(line, int):
-                    add(v.get("file"), line, v.get("end"))
+                        add(path, m.group(1), m.group(2) or end)
+                elif isinstance(line, int) and not isinstance(line, bool):
+                    add(path, line, end)
             for vv in v.values():
                 walk(vv)
         elif isinstance(v, (list, tuple)):
@@ -523,10 +534,14 @@ def dims_audit(cards, profile, out, docs, code_map, pageinfo, figure_list):
     else:
         put("architecture", "fail", "缺少架构图/架构维卡片")
     # 代码
-    target_ok = (8 <= code_text_n <= 12 and 0.12 <= code_ratio <= 0.25
+    # 目标：文字代码卡 8–12 张且占 12–25%。总量大时 12 张封顶会与 12% 占比数学互斥
+    # （如 110 张牌组 12% 需 ≥14 张），张数上限按总量动态放宽，占比仍严格按 12–25% 把关。
+    code_lo = max(8, int(math.ceil(0.12 * total))) if total else 8
+    code_hi = max(12, int(math.floor(0.25 * total))) if total else 12
+    target_ok = (code_lo <= code_text_n <= code_hi and 0.12 <= code_ratio <= 0.25
                  and code_shot_n <= 5 and shot_ratio <= 0.25)
     if code_text_n == 0:
-        put("code", "fail", "缺文字代码卡（type=code），要求 8–12 张、占比 12–25%",
+        put("code", "fail", "缺文字代码卡（type=code），要求 %d–%d 张、占比 12–25%%" % (code_lo, code_hi),
             {"code_cards": 0, "code_shots": code_shot_n})
     elif target_ok:
         put("code", "pass", "文字代码卡 %d 张（%.1f%%），代码截图 %d 张（%.1f%%）" % (
@@ -534,8 +549,8 @@ def dims_audit(cards, profile, out, docs, code_map, pageinfo, figure_list):
             {"code_cards": code_text_n, "code_shots": code_shot_n,
              "code_ratio": code_ratio, "code_shot_ratio": shot_ratio})
     else:
-        put("code", "warn", "文字代码卡 %d 张（%.1f%%）/ 代码截图 %d 张（%.1f%%），目标 8–12 张(12–25%%)、截图 ≤5 张(≤25%%)" % (
-            code_text_n, code_ratio * 100, code_shot_n, shot_ratio * 100),
+        put("code", "warn", "文字代码卡 %d 张（%.1f%%）/ 代码截图 %d 张（%.1f%%），目标 %d–%d 张(12–25%%)、截图 ≤5 张(≤25%%)" % (
+            code_text_n, code_ratio * 100, code_shot_n, shot_ratio * 100, code_lo, code_hi),
             {"code_cards": code_text_n, "code_shots": code_shot_n,
              "code_ratio": code_ratio, "code_shot_ratio": shot_ratio})
     # 语法

@@ -361,7 +361,9 @@ def check_page_analysis(cards, cards_dir, args, bad, warn):
 
     # 卡片侧：page → 已覆盖 aspect（并校验字段合法性）
     aspects_by_page = {}
-    for kid, c in enumerate(cards, 1):
+    for idx, c in enumerate(cards, 1):
+        # 硬问题一律回报真实卡号 kid（而非整数下标），delivery.review() 才能按 kid 关联到卡
+        kid = c.get("kid") or "K-%04d" % idx
         pg = c.get("page")
         asp = c.get("page_aspect")
         ref = c.get("page_analysis_ref")
@@ -817,12 +819,20 @@ def inline_code_checks(c, kid, warn, stats):
              "花括号不配对（{ ×%d / } ×%d）：多半抄漏了收尾括号，代码跑不起来" % (op, cl))
 
 # 代码解读模式：从 source 文本里抽相对文件路径（去掉 URL 后使用）
+# 扩展名按长度降序排列并加词边界，避免 `app.json` 被截成 `app.js`（误报 code_source_missing）
 CODE_PATH_RE = re.compile(
-    r"(?:[\w.\-]+/)*[\w.\-]+\.(?:java|py|vue|ts|tsx|js|jsx|go|kt|kts|swift|sql|sh|"
-    r"xml|yml|yaml|properties|gradle|md|markdown|txt|json)")
+    r"(?:[\w.\-]+/)*[\w.\-]+\.(?:properties|markdown|gradle|swift|java|yaml|json|jsx|tsx|vue|"
+    r"sql|xml|yml|txt|sh|go|kts|kt|py|js|ts|md)(?![A-Za-z0-9_])")
 CODE_LINE_RE = re.compile(
     r"((?:[\w.\-]+/)*[\w.\-]+\.(?:java|py|vue|ts|tsx|js|jsx|go|kt|swift|sql|xml|yml|yaml))"
     r"[:#L]+(\d+)")
+# 卡面 HTML：只认这些标签；`<变量` / `<listsData.length-1}}` 之类会被 Anki 当标签吞字
+HTML_TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9]*)\b[^>]*>")
+CARD_HTML_TAGS = {
+    "ol", "ul", "li", "br", "b", "i", "em", "strong", "span", "code", "pre", "sub", "sup",
+    "u", "mark", "s", "div", "p", "small", "hr", "blockquote", "table", "thead", "tbody",
+    "tr", "td", "th", "img", "a", "q", "details", "summary", "figure", "figcaption", "font",
+}
 
 
 def source_paths(source):
@@ -1400,6 +1410,19 @@ def check(argv=None, media_base=None):
 
         # 内嵌示例代码（知识卡里的 <pre class="code">）：手机可读 + 有注释 + 有输出
         inline_code_checks(c, kid, warn, inline_stats)
+
+        # 卡面裸 <：源码表达式/标签字符串不转义会被 Anki 当 HTML 标签吞掉后面的文字
+        for fname in ("front", "back", "text", "extra", "code_result", "image_caption"):
+            rawv = c.get(fname)
+            if not isinstance(rawv, str) or "<" not in rawv:
+                continue
+            bad_tags = [m.group(0)[:24] for m in HTML_TAG_RE.finditer(rawv)
+                        if m.group(1).lower() not in CARD_HTML_TAGS]
+            if bad_tags:
+                warn("html_unescaped_lt", kid,
+                     "卡面 %s 含未转义的 <（%s）：渲染时会被当 HTML 标签吞掉文字，请写成 &lt; / &gt;"
+                     % (fname, "、".join(bad_tags[:2])))
+                break
 
         joined = plain(c.get("back")) + plain(c.get("extra"))
         for w in EMPTY_WORDS:
