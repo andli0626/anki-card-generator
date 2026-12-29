@@ -5,7 +5,7 @@
 split:
   python3 plan_cards.py split --chunks OUT/ingest/chunks.json --out OUT/plan \
     --topic "F10 技术架构" --per-1k 3-6 --max-cards 60 --budget-chars 4000 \
-    --type-mix "qa:80,cloze:12,judge:4,mcq:4"
+    --type-mix "qa:90,cloze:6,judge:2,mcq:2"
   → OUT/plan/part-01.md（方法论 + 原文 + 候选锚点 + 输出 schema）
   → OUT/plan/part-01.json（待填模板）
 
@@ -34,8 +34,8 @@ from datetime import datetime
 
 TYPES = {"qa", "cloze", "judge", "mcq", "code", "img"}
 TYPE_LABEL = {"qa": "问答", "cloze": "填空", "judge": "判断", "mcq": "选择", "code": "代码", "img": "看图"}
-# 默认题型配比：问答为主（80%），其余题型合计 20%（填空 12 / 判断 4 / 选择 4）
-DEFAULT_TYPE_MIX = "qa:80,cloze:12,judge:4,mcq:4"
+# 默认题型配比：问答为主（90%），其余题型合计 10%（填空 6 / 判断 2 / 选择 2）
+DEFAULT_TYPE_MIX = "qa:90,cloze:6,judge:2,mcq:2"
 
 ANCHORS = [
     ("定义", re.compile(r"(是指|定义为|称为|叫做|即为|指的是)")),

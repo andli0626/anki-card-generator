@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""默认题型配比回归：问答 80%，其余题型合计 20%（填空 12 / 判断 4 / 选择 4）。
+"""默认题型配比回归：问答 90%，其余题型合计 10%（填空 6 / 判断 2 / 选择 2）。
 
 运行：
   python3 -m unittest discover -s tests -p "test_*.py"
@@ -21,8 +21,8 @@ sys.path.insert(0, os.path.join(SKILL, "scripts"))
 
 import plan_cards  # noqa: E402
 
-EXPECTED = "qa:80,cloze:12,judge:4,mcq:4"
-EXPECTED_MIX = {"qa": 80.0, "cloze": 12.0, "judge": 4.0, "mcq": 4.0}
+EXPECTED = "qa:90,cloze:6,judge:2,mcq:2"
+EXPECTED_MIX = {"qa": 90.0, "cloze": 6.0, "judge": 2.0, "mcq": 2.0}
 
 
 class TestTypeMixDefault(unittest.TestCase):
