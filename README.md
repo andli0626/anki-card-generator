@@ -382,7 +382,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 - **`references/`**：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**前端页面静态解剖（page-analysis.md）**、**代码截图规范（code-shots.md）**、**代码解读提示词库（code-prompts.md）**、**代码解读质量清单（code-reading-checklist.md）**、**语法卡规范（code-syntax-cards.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**。
 - **`tests/`**：`tests/weread/`（合成书页回归：gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）；`tests/code_diagram/specs/`（六类代码图合成 spec，可直接改写复用）；`tests/code-figure/specs/`（`code_figure.py` 四方言样例：drawio 设计图 / drawio IR / archify 泳道 / graphviz flow，测试 `tests/code-figure/test_code_figure.py`）。
 
-## 近期版本（v1.26.0 → v1.31.0）
+## 近期版本（v1.26.0 → v1.32.0）
 
 | 版本 | 主题 | 要点 |
 | --- | --- | --- |
@@ -393,6 +393,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 | [v1.30.0](docs/技能升级说明-2026-12-29-v1.30.0-前端页面截图与静态模拟保真.md) | 前端页面截图与静态模拟保真 | 默认选页改为每端保底 + 跨端/跨模块轮询至 20 页并新增 `page_coverage_low` 告警；`page_ui_kit.py` 提供 Element/Vant/AntD/uView 真实外观映射；`source_html` 支持本地 Vue 子组件与同文件 JSX 函数组件展开、SCSS/Less 子集编译与 `.src-page` 作用域隔离、本地 CSS 背景图内联；报告新增 `fidelity` 统计 |
 | [v1.30.1](docs/技能升级说明-2026-12-29-v1.30.1-回归问题修复.md) | 真实工程回归问题修复 | `delivery.review()` 按 kid/整数下标/页面名映射 problem 并 fail-closed 阻断；`code_audit` code 维张数范围随总量缩放、`extract_refs` 兼容 `path`+`line_start/line_end`；修复 `.json` 被截成 `.js` 的 `code_source_missing` 误报；新增 `html_unescaped_lt` 告警 |
 | [v1.31.0](docs/技能升级说明-2026-12-29-v1.31.0-默认题型配比90-10.md) | 默认题型配比调整为 90/10 | 默认配比由 问答 80% / 填空 12% / 判断 4% / 选择 4% 调整为 **问答 90% / 填空 6% / 判断 2% / 选择 2%**（`plan_cards.DEFAULT_TYPE_MIX` 统一引用） |
+| [v1.32.0](docs/技能升级说明-2026-12-29-v1.32.0-专题排字动态风格.md) | 专题排字合成按主题动态选风格 | 风格包新增 `poster` 渲染契约（皮肤/版式/装饰/底图 prompt）；新增 `gov`/`tech`/`humanities`/`safety`/`minimal` 5 个异质领域风格包；`topic_poster.py` 升级为 11 装饰 × 8 版式渲染器并按结构信号选版式；`card_illustration.py` 的 `topic` 命令 poster 与 ai 共用 `resolve_style`（不再固定 cankao/ga-chengdu），词表加权修正 |
 
 ## 依赖
 
