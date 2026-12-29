@@ -38,5 +38,48 @@
     "general"
   ],
   "tone": "复古纸张教材风",
-  "priority": 40
+  "priority": 40,
+  "auto_exclude": true,
+  "poster": {
+    "template": "paper-classic",
+    "theme": "light",
+    "layout": "row",
+    "layout_policy": "fixed",
+    "title_font": "serif",
+    "accent": "#B9A88C",
+    "bg": "linear-gradient(180deg,#FBF8F1 0%,#F6EFE0 55%,#EFE5D0 100%)",
+    "ink": "#1B2A41",
+    "sub": "#7A6A50",
+    "muted": "#7A6A50",
+    "palette": [
+      "#1B2A41",
+      "#9DB2CE",
+      "#B9A88C",
+      "#5B7392",
+      "#7E99BC",
+      "#8A7A5E"
+    ],
+    "decor": [
+      "paper"
+    ],
+    "card": {
+      "bg": "#FFFDF7",
+      "border": "#E3DAC8",
+      "radius": 10,
+      "shadow": "0 8px 18px -14px rgba(70,55,35,.35)"
+    },
+    "badge": {
+      "radius": "50%",
+      "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 72%)",
+      "shadow": "0 6px 14px -8px var(--sh), 0 0 0 4px rgba(255,253,247,.9)"
+    },
+    "pill": {
+      "bg": "rgba(255,253,247,.92)",
+      "border": "#D9CDB6",
+      "color": "#5B4A32",
+      "shadow": "0 4px 10px -8px rgba(70,55,35,.3)"
+    },
+    "mini_bg": "#FFFDF7",
+    "bg_prompt": "复古纸张质感纯背景，横版，浅米色到淡麦色纸感柔和渐变，淡金细边框与轻微纸张纤维纹理，左上与右下淡墨书页角饰，中部大面积留白。留白充足，无水印，无品牌标志。"
+  }
 }

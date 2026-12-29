@@ -72,6 +72,83 @@
   ],
   "tone": "清新明亮商务信息图",
   "priority": 50,
+  "poster": {
+    "template": "ga-chengdu",
+    "theme": "light",
+    "layout": "row",
+    "layout_policy": "fixed",
+    "title_font": "serif",
+    "accent": "#FF6A1F",
+    "bg": "linear-gradient(180deg,#FFFFFF 0%,#F5FAFF 48%,#E7F1FC 100%)",
+    "ink": "#16253F",
+    "sub": "#5D6F87",
+    "muted": "#7D8CA1",
+    "palette": null,
+    "decor": [
+      "skyline"
+    ],
+    "card": {
+      "bg": "linear-gradient(180deg,rgba(255,255,255,.96) 0%,var(--bg) 100%)",
+      "border": "var(--bd)",
+      "radius": 20,
+      "shadow": "0 10px 24px -12px rgba(22,37,63,.28), inset 0 1px 0 rgba(255,255,255,.8)"
+    },
+    "badge": {
+      "radius": "50%",
+      "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%)",
+      "shadow": "0 10px 20px -6px var(--sh), 0 0 0 6px var(--ring)"
+    },
+    "pill": {
+      "bg": "linear-gradient(180deg,rgba(255,255,255,.92),var(--bg))",
+      "border": "var(--bd)",
+      "color": "var(--txt)",
+      "shadow": "0 6px 14px -8px var(--sh)"
+    },
+    "mini_bg": "#FFFFFF",
+    "bg_prompt": null,
+    "alt": {
+      "template": "ga-chengdu",
+      "theme": "dark",
+      "layout": "row",
+      "layout_policy": "fixed",
+      "title_font": "serif",
+      "accent": "#FFD166",
+      "bg": "linear-gradient(180deg,#0A1733 0%,#0F2557 55%,#12306B 100%)",
+      "ink": "#F4F8FF",
+      "sub": "#A9C3EA",
+      "muted": "#A9C0E4",
+      "palette": [
+        "#5FC8FF",
+        "#38E0F0",
+        "#4ADE80",
+        "#FFB020",
+        "#C084FC",
+        "#7C9CFF"
+      ],
+      "decor": [
+        "skyline"
+      ],
+      "card": {
+        "bg": "linear-gradient(180deg,rgba(255,255,255,.13) 0%,rgba(255,255,255,.04) 100%)",
+        "border": "rgba(255,255,255,.20)",
+        "radius": 20,
+        "shadow": "0 10px 24px -12px rgba(0,0,0,.55)"
+      },
+      "badge": {
+        "radius": "50%",
+        "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%)",
+        "shadow": "0 10px 22px -4px var(--sh), 0 0 0 5px rgba(255,255,255,.08)"
+      },
+      "pill": {
+        "bg": "linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.04))",
+        "border": "rgba(255,255,255,.22)",
+        "color": "#CFE4FF",
+        "shadow": "0 6px 14px -8px rgba(0,0,0,.5)"
+      },
+      "mini_bg": "rgba(255,255,255,.10)",
+      "bg_prompt": null
+    }
+  },
   "variants": {
     "steps": {
       "name": "步骤时间轴",
@@ -424,7 +501,49 @@
       "examples": [
         "examples/示例12.webp",
         "examples/示例13.webp"
-      ]
+      ],
+      "poster": {
+        "template": "ga-chengdu",
+        "theme": "dark",
+        "layout": "row",
+        "layout_policy": "fixed",
+        "title_font": "serif",
+        "accent": "#FFD166",
+        "bg": "linear-gradient(180deg,#0A1733 0%,#0F2557 55%,#12306B 100%)",
+        "ink": "#F4F8FF",
+        "sub": "#A9C3EA",
+        "muted": "#A9C0E4",
+        "palette": [
+          "#5FC8FF",
+          "#38E0F0",
+          "#4ADE80",
+          "#FFB020",
+          "#C084FC",
+          "#7C9CFF"
+        ],
+        "decor": [
+          "skyline"
+        ],
+        "card": {
+          "bg": "linear-gradient(180deg,rgba(255,255,255,.13) 0%,rgba(255,255,255,.04) 100%)",
+          "border": "rgba(255,255,255,.20)",
+          "radius": 20,
+          "shadow": "0 10px 24px -12px rgba(0,0,0,.55)"
+        },
+        "badge": {
+          "radius": "50%",
+          "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%)",
+          "shadow": "0 10px 22px -4px var(--sh), 0 0 0 5px rgba(255,255,255,.08)"
+        },
+        "pill": {
+          "bg": "linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.04))",
+          "border": "rgba(255,255,255,.22)",
+          "color": "#CFE4FF",
+          "shadow": "0 6px 14px -8px rgba(0,0,0,.5)"
+        },
+        "mini_bg": "rgba(255,255,255,.10)",
+        "bg_prompt": null
+      }
     }
   }
 }

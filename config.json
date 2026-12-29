@@ -7,5 +7,5 @@
     "topic_provider": "auto",
     "card_provider": "local"
   },
-  "note": "本机全局默认配置。优先级：命令行 --style > cards.json 的 style 字段 > 本文件的 default_style。illustration：AI 绘图只允许每专题 1 张专题总结图（topic-only）；topic_provider=auto 时若本机离线模型 probe 可用则强制 ai_local（0 公网积分），不可用才降级 draw.io/Pillow；本机可用但专题图非 ai_local 会被 check_cards/prepare 以 topic_illustration_local_required 阻断。"
+  "note": "本机全局默认配置。优先级：命令行 --style > cards.json 的 style 字段 > 本文件的 default_style。illustration：AI 绘图只允许每专题 1 张专题总结图（topic-only）；topic_provider=auto 时优先走排字合成 poster（本机 Chrome/Chromium 可用即可：按专题内容动态匹配 references/illustration-styles 下风格包的 poster 皮肤与版式，文字由 HTML+CSS 渲染、0 积分；本机模型可用也不强制 ai_local，不探测），无 Chrome 才探本机离线模型 ai_local（0 公网积分），都不行才降级 draw.io/Pillow；显式 --provider ai 走纯模型路线（ai_backend=auto 时本机模型可用就本机直出，否则退回公网三步）；显式 --provider poster 强制排字合成（无 Chrome 报错退出）。"
 }

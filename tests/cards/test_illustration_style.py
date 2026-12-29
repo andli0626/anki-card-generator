@@ -114,6 +114,43 @@ class StyleResolveTests(unittest.TestCase):
             self.assertEqual(sel2["source"], "designed")
             self.assertNotEqual(sel2["style"], sel["style"])
 
+    def test_theme_packs_cover_gov_tech_humanities_safety_minimal(self):
+        cases = {
+            "gov": {"topic": "政务服务大厅帮办代办全流程", "categories": ["取号受理", "帮办代办", "审批流转"],
+                    "concepts": ["一窗受理", "并联审批", "容缺受理"], "sections": ["取号", "受理", "审批"]},
+            "tech": {"topic": "Spring Boot 服务调用链剖析", "categories": ["Controller", "Service", "网关"],
+                     "concepts": ["接口", "分层", "调用链", "依赖注入"], "sections": ["接入层", "服务层"]},
+            "humanities": {"topic": "唐代科举制度与进士科", "categories": ["历史背景", "考试流程"],
+                           "concepts": ["进士科", "明经科", "乡贡"], "sections": ["沿革", "流程", "影响"]},
+            "safety": {"topic": "权限越权与注入漏洞攻防", "categories": ["越权", "注入", "防护"],
+                       "concepts": ["CSRF", "XSS", "国密SM2"], "sections": ["漏洞", "防护", "审计"]},
+            "minimal": {"topic": "主动回忆与间隔复习方法论", "categories": ["原理", "方法"],
+                        "concepts": ["元认知", "刻意练习"], "sections": ["原理", "方法", "实践"]},
+        }
+        for want, prof in cases.items():
+            st, sel = ci.resolve_style("auto", prof)
+            self.assertEqual(sel["style"], want, msg="%s -> %s" % (want, sel))
+            self.assertEqual(sel["source"], "builtin")
+            poster = st.get("poster")
+            self.assertIsInstance(poster, dict, msg=want)
+            self.assertEqual(poster["template"], {
+                "gov": "gov-paper", "tech": "tech-grid", "humanities": "humanities-ink",
+                "safety": "safety-hex", "minimal": "minimal-mono"}[want])
+        # 唐代科举不再被通用词「制度」误判成政务/机构类
+        st_t, sel_t = ci.resolve_style("auto", cases["humanities"])
+        self.assertEqual(sel_t.get("domain"), "humanities")
+        # 安全类默认深色警示皮肤
+        _, sel_s = ci.resolve_style("auto", cases["safety"])
+        self.assertEqual(ci.choose_poster_layout(ci.load_style(sel_s["style"]), cases["safety"]), "alert")
+        # 结构信号驱动版式：调用链 → 分层；踩坑 → 警示；外键关系 → 中心辐射
+        self.assertEqual(ci.choose_poster_layout(ci.load_style("tech"), cases["tech"]), "layers")
+        st_p, sel_p = ci.resolve_style("auto", PROFILES["pitfalls"])
+        self.assertEqual(sel_p["style"], "cankao:pitfalls")
+        self.assertEqual(ci.choose_poster_layout(st_p, PROFILES["pitfalls"]), "alert")
+        st_r, sel_r = ci.resolve_style("auto", PROFILES["relations"])
+        self.assertEqual(sel_r["style"], "cankao:relations")
+        self.assertEqual(ci.choose_poster_layout(st_r, PROFILES["relations"]), "hub")
+
     def test_explicit_style_is_locked(self):
         st, sel = ci.resolve_style("cankao:pitfalls", PROFILES["ocean"])
         self.assertEqual(sel["mode"], "explicit")

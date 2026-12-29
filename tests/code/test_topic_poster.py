@@ -60,6 +60,11 @@ def _card(kid, **kw):
     return c
 
 
+def _pack_poster(name):
+    p = Path(SKILL) / "references" / "illustration-styles" / name / "style.json"
+    return json.loads(p.read_text(encoding="utf-8")).get("poster")
+
+
 def _overview():
     return {"title": "企业级 AI Agent 四块协同架构", "subtitle": "共 4 张 · 问答 3、填空 1",
             "sections": [{"label": "业务语义", "items": ["Ontology", "对象与关系"]},
@@ -127,6 +132,127 @@ class PosterSpecTests(unittest.TestCase):
         self.assertEqual(icons[2], "rocket")
 
 
+class ThemePackSkinTests(unittest.TestCase):
+    def test_theme_packs_have_distinct_poster_contracts(self):
+        packs = ["gov", "tech", "humanities", "safety", "minimal", "cankao", "paper"]
+        contracts = {}
+        for name in packs:
+            p = _pack_poster(name)
+            self.assertIsInstance(p, dict, msg=name)
+            for key in ("template", "theme", "layout", "bg", "ink", "palette", "decor", "card", "badge", "pill"):
+                self.assertIn(key, p, msg="%s 缺 poster.%s" % (name, key))
+            contracts[name] = p
+        templates = {contracts[n]["template"] for n in ("gov", "tech", "humanities", "safety", "minimal", "cankao", "paper")}
+        self.assertEqual(len(templates), len(packs), templates)
+        palettes = [tuple(contracts[n]["palette"] or []) for n in ("gov", "tech", "humanities", "safety", "minimal")]
+        self.assertEqual(len(set(palettes)), len(palettes))
+        decor_sets = [tuple(contracts[n]["decor"] or []) for n in ("gov", "tech", "humanities", "safety", "minimal")]
+        self.assertEqual(len(set(decor_sets)), len(decor_sets))
+        self.assertEqual(contracts["safety"]["theme"], "dark")
+        self.assertEqual(contracts["safety"]["layout"], "alert")
+
+    def test_overview_to_spec_with_pack_poster_uses_skin_and_layout(self):
+        poster = _pack_poster("gov")
+        spec = tp.overview_to_spec(_overview(), 1200, 900, poster=poster)
+        self.assertEqual(spec["template"], "gov-paper")
+        self.assertEqual(spec["theme"], "light")
+        self.assertEqual(spec["title_font"], "serif")
+        self.assertEqual(spec["layout"], "row")
+        self.assertFalse(spec["skin"]["builtin"])
+        self.assertEqual(spec["skin"]["accent"], "#B3261E")
+        doc = tp.build_html(spec, {"kind": "css"})
+        self.assertIn('class="poster skin ttl-serif"', doc)
+        self.assertIn("--sk-ink:#4A1C17", doc)
+        self.assertIn(".poster.skin{background:linear-gradient(180deg,#FFFDF8", doc)
+        self.assertNotIn("@@", doc.replace("var LINKS", ""))
+        # 深色安全包：默认 dark + alert 版式
+        saf = tp.overview_to_spec(_overview(), 1200, 900, poster=_pack_poster("safety"))
+        self.assertEqual(saf["theme"], "dark")
+        self.assertEqual(saf["layout"], "alert")
+        html_saf = tp.build_html(saf, {"kind": "css"})
+        self.assertIn('class="poster dark skin ttl-sans"', html_saf)
+        self.assertIn('class="alerts"', html_saf)
+
+    def test_new_layouts_render_their_structures(self):
+        poster = _pack_poster("tech")
+        expect = {
+            "steps": 'class="row steps"', "layers": 'class="layers"', "columns": 'class="cols"',
+            "checklist": 'class="checks"', "alert": 'class="alerts"', "hub": 'class="hub"',
+            "grid": 'class="grid"', "row": 'class="row"',
+        }
+        for layout, marker in expect.items():
+            spec = tp.overview_to_spec(_overview(), 1200, 900, poster=poster, layout=layout)
+            self.assertEqual(spec["layout"], layout, msg=layout)
+            doc = tp.build_html(spec, {"kind": "css"})
+            self.assertIn(marker, doc, msg=layout)
+            self.assertNotIn("@@", doc.replace("var LINKS", ""), msg=layout)
+        # 卡片数不够的版式自动兜底
+        self.assertEqual(tp.fit_layout("hub", 2), "row")
+        self.assertEqual(tp.fit_layout("steps", 7), "row")
+        self.assertEqual(tp.fit_layout("steps", 9), "grid")
+        self.assertEqual(tp.fit_layout("layers", 1), "row")
+
+    def test_layout_signal_driven_by_style(self):
+        prof = {"topic": "六个踩坑与排障案例", "categories": ["踩坑", "避坑"], "concepts": ["排障"]}
+        self.assertEqual(tp.fit_layout("alert", 5), "alert")
+        self.assertEqual(ci.choose_poster_layout(ci.load_style("tech"), prof), "alert")
+        layer_prof = {"topic": "系统分层架构与调用链", "categories": ["架构"], "concepts": ["分层", "调用链"]}
+        self.assertEqual(ci.choose_poster_layout(ci.load_style("tech"), layer_prof), "layers")
+        plain = {"topic": "随堂小记", "categories": ["其他"], "concepts": ["备注"]}
+        self.assertEqual(ci.choose_poster_layout(ci.load_style("gov"), plain), "row")
+        self.assertEqual(ci.choose_poster_layout(ci.load_style("safety"), plain), "alert")
+
+    def test_theme_override_and_custom_designed_poster_contract(self):
+        gov = _pack_poster("gov")
+        spec = tp.overview_to_spec(_overview(), 1200, 900, theme="dark", poster=gov)
+        self.assertEqual(spec["theme"], "dark")
+        self.assertEqual(spec["template"], "gov-paper")
+        self.assertIn("#F4F8FF", spec["skin"]["ink"])
+        cankao = _pack_poster("cankao")
+        spec2 = tp.overview_to_spec(_overview(), 1200, 900, theme="dark", poster=cankao)
+        self.assertEqual(spec2["theme"], "dark")
+        self.assertEqual(spec2["skin"]["palette"][0], "#5FC8FF")
+        # 无匹配主题 → 自动设计风格，poster 契约随领域/版式生成（不再是 GA成都固定皮肤）
+        with tempfile.TemporaryDirectory() as td:
+            st, sel = ci.resolve_style("auto", {
+                "topic": "海底火山生态观察日记", "categories": ["深海生物", "热液喷口"],
+                "concepts": ["化能合成"], "branches": ["管虫", "盲虾"], "card_labels": ["管虫"]}, out_dir=td)
+            self.assertEqual(sel["source"], "designed")
+            poster = st.get("poster")
+            self.assertIsInstance(poster, dict)
+            self.assertEqual(poster["template"], "custom")
+            self.assertNotEqual(poster["decor"], ["skyline"])
+            self.assertTrue(poster.get("bg_prompt"))
+            spec3 = tp.overview_to_spec(_overview(), 1200, 900, poster=poster, layout="hub")
+            self.assertEqual(spec3["template"], "custom")
+            self.assertEqual(spec3["layout"], "hub")
+            doc = tp.build_html(spec3, {"kind": "css"})
+            self.assertIn('class="poster skin ttl-sans"', doc)
+            self.assertIn('class="hub"', doc)
+            self.assertNotIn("skyline", doc)
+            self.assertNotIn("@@", doc.replace("var LINKS", ""))
+
+    def test_ai_bg_prompt_follows_skin(self):
+        gov = _pack_poster("gov")
+        spec = tp.overview_to_spec(_overview(), 1200, 900, poster=gov)
+        seen = {}
+
+        def fake_gen(prompt, out_path, width=1200, height=900, seed=None, timeout=None,
+                     model=None, keep_server=False, log=None, retries=1):
+            seen["prompt"] = prompt
+            _write_png(out_path, (1200, 900))
+            return {"status": "success", "seed": 7}
+
+        import local_image_backend as local_ai
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(local_ai, "generate", side_effect=fake_gen):
+            r = tp.ensure_ai_bg(spec, td, lambda *a: None)
+        self.assertIsNotNone(r)
+        self.assertIn("政务", seen["prompt"])
+        self.assertIn("回纹", seen["prompt"])
+        self.assertIn("不要出现任何文字", seen["prompt"])
+
+
 class TopicPosterCommandTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -160,14 +286,20 @@ class TopicPosterCommandTests(unittest.TestCase):
         return out.getvalue(), err.getvalue()
 
     def _fake_poster(self, captured=None):
-        def _render(overview, out_png, width=1200, height=900, theme="light", bg="css",
-                    bg_seed=None, bg_timeout=None, log_fn=None, pills=None):
+        def _render(overview, out_png, width=1200, height=900, theme=None, bg="css",
+                    bg_seed=None, bg_timeout=None, log_fn=None, pills=None,
+                    poster=None, layout=None, **kw):
+            fallback_theme = (poster or {}).get("theme") or "light"
+            eff_theme = theme or fallback_theme
             if captured is not None:
-                captured.update(overview=overview, width=width, height=height, theme=theme, bg=bg)
+                captured.update(overview=overview, width=width, height=height, theme=eff_theme, bg=bg,
+                                poster=poster, layout=layout)
             _write_png(out_png, (width, height))
             html_path = os.path.splitext(out_png)[0] + ".html"
             Path(html_path).write_text("<html>poster</html>", encoding="utf-8")
-            return {"ok": True, "provider": "topic-poster", "template": "ga-chengdu", "theme": theme,
+            return {"ok": True, "provider": "topic-poster",
+                    "template": (poster or {}).get("template") or "ga-chengdu",
+                    "theme": eff_theme, "layout": layout or "row",
                     "png": out_png, "html": html_path, "png_px": [width * 2, height * 2], "render_s": 0.8,
                     "background": "css-vector", "overflow": [], "warnings": []}
         return _render
@@ -186,8 +318,12 @@ class TopicPosterCommandTests(unittest.TestCase):
         self.assertEqual(res["provider"], "topic-poster")
         self.assertEqual(res["origin"], "poster")
         self.assertEqual(res["scope"], "topic")
-        self.assertEqual(res["template"], "ga-chengdu")
+        # 默认 auto：poster 与 AI 同一套动态风格 → 本专题（AI Agent 架构）命中 tech 风格包（不再固定 GA成都）
+        self.assertEqual(res["style"], "tech")
+        self.assertEqual(res["style_source"], "builtin")
+        self.assertEqual(res["template"], "tech-grid")
         self.assertEqual(res["theme"], "light")
+        self.assertEqual(res["layout"], "row")
         self.assertEqual(res["background"], "css-vector")
         self.assertEqual(res["ai_backend"], "none")
         self.assertFalse(res["ai_used"])
@@ -197,6 +333,8 @@ class TopicPosterCommandTests(unittest.TestCase):
         self.assertEqual(res["topic"], "企业级 AI Agent 四块协同架构")
         self.assertEqual(captured["bg"], "css")
         self.assertEqual(captured["theme"], "light")
+        self.assertEqual(captured["poster"]["template"], "tech-grid")
+        self.assertEqual(captured["layout"], "row")
         self.assertEqual([s["label"] for s in captured["overview"]["sections"]],
                          ["业务语义", "知识工程", "可靠执行", "现场交付"])
         self.assertIn("poster-preview", res["provider"].replace("-", "-") + "-preview")
@@ -209,17 +347,20 @@ class TopicPosterCommandTests(unittest.TestCase):
         self.assertEqual(row["image"], res["image_ref"])
 
         spec = json.loads(Path(res["spec"]).read_text(encoding="utf-8"))
-        self.assertEqual(spec["style"], "cankao")
-        self.assertEqual(spec["style_source"], "typeset")
-        self.assertEqual(spec["poster"]["template"], "ga-chengdu")
+        self.assertEqual(spec["style"], "tech")
+        self.assertEqual(spec["style_source"], "builtin")
+        self.assertEqual(spec["poster"]["template"], "tech-grid")
         self.assertEqual(spec["poster"]["theme"], "light")
+        self.assertEqual(spec["poster"]["layout"], "row")
         self.assertEqual(spec["items"][0]["origin"], "poster")
         self.assertEqual(spec["overview"]["sections"][0]["label"], "业务语义")
         manifest = json.loads(Path(res["manifest"]).read_text(encoding="utf-8"))
         m = manifest["images"][-1]
         self.assertEqual(m["provider"], "topic-poster")
         self.assertEqual(m["origin"], "poster")
-        self.assertEqual(m["template"], "ga-chengdu")
+        self.assertEqual(m["template"], "tech-grid")
+        self.assertEqual(m["style"], "tech")
+        self.assertEqual(m["layout"], "row")
         self.assertEqual(m["theme"], "light")
 
         # 卡检：poster 专题图合格，且即使本机模型可用也不要求 ai_local
@@ -267,7 +408,8 @@ class TopicPosterCommandTests(unittest.TestCase):
         self.assertEqual(res["provider"], "topic-poster")
         self.assertEqual(res["origin"], "poster")
         self.assertEqual(res["theme"], "dark")
-        self.assertEqual(res["style"], "cankao:dark")
+        self.assertEqual(res["style"], "tech")
+        self.assertEqual(res["template"], "tech-grid")
         self.assertEqual(res["upgrade_from"], "self")
         self.assertEqual(res["anchor"]["point_id"], "p1")
         self.assertEqual(res["existing_image"], "figs/illustrations/topic-legacy-self.png")
@@ -276,6 +418,66 @@ class TopicPosterCommandTests(unittest.TestCase):
         self.assertEqual(after["p1"]["image_origin"], "poster")
         self.assertNotIn("自绘", after["p1"]["image_caption"])
         self.assertFalse(after["p2"].get("image"))
+
+    def test_explicit_style_gov_uses_gov_paper_skin(self):
+        captured = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)):
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--outline", str(self.outline),
+                               "--style", "gov", "--provider", "poster", "--force")
+        res = json.loads(out)
+        self.assertEqual(res["style"], "gov")
+        self.assertEqual(res["style_source"], "explicit")
+        self.assertEqual(res["template"], "gov-paper")
+        self.assertEqual(res["theme"], "light")
+        self.assertEqual(res["layout"], "row")
+        self.assertEqual(captured["poster"]["template"], "gov-paper")
+        self.assertEqual(captured["poster"]["accent"], "#B3261E")
+        spec = json.loads(Path(res["spec"]).read_text(encoding="utf-8"))
+        self.assertEqual(spec["poster"]["template"], "gov-paper")
+        self.assertEqual(spec["style"], "gov")
+
+    def test_explicit_style_safety_defaults_dark_alert_and_theme_override(self):
+        captured = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)):
+            out, _ = self._run("topic", "--atoms", str(self.atoms), "--outline", str(self.outline),
+                               "--style", "safety", "--provider", "poster", "--force")
+        res = json.loads(out)
+        self.assertEqual(res["style"], "safety")
+        self.assertEqual(res["template"], "safety-hex")
+        self.assertEqual(res["theme"], "dark")
+        self.assertEqual(res["layout"], "alert")
+        self.assertEqual(captured["poster"]["theme"], "dark")
+
+        captured2 = {}
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured2)):
+            out2, _ = self._run("topic", "--atoms", str(self.atoms), "--outline", str(self.outline),
+                                "--style", "gov", "--theme", "dark", "--provider", "poster", "--force")
+        res2 = json.loads(out2)
+        self.assertEqual(res2["style"], "gov")
+        self.assertEqual(res2["template"], "gov-paper")
+        self.assertEqual(res2["theme"], "dark")
+
+    def test_unmatched_topic_designs_custom_poster_skin(self):
+        captured = {}
+        ocean = self.root / "plan" / "atoms" / "ocean.json"
+        ocean.write_text(json.dumps({"atoms": [
+            _atom(point_id="p1", category="深海生物", concept="管虫", front="管虫怎么活？", back="化能合成"),
+            _atom(point_id="p2", category="热液喷口", concept="盲虾", front="盲虾在哪？", back="喷口附近"),
+        ]}, ensure_ascii=False), encoding="utf-8")
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster", side_effect=self._fake_poster(captured)):
+            out, _ = self._run("topic", "--atoms", str(ocean), "--topic", "海底火山生态观察日记",
+                               "--provider", "poster", "--force")
+        res = json.loads(out)
+        self.assertTrue(res["style"].startswith("custom-"), res["style"])
+        self.assertEqual(res["style_source"], "designed")
+        self.assertEqual(res["template"], "custom")
+        self.assertEqual(captured["poster"]["template"], "custom")
+        self.assertNotEqual(captured["poster"]["decor"], ["skyline"])
+        self.assertTrue((Path(res["spec"]).parent / "style_custom.json").is_file())
 
     def test_provider_poster_without_chrome_exits_1(self):
         with mock.patch.object(ci.tp, "chrome_available", return_value=False):
@@ -455,6 +657,49 @@ class RealChromeRenderTests(unittest.TestCase):
         self.assertTrue(res["ok"], res["warnings"])
         self.assertTrue(res["background"].startswith("_bg/bg_"))
         self.assertIn("class=\"bgimg\"", Path(res["html"]).read_text(encoding="utf-8"))
+
+    def test_real_render_theme_packs_and_layouts_without_overflow(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cases = [("gov", None), ("gov", "steps"), ("tech", None), ("tech", "layers"),
+                 ("tech", "hub"), ("safety", None), ("humanities", None), ("minimal", "checklist"),
+                 ("cankao", None), ("paper", None)]
+        seen_templates = set()
+        for pack, layout in cases:
+            out = Path(tmp.name) / ("%s_%s.png" % (pack, layout or "def"))
+            res = tp.render_topic_poster(_overview(), str(out), width=1200, height=900,
+                                         poster=_pack_poster(pack), layout=layout)
+            self.assertTrue(res["ok"], msg="%s/%s: %s" % (pack, layout, res["warnings"]))
+            self.assertEqual(res["overflow"], [], msg="%s/%s" % (pack, layout))
+            self.assertEqual(res["template"], _pack_poster(pack)["template"])
+            self.assertTrue(out.is_file() and out.stat().st_size > 20000)
+            seen_templates.add(res["template"])
+            doc = Path(res["html"]).read_text(encoding="utf-8")
+            self.assertIn("企业级 AI Agent 四块协同架构", doc)
+            if pack != "cankao":
+                self.assertIn("poster", doc.split('<div class="', 1)[1].split('"', 1)[0])
+        self.assertGreaterEqual(len(seen_templates), 6, seen_templates)
+
+    def test_real_render_ai_bg_uses_pack_bg_prompt(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name) / "gov_ai.png"
+        seen = {}
+
+        def fake_gen(prompt, out_path, width=1200, height=900, seed=None, timeout=None,
+                     model=None, keep_server=False, log=None, retries=1):
+            seen["prompt"] = prompt
+            _write_png(out_path, (1200, 900))
+            return {"status": "success", "seed": 7}
+
+        import local_image_backend as local_ai
+        with mock.patch.object(local_ai, "generate", side_effect=fake_gen):
+            res = tp.render_topic_poster(_overview(), str(out), width=1200, height=900,
+                                         poster=_pack_poster("gov"), bg="ai")
+        self.assertTrue(res["ok"], res["warnings"])
+        self.assertIn("政务", seen["prompt"])
+        self.assertIn("不要出现任何文字", seen["prompt"])
+        self.assertTrue(res["background"].startswith("_bg/bg_"))
 
 
 if __name__ == "__main__":

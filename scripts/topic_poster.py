@@ -5,14 +5,16 @@
 背景：本机扩散模型（Qwen-Image-2.1 Turbo）画小字中文必然出错（像素不够 + 画像素不是排版）。
 专题总结图天然带「标题 + 3–6 个板块 + 每块 1–2 个关键词」多处中文，纯模型出图常乱码；
 本脚本把「图」和「字」拆开：文字/卡片/图标/箭头全部由 HTML/CSS + 内联 SVG 渲染（100% 正确、约 1–2 秒、0 积分），
-底图默认纯 CSS 矢量装饰（渐变天空 / 水彩叶 / 飞鸟 / 城市天际线 / 波浪），可选 --bg ai 调本机模型只生成无文字底图。
+底图默认纯 CSS 矢量装饰，可选 --bg ai 调本机模型只生成无文字底图。
 
-与 local-image-gen/scripts/poster.py 同源（GA成都 / 图文卡版式），改一处要同步另一处（见 LESSONS.md）。
+风格不再固定：渲染器吃「主题风格包（style.json）的 poster 契约」——皮肤（背景/墨色/色板/装饰/卡片/徽章/胶囊）
+与版式（行 / 网格 / 步骤 / 泳道 / 分层 / 清单 / 警示 / 中心辐射）都随命中的风格包动态决定；
+未传契约时保持旧 GA成都（cankao）默认皮肤与版式，行为不变。
 
 用法：
   python3 topic_poster.py doctor
   python3 topic_poster.py render --overview overview.json --out x.png [--width 1200 --height 900]
-                                 [--theme light|dark] [--bg css|ai] [--scale 2]
+                                 [--theme light|dark] [--bg css|ai] [--scale 2] [--style gov|tech|...]
 
 约定：日志写 stderr，结果 JSON 写 stdout（一行）。退出码：0 成功；2 有告警（文字溢出 / AI 底图回退）/无 Chrome；1 致命错误。
 """
@@ -55,21 +57,181 @@ PALETTE = {
 ORDER = ["blue", "cyan", "green", "orange", "purple", "indigo"]   # 红/粉留给避坑警示，不参与自动循环
 
 
-def pick_color(card, idx):
-    """卡片颜色：显式 card.color 优先（支持色名或 #RRGGBB），否则按 ORDER 循环。"""
+# ------------------------------------------------------------------ 颜色派生（风格包给 hex 色板，这里派生浅/深/底/边/影）
+def _hex_rgb(col):
+    h = str(col or "").strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) != 6:
+        return (46, 134, 255)
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return (46, 134, 255)
+
+
+def _rgb_hex(rgb):
+    return "#%02X%02X%02X" % tuple(max(0, min(255, int(round(x)))) for x in rgb)
+
+
+def mix_color(a, b, t):
+    ra, rb = _hex_rgb(a), _hex_rgb(b)
+    return _rgb_hex([ra[i] + (rb[i] - ra[i]) * t for i in range(3)])
+
+
+def rgba_color(col, alpha):
+    r, g, b = _hex_rgb(col)
+    return "rgba(%d,%d,%d,%.2f)" % (r, g, b, alpha)
+
+
+def derive_color(hexcol):
+    """由单个 hex 主色派生一套卡片色（c 主色 / l 浅色 / bg 淡底 / bd 描边 / txt 深字 / sh 投影 / ring 环）。"""
+    h = str(hexcol or "").strip()
+    if not (h.startswith("#") and len(h) in (4, 7)):
+        h = "#2E86FF"
+    return {
+        "c": h, "l": mix_color(h, "#FFFFFF", 0.44), "bg": rgba_color(h, 0.13),
+        "bd": rgba_color(h, 0.38), "txt": mix_color(h, "#000000", 0.30),
+        "sh": rgba_color(h, 0.42), "ring": "rgba(255,255,255,.55)",
+    }
+
+
+def pick_color(card, idx, palette=None):
+    """卡片颜色：显式 card.color 优先（色名或 #RRGGBB）；否则用风格包色板（循环）或旧马卡龙 ORDER 循环。"""
     col = (card.get("color") or "").strip()
     if col in PALETTE:
         return PALETTE[col]
-    if col.startswith("#") and len(col) == 7:
-        base = {"c": col, "l": "#FFFFFF", "bg": "rgba(120,140,170,.10)", "bd": "rgba(120,140,170,.3)",
-                "txt": "#334155", "sh": "rgba(60,80,110,.35)", "ring": "rgba(255,255,255,.9)"}
-        return base
-    return PALETTE[ORDER[idx % len(ORDER)]]
+    if col.startswith("#") and len(col) in (4, 7):
+        return derive_color(col)
+    if palette:
+        return derive_color(palette[int(idx) % len(palette)])
+    return PALETTE[ORDER[int(idx) % len(ORDER)]]
 
 
 def css_vars(style):
     return ("--c:%s;--l:%s;--bg:%s;--bd:%s;--txt:%s;--sh:%s;--ring:%s;" %
             (style["c"], style["l"], style["bg"], style["bd"], style["txt"], style["sh"], style["ring"]))
+
+
+# ------------------------------------------------------------------ 皮肤（风格包 poster 契约 → 归一化）
+DEFAULT_SKIN = {
+    "template": "ga-chengdu", "theme": "light", "layout": "row", "title_font": "serif",
+    "accent": "#FF6A1F",
+    "bg": "linear-gradient(180deg,#FFFFFF 0%,#F5FAFF 48%,#E7F1FC 100%)",
+    "ink": "#16253F", "sub": "#5D6F87", "muted": "#7D8CA1",
+    "palette": None, "decor": ["skyline"],
+    "card": {"bg": "linear-gradient(180deg,rgba(255,255,255,.96) 0%,var(--bg) 100%)",
+             "border": "var(--bd)", "radius": 20,
+             "shadow": "0 10px 24px -12px rgba(22,37,63,.28), inset 0 1px 0 rgba(255,255,255,.8)"},
+    "badge": {"radius": "50%", "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%)",
+              "shadow": "0 10px 20px -6px var(--sh), 0 0 0 6px var(--ring)"},
+    "pill": {"bg": "linear-gradient(180deg,rgba(255,255,255,.92),var(--bg))", "border": "var(--bd)",
+             "color": "var(--txt)", "shadow": "0 6px 14px -8px var(--sh)"},
+    "mini_bg": "#FFFFFF", "bg_prompt": None,
+}
+DARK_GENERIC = {
+    "accent": "#FFD166",
+    "bg": "linear-gradient(180deg,#0A1733 0%,#0F2557 55%,#12306B 100%)",
+    "ink": "#F4F8FF", "sub": "#A9C3EA", "muted": "#A9C0E4",
+    "card": {"bg": "linear-gradient(180deg,rgba(255,255,255,.13) 0%,rgba(255,255,255,.04) 100%)",
+             "border": "rgba(255,255,255,.20)", "radius": 20,
+             "shadow": "0 10px 24px -12px rgba(0,0,0,.55)"},
+    "badge": {"radius": "50%", "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%)",
+              "shadow": "0 10px 22px -4px var(--sh), 0 0 0 5px rgba(255,255,255,.08)"},
+    "pill": {"bg": "linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.04))",
+             "border": "rgba(255,255,255,.22)", "color": "#CFE4FF",
+             "shadow": "0 6px 14px -8px rgba(0,0,0,.5)"},
+    "mini_bg": "rgba(255,255,255,.10)", "bg_prompt": None,
+}
+LIGHT_GENERIC = {
+    "accent": "#FF6A1F",
+    "bg": "linear-gradient(180deg,#FFFFFF 0%,#F5FAFF 48%,#E7F1FC 100%)",
+    "ink": "#16253F", "sub": "#5D6F87", "muted": "#7D8CA1",
+    "card": {"bg": "linear-gradient(180deg,rgba(255,255,255,.96) 0%,var(--bg) 100%)",
+             "border": "var(--bd)", "radius": 20,
+             "shadow": "0 10px 24px -12px rgba(22,37,63,.28), inset 0 1px 0 rgba(255,255,255,.8)"},
+    "badge": {"radius": "50%", "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%)",
+              "shadow": "0 10px 20px -6px var(--sh), 0 0 0 6px var(--ring)"},
+    "pill": {"bg": "linear-gradient(180deg,rgba(255,255,255,.92),var(--bg))", "border": "var(--bd)",
+             "color": "var(--txt)", "shadow": "0 6px 14px -8px var(--sh)"},
+    "mini_bg": "#FFFFFF", "bg_prompt": None,
+}
+
+
+def _skin_merge(dst, src):
+    for k, v in (src or {}).items():
+        if k == "alt":
+            continue
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            dst[k].update(v)
+        else:
+            dst[k] = json.loads(json.dumps(v))
+
+
+def normalize_skin(contract=None, theme=None, layout=None):
+    """把风格包 poster 契约归一化成渲染皮肤；contract 为空 → 旧 GA成都内置皮肤（builtin=True，行为不变）。"""
+    base = json.loads(json.dumps(DEFAULT_SKIN))
+    if not isinstance(contract, dict) or not contract:
+        base["builtin"] = True
+        want = str(theme or "light").lower()
+        if want == "dark":
+            _skin_merge(base, DARK_GENERIC)
+        base["theme"] = "dark" if want == "dark" else "light"
+        base["layout"] = layout or base.get("layout") or "row"
+        base["template"] = "ga-chengdu"
+        return base
+    _skin_merge(base, contract)
+    declared = "dark" if str(base.get("theme") or "light").lower() == "dark" else "light"
+    want = "dark" if str(theme or declared).lower() == "dark" else "light"
+    if want != declared:
+        alt = contract.get("alt") if isinstance(contract.get("alt"), dict) else None
+        if alt and ("dark" if str(alt.get("theme") or want).lower() == "dark" else "light") == want:
+            _skin_merge(base, alt)
+        else:
+            _skin_merge(base, DARK_GENERIC if want == "dark" else LIGHT_GENERIC)
+    base["theme"] = want
+    base["builtin"] = False
+    base["layout"] = layout or base.get("layout") or "row"
+    return base
+
+
+def _radius(v, default="16px"):
+    if isinstance(v, (int, float)):
+        return "%spx" % v
+    return str(v or default)
+
+
+def skin_css(skin):
+    """风格包皮肤覆盖 CSS（后置 + .poster.skin 更高特异性，压过旧 GA成都/深色默认样式）。"""
+    if not skin or skin.get("builtin"):
+        return ""
+    c = skin.get("card") or {}
+    b = skin.get("badge") or {}
+    p = skin.get("pill") or {}
+    out = [
+        ".poster.skin{background:%s;color:%s}" % (skin.get("bg"), skin.get("ink")),
+        ".poster.skin .title{color:%s}" % skin.get("ink"),
+        ".poster.skin .sub{color:%s}" % skin.get("sub"),
+        ".poster.skin .ct{color:%s}" % skin.get("ink"),
+        ".poster.skin .cd{color:%s}" % skin.get("muted"),
+        ".poster.skin .core .kt{color:%s}" % skin.get("ink"),
+        ".poster.skin .core .cl{color:%s;background:%s;border-color:%s}" % (
+            skin.get("ink"), skin.get("mini_bg"), c.get("border")),
+    ]
+    for sel in (".card", ".gcard", ".fcard", ".core", ".hcard", ".hubcore"):
+        out.append(".poster.skin %s{background:%s;border-color:%s;border-radius:%s;box-shadow:%s}" % (
+            sel, c.get("bg"), c.get("border"), _radius(c.get("radius"), "16px"), c.get("shadow") or "none"))
+    out.append(".poster.skin .ic{background:%s;border-radius:%s;box-shadow:%s}" % (
+        b.get("bg"), _radius(b.get("radius"), "50%"), b.get("shadow") or "none"))
+    out.append(".poster.skin .pill{background:%s;border-color:%s;color:%s;box-shadow:%s}" % (
+        p.get("bg"), p.get("border"), p.get("color"), p.get("shadow") or "none"))
+    return "\n".join(out)
+
+
+def skin_inline_vars(skin):
+    """挂到 .poster 上的少量具体值变量，供新布局里的装饰/正文引用（不做跨元素 var 嵌套）。"""
+    return ("--sk-ink:%s;--sk-sub:%s;--sk-muted:%s;--sk-mini:%s;--sk-accent:%s;" %
+            (skin.get("ink"), skin.get("sub"), skin.get("muted"), skin.get("mini_bg"), skin.get("accent")))
 
 
 # ------------------------------------------------------------------ 内联 SVG 线性图标（24×24，白色描边）
@@ -207,7 +369,220 @@ def _bird(x, y, s=1.0, col="#54708F"):
             'fill="none" stroke="%s" stroke-width="2.2" stroke-linecap="round" opacity=".78"/></g>' % (x, y, s, col))
 
 
-def decor_svg(W, H, theme="light"):
+def _decor_paper(W, H, theme, sk):
+    ink = sk.get("ink") or "#16253F"
+    op = ".5" if theme == "light" else ".35"
+    parts = ['<defs><radialGradient id="pp1" cx="12%%" cy="8%%" r="55%%"><stop offset="0" stop-color="%s" stop-opacity=".07"/><stop offset="1" stop-color="%s" stop-opacity="0"/></radialGradient>'
+             '<radialGradient id="pp2" cx="88%%" cy="92%%" r="50%%"><stop offset="0" stop-color="%s" stop-opacity=".06"/><stop offset="1" stop-color="%s" stop-opacity="0"/></radialGradient></defs>'
+             % (ink, ink, ink, ink),
+             '<rect x="0" y="0" width="%d" height="%d" fill="url(#pp1)"/>' % (W, H),
+             '<rect x="0" y="0" width="%d" height="%d" fill="url(#pp2)"/>' % (W, H)]
+    # 淡纸纹横线
+    import random
+    rnd = random.Random(7)
+    for i in range(26):
+        y = rnd.randint(8, H - 8)
+        x0 = rnd.randint(0, max(1, W - 180))
+        ln = rnd.randint(60, 220)
+        parts.append('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1" opacity=".05"/>' % (x0, y, x0 + ln, y, ink))
+    parts.append('<rect x="18" y="18" width="%d" height="%d" rx="10" fill="none" stroke="%s" stroke-width="1.6" opacity="%s"/>'
+                 % (W - 36, H - 36, ink, ".10" if theme == "light" else ".14"))
+    return "".join(parts), op
+
+
+def _decor_meander(W, H, theme, sk):
+    acc = sk.get("accent") or "#B3261E"
+    s = 28
+    def keypath(x0, y0, n):
+        d = []
+        for i in range(n):
+            x = x0 + i * s * 1.5
+            d.append("M%.1f %.1f h%.1f v-%.1f h-%.1f v%.1f h%.1f" % (x, y0, s * 1.2, s, s * 0.75, s * 0.62, s * 0.38))
+        return " ".join(d)
+    n = max(2, int((W * 0.30) / (s * 1.5)))
+    parts = [
+        '<g fill="none" stroke="%s" stroke-width="3" stroke-linecap="square" opacity=".22">' % acc,
+        '<path d="%s"/>' % keypath(26, 30, n),
+        '<path d="%s"/>' % keypath(26, 76, n),
+        '<g transform="translate(%d,%d) rotate(180)">' % (W - 26, H - 30),
+        '<path d="%s"/></g>' % keypath(-n * s * 1.5, 0, n),
+        '<g transform="translate(%d,%d) rotate(180)">' % (W - 26, H - 24),
+        '<path d="%s"/></g>' % keypath(-n * s * 1.5, -46, n),
+        '</g>',
+    ]
+    return "".join(parts), ".22"
+
+
+def _decor_seal(W, H, theme, sk):
+    acc = sk.get("accent") or "#B3261E"
+    sz = 52
+    x, y = W - sz - 42, int(H * 0.165)
+    k = sz / 60.0
+    parts = [
+        '<g transform="translate(%d,%d) scale(%.2f)" opacity=".78">' % (x, y, k),
+        '<rect x="0" y="0" width="60" height="60" rx="6" fill="none" stroke="%s" stroke-width="4"/>' % acc,
+        '<rect x="9" y="28" width="42" height="4" rx="1" fill="%s"/>' % acc,
+        '<rect x="9" y="10" width="16" height="4" rx="1" fill="%s"/><rect x="35" y="10" width="16" height="4" rx="1" fill="%s"/>' % (acc, acc),
+        '<rect x="28" y="8" width="4" height="46" rx="1" fill="%s"/>' % acc,
+        '<rect x="9" y="40" width="16" height="4" rx="1" fill="%s"/><rect x="35" y="40" width="16" height="4" rx="1" fill="%s"/>' % (acc, acc),
+        '<rect x="9" y="48" width="42" height="4" rx="1" fill="%s"/>' % acc,
+        '</g>',
+    ]
+    return "".join(parts), ".78"
+
+
+def _decor_grid(W, H, theme, sk):
+    col = sk.get("accent") or "#1F6FEB"
+    parts = ['<g stroke="%s" stroke-width="1" opacity="%s">' % (col, ".10" if theme == "light" else ".14")]
+    step = 48
+    for x in range(0, W + step, step):
+        parts.append('<line x1="%d" y1="0" x2="%d" y2="%d"/>' % (x, x, H))
+    for y in range(0, H + step, step):
+        parts.append('<line x1="0" y1="%d" x2="%d" y2="%d"/>' % (y, W, y))
+    parts.append('</g>')
+    return "".join(parts), ".10"
+
+
+def _decor_circuit(W, H, theme, sk):
+    col = sk.get("accent") or "#1F6FEB"
+    c2 = (sk.get("palette") or [col, "#12A5B8"])[1]
+    op = ".55" if theme == "light" else ".7"
+    def trace(x0, y0, pts, colr):
+        d = "M%d %d " % (x0, y0) + " ".join("L%d %d" % (x0 + px, y0 + py) for px, py in pts)
+        out = ['<path d="%s" fill="none" stroke="%s" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/>' % (d, colr)]
+        for px, py in [(0, 0)] + pts:
+            out.append('<circle cx="%d" cy="%d" r="4.5" fill="%s" opacity=".7"/>' % (x0 + px, y0 + py, colr))
+        return "".join(out)
+    parts = [
+        trace(20, H * 0.30, [(60, 0), (60, 40), (130, 40), (130, 0)], col),
+        trace(20, H * 0.42, [(90, 0), (90, 60), (170, 60)], c2),
+        trace(W - 20, H * 0.62, [(-70, 0), (-70, -50), (-150, -50)], c2),
+        trace(W - 20, H * 0.76, [(-110, 0), (-110, -70), (-40, -70), (-40, -110)], col),
+    ]
+    return "".join(parts), op
+
+
+def _decor_ink(W, H, theme, sk):
+    ink = sk.get("ink") or "#2E2A22"
+    acc = sk.get("accent") or "#8C3B32"
+    y = H - 10
+    parts = [
+        '<path d="M0 %d C %d %d, %d %d, %d %d S %d %d, %d %d L %d %d L 0 %d Z" fill="%s" opacity=".10"/>' % (
+            y, W * .12, y - 56, W * .24, y - 22, W * .36, y - 44, W * .52, y - 70, W * .64, y - 30, W, y - 40, H, ink),
+        '<path d="M0 %d C %d %d, %d %d, %d %d S %d %d, %d %d L %d %d L 0 %d Z" fill="%s" opacity=".07"/>' % (
+            y + 6, W * .18, y - 26, W * .34, y - 6, W * .5, y - 20, W * .72, y - 40, W * .86, y - 10, W, y - 16, H, ink),
+        '<path d="M24 92 C 120 60, 190 74, 250 54 C 200 88, 120 96, 24 92 Z" fill="%s" opacity=".14"/>' % acc,
+        '<path d="M36 116 C 100 100, 150 106, 200 96 C 160 116, 96 122, 36 116 Z" fill="%s" opacity=".10"/>' % acc,
+    ]
+    return "".join(parts), ".9"
+
+
+def _decor_hex(W, H, theme, sk):
+    import math
+    col = (sk.get("palette") or ["#20C2D6"])[2] if len(sk.get("palette") or []) > 2 else (sk.get("accent") or "#F5A623")
+    r = 30
+    dx = r * 1.732
+    dy = r * 1.5
+    parts = ['<g fill="none" stroke="%s" stroke-width="1.4" opacity="%s">' % (col, ".12" if theme == "dark" else ".10")]
+    rows = int(H / dy) + 2
+    cols = int(W / dx) + 2
+    for j in range(rows):
+        for i in range(cols):
+            cx = i * dx + (dx / 2 if j % 2 else 0)
+            cy = j * dy
+            if cx > W + r or cy > H + r:
+                continue
+            pts = []
+            for k in range(6):
+                a = math.radians(60 * k)
+                pts.append("%.1f,%.1f" % (cx + r * math.cos(a), cy + r * math.sin(a)))
+            parts.append('<polygon points="%s"/>' % " ".join(pts))
+    parts.append('</g>')
+    return "".join(parts), ".12"
+
+
+def _decor_radar(W, H, theme, sk):
+    col = (sk.get("palette") or ["#20C2D6"])[2 % max(1, len(sk.get("palette") or ["#20C2D6"]))] if sk.get("palette") else "#20C2D6"
+    cx, cy = W - 90, 96
+    parts = ['<g fill="none" stroke="%s" stroke-width="2" opacity=".22">' % col]
+    for rr in (36, 70, 104, 138):
+        parts.append('<circle cx="%d" cy="%d" r="%d"/>' % (cx, cy, rr))
+    parts.append('<line x1="%d" y1="%d" x2="%d" y2="%d"/>' % (cx, cy, cx - 138, cy + 40))
+    parts.append('<line x1="%d" y1="%d" x2="%d" y2="%d"/>' % (cx, cy, cx - 120, cy - 70))
+    parts.append('</g><circle cx="%d" cy="%d" r="5" fill="%s" opacity=".55"/>' % (cx, cy, col))
+    return "".join(parts), ".22"
+
+
+def _decor_alert(W, H, theme, sk):
+    acc = sk.get("accent") or "#F5A623"
+    h = 26
+    parts = ['<g opacity=".55">']
+    parts.append('<rect x="0" y="%d" width="%d" height="%d" fill="%s" opacity=".16"/>' % (H - h, W, h, acc))
+    parts.append('<g fill="%s" opacity=".38">' % acc)
+    step = 46
+    for x in range(-h, W + h, step):
+        parts.append('<polygon points="%d,%d %d,%d %d,%d %d,%d"/>' % (x, H - h, x + 14, H - h, x + 14 + h, H, x + h, H))
+    parts.append('</g></g>')
+    return "".join(parts), ".55"
+
+
+def _decor_minimal(W, H, theme, sk):
+    acc = sk.get("accent") or "#D7263D"
+    ink = sk.get("ink") or "#111111"
+    parts = [
+        '<line x1="44" y1="34" x2="%d" y2="34" stroke="%s" stroke-width="1.4" opacity=".30"/>' % (W - 44, ink),
+        '<rect x="46" y="52" width="16" height="16" fill="%s" opacity=".88"/>' % acc,
+        '<rect x="%d" y="%d" width="74" height="74" fill="none" stroke="%s" stroke-width="1.4" opacity=".35"/>' % (W - 120, H - 116, ink),
+        '<line x1="44" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1.4" opacity=".22"/>' % (H - 34, W - 44, H - 34, ink),
+    ]
+    return "".join(parts), ".8"
+
+
+def _decor_dots(W, H, theme, sk):
+    col = sk.get("accent") or "#1F6FEB"
+    parts = ['<g fill="%s" opacity="%s">' % (col, ".14" if theme == "light" else ".20")]
+    step = 36
+    for j, y in enumerate(range(22, H, step)):
+        for i, x in enumerate(range(22 + (18 if j % 2 else 0), W, step)):
+            if (i + j) % 5 == 0:
+                parts.append('<circle cx="%d" cy="%d" r="2.2"/>' % (x, y))
+    parts.append('</g>')
+    return "".join(parts), ".14"
+
+
+DECOR_FNS = {
+    "paper": _decor_paper, "meander": _decor_meander, "seal": _decor_seal, "grid": _decor_grid,
+    "circuit": _decor_circuit, "ink": _decor_ink, "hex": _decor_hex, "radar": _decor_radar,
+    "alert": _decor_alert, "minimal": _decor_minimal, "dots": _decor_dots,
+}
+
+
+def decor_svg(W, H, theme="light", skin=None):
+    """背景装饰 SVG：内置皮肤或 decor 含 skyline 走旧 GA成都矢量（天际线/波浪/叶/云/飞鸟）；否则按皮肤 decor 列表分派。"""
+    decor = list((skin or {}).get("decor") or ["skyline"])
+    builtin = True if skin is None else bool(skin.get("builtin"))
+    if builtin and decor == ["skyline"]:
+        return _decor_skyline_legacy(W, H, theme)
+    if "skyline" in decor:
+        parts = [_decor_skyline_legacy(W, H, theme)]
+        for d in decor:
+            fn = DECOR_FNS.get(d)
+            if fn:
+                seg, _ = fn(W, H, theme, skin)
+                parts.append(seg)
+        return ('<svg class="decor" viewBox="0 0 %d %d" width="%d" height="%d" preserveAspectRatio="none" aria-hidden="true">%s</svg>'
+                % (W, H, W, H, "".join(parts)))
+    parts = []
+    for d in decor:
+        fn = DECOR_FNS.get(d)
+        if fn:
+            seg, _ = fn(W, H, theme, skin or {})
+            parts.append(seg)
+    return ('<svg class="decor" viewBox="0 0 %d %d" width="%d" height="%d" preserveAspectRatio="none" aria-hidden="true">%s</svg>'
+            % (W, H, W, H, "".join(parts)))
+
+
+def _decor_skyline_legacy(W, H, theme="light"):
     if theme == "light":
         sky = ("#E2EFFD", "#B5D1F2"); w1 = ("#DDEBFC", "#C6DCF6"); w2 = ("#EAF4FF", "#D3E5F9")
         birdc = "#56769A"
@@ -431,9 +806,16 @@ def est_title_size(n_chars, W, base=None):
 
 
 # ------------------------------------------------------------------ 模板：ga-chengdu（横排卡片 / 网格）
+def _spec_palette(spec):
+    sk = spec.get("skin") if isinstance(spec.get("skin"), dict) else {}
+    pal = sk.get("palette")
+    return pal if isinstance(pal, list) and pal else None
+
+
 def build_ga_chengdu(spec):
     W, H = spec["size"]
     cards = spec["cards"]
+    palette = _spec_palette(spec)
     n = len(cards)
     pills = spec.get("pills") or []
     layout = spec.get("layout")
@@ -472,7 +854,7 @@ def build_ga_chengdu(spec):
         rowbot = max(round(H * 0.135) + (0 if pills else round(H * 0.03)), H - rowtop - round(H * 0.50))
         cells = []
         for i, c in enumerate(cards):
-            st = pick_color(c, i)
+            st = pick_color(c, i, palette)
             cells.append(
                 '<div class="cell" style="%s">'
                 '<div class="ic">%s</div>'
@@ -502,7 +884,7 @@ def build_ga_chengdu(spec):
         rowbot = (round(H * 0.135) if pills else round(H * 0.03))
         gcards = []
         for i, c in enumerate(cards):
-            st = pick_color(c, i)
+            st = pick_color(c, i, palette)
             gcards.append(
                 '<div class="gcard" data-box data-tag="g%d" style="%s">'
                 '<div class="ic">%s</div>'
@@ -523,7 +905,7 @@ def build_ga_chengdu(spec):
         pg = 20
         items = []
         for i, p in enumerate(pills):
-            st = PALETTE[ORDER[(i + 2) % len(ORDER)]]
+            st = pick_color({}, i + 2, palette)
             items.append('<div class="pill" data-box data-tag="pill%d" style="%s"><span class="fit" data-minfs="13">%s</span></div>'
                          % (i + 1, css_vars(st), esc(p)))
         pills_html = '<div class="pills">%s</div>' % "".join(items)
@@ -533,7 +915,406 @@ def build_ga_chengdu(spec):
     return head, body, pills_html, layout_css, icons_links
 
 
-# ------------------------------------------------------------------ Chrome 无头渲染
+# ------------------------------------------------------------------ 多版式（步骤 / 泳道 / 分层 / 清单 / 警示 / 中心辐射）
+LAYOUT_BY_SIGNAL = {
+    "steps": "steps", "swimlane": "columns", "layers": "layers", "pitfalls": "alert",
+    "relations": "hub", "topology": "hub", "checklist": "checklist", "dark": "row", "concept": "hub",
+}
+_SIGNAL_CACHE = {}
+
+
+def _signal_keywords():
+    """读取 cankao variants 的结构关键词（与 card_illustration.layout_signal_scores 同一份数据）。"""
+    if "kw" in _SIGNAL_CACHE:
+        return _SIGNAL_CACHE["kw"]
+    kw = {}
+    try:
+        with open(os.path.join(HERE, "..", "references", "illustration-styles", "cankao", "style.json"), encoding="utf-8") as f:
+            data = json.load(f) or {}
+        for vid, v in (data.get("variants") or {}).items():
+            if isinstance(v, dict):
+                kw[vid] = (list(v.get("keywords") or []), list(v.get("anti_keywords") or []))
+    except (OSError, ValueError):
+        kw = {}
+    _SIGNAL_CACHE["kw"] = kw
+    return kw
+
+
+def signal_layout_from_text(text, default="row", threshold=3):
+    """按总览文字的结构信号（steps/swimlane/layers/pitfalls/relations/topology/checklist）挑版式，低于阈值用 default。"""
+    kw = _signal_keywords()
+    text = str(text or "")
+    best = None
+    for vid, (keys, antis) in kw.items():
+        if vid not in LAYOUT_BY_SIGNAL:
+            continue
+        sc = sum(text.count(k) for k in keys) - 2 * sum(text.count(k) for k in antis)
+        if sc >= threshold and (best is None or sc > best[0]):
+            best = (sc, vid)
+    if not best:
+        return default
+    return LAYOUT_BY_SIGNAL.get(best[1], default)
+
+
+def _head_block(spec):
+    W, H = spec["size"]
+    title_plain = spec["title"]
+    ts = est_title_size(len(title_plain), W, spec.get("title_size"))
+    th = title_html(title_plain, spec.get("title_hl"))
+    if spec.get("subtitle"):
+        return (
+            '<div class="tblock">'
+            '<div class="title fit" data-box data-tag="title" data-minfs="30" id="title" style="font-size:%dpx">%s</div>'
+            '<div class="sub fit" data-box data-tag="sub" data-minfs="13" id="sub"><span class="ln"></span><span class="stxt">%s</span><span class="ln"></span></div>'
+            '</div>' % (ts, th, esc(spec.get("subtitle", "")))
+        )
+    return (
+        '<div class="tblock">'
+        '<div class="title fit" data-box data-tag="title" data-minfs="30" id="title" style="font-size:%dpx">%s</div>'
+        '</div>' % (ts, th)
+    )
+
+
+def _pills_block(spec, layout_css):
+    W, H = spec["size"]
+    tw = round(W * 0.885)
+    pills = spec.get("pills") or []
+    if not pills:
+        return "", layout_css
+    palette = _spec_palette(spec)
+    ph = round(H * 0.072)
+    pf = round(W * 0.0172)
+    pg = 20
+    items = []
+    for i, p in enumerate(pills):
+        st = pick_color({}, i + 2, palette)
+        items.append('<div class="pill" data-box data-tag="pill%d" style="%s"><span class="fit" data-minfs="13">%s</span></div>'
+                     % (i + 1, css_vars(st), esc(p)))
+    html = '<div class="pills">%s</div>' % "".join(items)
+    layout_css += fill_tpl("""
+.pills{bottom:@@PB@@px;gap:@@PG@@px}
+.pill{height:@@PH@@px;font-size:@@PF@@px;max-width:%dpx}""" % tw, PB=round(H * 0.032), PG=pg, PH=ph, PF=pf)
+    return html, layout_css
+
+
+def _body_top_bot(spec, top_ratio=0.275):
+    W, H = spec["size"]
+    top = round(H * top_ratio)
+    bot = round(H * 0.135) if (spec.get("pills") or []) else round(H * 0.03)
+    return top, bot
+
+
+def _split_items(card):
+    desc = str(card.get("desc") or "").strip()
+    if not desc:
+        return []
+    parts = [x.strip() for x in re.split(r"\s*[·•]\s*", desc) if x.strip()]
+    return parts or [desc]
+
+
+# ---- 步骤时间轴（steps）：横排卡片 + 虚线轨道 + 序号徽章
+def build_steps(spec):
+    W, H = spec["size"]
+    cards = spec["cards"]
+    palette = _spec_palette(spec)
+    n = len(cards)
+    head = _head_block(spec)
+    mx = round(W * 0.036)
+    top, bot = _body_top_bot(spec)
+    gap = 30 if n <= 5 else 22
+    ic = 82 if n <= 5 else (70 if n == 6 else 62)
+    ct = 23 if n <= 5 else (20 if n == 6 else 18)
+    cd = 15 if n <= 5 else (13.5 if n == 6 else 12.5)
+    cells = []
+    links = []
+    for i, c in enumerate(cards):
+        st = pick_color(c, i, palette)
+        cells.append(
+            '<div class="cell" id="c%d" style="%s">'
+            '<div class="ic">%s</div>'
+            '<div class="card" data-box data-tag="step%d">'
+            '<div class="sno">%02d</div>'
+            '<div class="ct fit" data-minfs="12">%s</div>%s'
+            '</div></div>' % (
+                i, css_vars(st), icon_svg(c.get("icon", "")), i + 1, i + 1, esc(c.get("title", "")),
+                ('<div class="cd fit" data-minfs="9">%s</div>' % esc(c["desc"])) if c.get("desc") else ""))
+        if i < n - 1:
+            links.append(["c%d" % i, "c%d" % (i + 1), "h"])
+    body = '<div class="row steps" style="--n:%d">%s</div>' % (n, "".join(cells))
+    layout_css = fill_tpl("""
+.row.steps{top:@@TOP@@px;bottom:@@BOT@@px;left:@@MX@@px;right:@@MX@@px;gap:@@GAP@@px}
+.row.steps::before{content:"";position:absolute;left:calc(50%/@@N@@);right:calc(50%/@@N@@);top:calc(@@IC@@px / 2 - 1.5px);height:3px;z-index:0;
+  background:repeating-linear-gradient(90deg,var(--sk-sub,#94a3b8) 0 9px,transparent 9px 18px);opacity:.4;border-radius:2px}
+.row.steps .cell{z-index:1}
+.row.steps .cell .ic{width:@@IC@@px;height:@@IC@@px;margin-bottom:calc(@@IC@@px / -2);z-index:2}
+.row.steps .card{padding:calc(@@IC@@px / 2 + 26px) 12px 16px;position:relative}
+.row.steps .ct{font-size:@@CT@@px}.row.steps .cd{font-size:@@CD@@px}
+.row.steps .sno{position:absolute;left:12px;top:8px;font:800 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.06em;color:var(--c);opacity:.9}
+""", TOP=top, BOT=bot, MX=mx, GAP=gap, N=n, IC=ic, CT=ct, CD=cd)
+    pills_html, layout_css = _pills_block(spec, layout_css)
+    return head, body, pills_html, layout_css, json.dumps(links)
+
+
+# ---- 分层结构（layers）：纵向层级条带
+def build_layers(spec):
+    W, H = spec["size"]
+    cards = spec["cards"]
+    palette = _spec_palette(spec)
+    n = len(cards)
+    head = _head_block(spec)
+    mx = round(W * 0.042)
+    top, bot = _body_top_bot(spec)
+    gap = 14 if n <= 5 else 10
+    lt = 24 if n <= 5 else 21
+    ld = 15 if n <= 5 else 13.5
+    rows = []
+    for i, c in enumerate(cards):
+        st = pick_color(c, i, palette)
+        rows.append(
+            '<div class="layer" data-box data-tag="layer%d" id="c%d" style="%s">'
+            '<div class="lic">%s</div>'
+            '<div class="lt fit" data-minfs="13">%s</div>%s'
+            '<div class="lno">%02d / %02d</div>'
+            '</div>' % (
+                i + 1, i, css_vars(st), icon_svg(c.get("icon", "")), esc(c.get("title", "")),
+                ('<div class="ld fit" data-minfs="9">%s</div>' % esc(c["desc"])) if c.get("desc") else "",
+                i + 1, n))
+    body = '<div class="layers">%s</div>' % "".join(rows)
+    layout_css = fill_tpl("""
+.layers{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@TOP@@px;bottom:@@BOT@@px;z-index:2;display:flex;flex-direction:column;gap:@@GAP@@px}
+.layer{flex:1;min-height:0;min-width:0;position:relative;overflow:hidden;display:flex;align-items:center;gap:18px;padding:8px 20px 8px 18px;border-radius:16px;
+  background:var(--bg);border:1.5px solid var(--bd);border-left:7px solid var(--c)}
+.layers .layer:nth-child(even){margin-left:@@IND@@px}
+.layers .layer:nth-child(odd){margin-right:@@IND@@px}
+.layer .lic{flex:none;width:@@LIC@@px;height:@@LIC@@px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(135deg,var(--c),var(--l));box-shadow:0 8px 16px -8px var(--sh)}
+.layer .lic svg{width:56%;height:56%;display:block}
+.layer .lt{flex:none;max-width:44%;font-size:@@LT@@px;font-weight:800;color:var(--sk-ink,#16253F);line-height:1.25;white-space:nowrap;overflow:hidden;text-align:left}
+.layer .ld{flex:1;min-width:0;font-size:@@LD@@px;color:var(--sk-muted,#7D8CA1);line-height:1.35;text-align:left;overflow:hidden}
+.layer .lno{flex:none;font:800 13px/1 ui-monospace,Menlo,monospace;color:var(--sk-sub,#5D6F87);opacity:.75;letter-spacing:.06em}
+""", MX=mx, TOP=top, BOT=bot, GAP=gap, IND=round(W * 0.022), LIC=round(H * (0.075 if n <= 4 else 0.062)), LT=lt, LD=ld)
+    pills_html, layout_css = _pills_block(spec, layout_css)
+    return head, body, pills_html, layout_css, "[]"
+
+
+# ---- 主题泳道（columns）：列头着色 + 列内条目卡
+def build_columns(spec):
+    W, H = spec["size"]
+    cards = spec["cards"]
+    palette = _spec_palette(spec)
+    n = len(cards)
+    head = _head_block(spec)
+    mx = round(W * 0.036)
+    top, bot = _body_top_bot(spec)
+    gap = 22 if n <= 4 else 16
+    cols = []
+    for i, c in enumerate(cards):
+        st = pick_color(c, i, palette)
+        items = _split_items(c)
+        minis = "".join('<div class="mini fit" data-minfs="10">%s</div>' % esc(x) for x in items[:6])
+        if not minis:
+            minis = '<div class="mini fit" data-minfs="10">%s</div>' % esc(c.get("title", ""))
+        cols.append(
+            '<div class="col" style="%s">'
+            '<div class="colh" data-box data-tag="colh%d" id="c%d"><span class="cic">%s</span>'
+            '<span class="ct fit" data-minfs="12">%s</span></div>'
+            '<div class="colb" data-box data-tag="col%d">%s</div></div>' % (
+                css_vars(st), i + 1, i, icon_svg(c.get("icon", "")), esc(c.get("title", "")), i + 1, minis))
+    body = '<div class="cols" style="--n:%d">%s</div>' % (n, "".join(cols))
+    layout_css = fill_tpl("""
+.cols{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@TOP@@px;bottom:@@BOT@@px;z-index:2;display:grid;grid-template-columns:repeat(@@N@@,1fr);gap:@@GAP@@px}
+.col{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:16px;background:var(--bg);border:1.5px solid var(--bd);box-shadow:0 10px 22px -16px var(--sh)}
+.colh{flex:none;display:flex;align-items:center;gap:10px;padding:11px 12px;background:linear-gradient(135deg,var(--c) 0%,var(--l) 100%)}
+.colh .cic{flex:none;width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,.24);color:#fff;display:flex;align-items:center;justify-content:center}
+.colh .cic svg{width:60%;height:60%;display:block}
+.poster .colh .ct{flex:1;min-width:0;color:#fff;font-size:@@CT@@px;font-weight:800;line-height:1.22;text-align:left;text-wrap:balance}
+.colb{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px 10px;overflow:hidden}
+.mini{flex:1;min-height:0;display:flex;align-items:center;padding:7px 10px;border-radius:10px;background:var(--sk-mini,#fff);border:1.3px solid var(--bd);
+  font-size:@@MD@@px;line-height:1.3;font-weight:700;color:var(--sk-ink,#16253F);text-align:left;overflow:hidden;text-wrap:balance}
+""", MX=mx, TOP=top, BOT=bot, N=n, GAP=gap, CT=20 if n <= 5 else 18, MD=15 if n <= 5 else 13.5)
+    pills_html, layout_css = _pills_block(spec, layout_css)
+    return head, body, pills_html, layout_css, "[]"
+
+
+# ---- 条款清单（checklist）：勾选行（1–2 列）
+def build_checklist(spec):
+    W, H = spec["size"]
+    cards = spec["cards"]
+    palette = _spec_palette(spec)
+    n = len(cards)
+    head = _head_block(spec)
+    mx = round(W * 0.042)
+    top, bot = _body_top_bot(spec)
+    gc = 2 if n >= 4 else 1
+    gr = (n + gc - 1) // gc
+    rows = []
+    for i, c in enumerate(cards):
+        st = pick_color(c, i, palette)
+        rows.append(
+            '<div class="chk" data-box data-tag="chk%d" style="%s">'
+            '<div class="chkbox">%s</div>'
+            '<div class="chkt"><div class="chkttl fit" data-minfs="12">%s</div>%s</div>'
+            '</div>' % (
+                i + 1, css_vars(st), icon_svg("check"), esc(c.get("title", "")),
+                ('<div class="chkd fit" data-minfs="9">%s</div>' % esc(c["desc"])) if c.get("desc") else ""))
+    body = '<div class="checks">%s</div>' % "".join(rows)
+    span_css = ""
+    if gc == 2 and n % 2 == 1 and n >= 3:
+        span_css = "\n.checks .chk:last-child{grid-column:1 / -1}"
+    layout_css = fill_tpl("""
+.checks{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@TOP@@px;bottom:@@BOT@@px;z-index:2;display:grid;grid-template-columns:repeat(@@GC@@,1fr);grid-template-rows:repeat(@@GR@@,1fr);gap:14px 18px}
+.chk{min-width:0;min-height:0;overflow:hidden;display:flex;align-items:center;gap:12px;padding:11px 16px 11px 14px;border-radius:12px;
+  background:var(--sk-mini,#fff);border:1.4px solid var(--bd);border-left:6px solid var(--c);box-shadow:0 8px 16px -14px var(--sh)}
+.chkbox{flex:none;width:32px;height:32px;border-radius:99px;background:var(--c);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 12px -8px var(--sh)}
+.chkbox svg{width:64%;height:64%;display:block}
+.chkt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.chkttl{font-size:@@TT@@px;font-weight:800;color:var(--sk-ink,#16253F);line-height:1.26;text-align:left;text-wrap:balance}
+.chkd{font-size:@@DD@@px;color:var(--sk-muted,#7D8CA1);line-height:1.34;text-align:left;overflow:hidden}
+""", MX=mx, TOP=top, BOT=bot, GC=gc, GR=gr, TT=22 if gc == 2 else 24, DD=14.5 if gc == 2 else 15.5) + span_css
+    pills_html, layout_css = _pills_block(spec, layout_css)
+    return head, body, pills_html, layout_css, "[]"
+
+
+# ---- 风险警示（alert）：2 列警示卡（顶部色条 + 斜纹角标）
+def build_alert(spec):
+    W, H = spec["size"]
+    cards = spec["cards"]
+    palette = _spec_palette(spec)
+    n = len(cards)
+    head = _head_block(spec)
+    mx = round(W * 0.036)
+    top, bot = _body_top_bot(spec)
+    gc = 2 if n >= 2 else 1
+    gr = (n + gc - 1) // gc
+    items = []
+    for i, c in enumerate(cards):
+        st = pick_color(c, i, palette)
+        items.append(
+            '<div class="alert" data-box data-tag="alert%d" style="%s">'
+            '<div class="aic">%s</div>'
+            '<div class="att"><div class="attl fit" data-minfs="12">%s</div>%s</div>'
+            '</div>' % (
+                i + 1, css_vars(st), icon_svg(c.get("icon") or "shield"), esc(c.get("title", "")),
+                ('<div class="atd fit" data-minfs="9">%s</div>' % esc(c["desc"])) if c.get("desc") else ""))
+    body = '<div class="alerts">%s</div>' % "".join(items)
+    span_css = ""
+    if gc == 2 and n % 2 == 1 and n >= 3:
+        span_css = "\n.alerts .alert:last-child{grid-column:1 / -1}"
+    layout_css = fill_tpl("""
+.alerts{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@TOP@@px;bottom:@@BOT@@px;z-index:2;display:grid;grid-template-columns:repeat(@@GC@@,1fr);grid-template-rows:repeat(@@GR@@,1fr);gap:16px 18px}
+.alert{position:relative;min-width:0;min-height:0;overflow:hidden;border-radius:14px;padding:14px 18px 12px;display:flex;align-items:center;gap:13px;text-align:left;
+  background:var(--bg);border:1.4px solid var(--bd)}
+.alert::before{content:"";position:absolute;left:0;top:0;right:0;height:5px;background:linear-gradient(90deg,var(--c),var(--l))}
+.alert::after{content:"";position:absolute;right:6px;bottom:6px;width:56px;height:56px;opacity:.14;pointer-events:none;
+  background:repeating-linear-gradient(45deg,var(--c) 0 7px,transparent 7px 14px);border-radius:10px}
+.alert .aic{flex:none;width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,var(--c),var(--l));color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 16px -8px var(--sh)}
+.alert .aic svg{width:58%;height:58%;display:block}
+.alert .att{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.alert .attl{font-size:@@TT@@px;font-weight:800;color:var(--sk-ink,#F4F8FF);line-height:1.25;text-wrap:balance}
+.alert .atd{font-size:@@DD@@px;color:var(--sk-muted,#A9C0E4);line-height:1.36}
+""", MX=mx, TOP=top, BOT=bot, GC=gc, GR=gr, TT=21 if gr >= 3 else 22, DD=14.5 if gr >= 3 else 15) + span_css
+    pills_html, layout_css = _pills_block(spec, layout_css)
+    return head, body, pills_html, layout_css, "[]"
+
+
+# ---- 中心辐射（hub）：左卡 → 中心核心 → 右卡
+def build_hub(spec):
+    W, H = spec["size"]
+    cards = spec["cards"]
+    palette = _spec_palette(spec)
+    n = len(cards)
+    head = _head_block(spec)
+    mx = round(W * 0.036)
+    top, bot = _body_top_bot(spec, 0.265)
+    hub = cards[0] if cards else {"title": spec.get("title", "")}
+    rest = cards[1:]
+    k = (len(rest) + 1) // 2
+    left, right = rest[:k], rest[k:]
+    hub_st = pick_color(hub, 0, palette)
+
+    def side_html(items, offset, side):
+        out = []
+        for j, c in enumerate(items):
+            idx = offset + j
+            st = pick_color(c, idx, palette)
+            out.append(
+                '<div class="hcard" data-box data-tag="%s%d" id="%s%d" style="%s">'
+                '<div class="hic">%s</div>'
+                '<div class="ht"><div class="httl fit" data-minfs="11">%s</div>%s</div>'
+                '</div>' % (
+                    side, j, side, j, css_vars(st), icon_svg(c.get("icon", "")), esc(c.get("title", "")),
+                    ('<div class="htd fit" data-minfs="8">%s</div>' % esc(c["desc"])) if c.get("desc") else ""))
+        return "".join(out)
+
+    left_html = side_html(left, 1, "l")
+    right_html = side_html(right, 1 + len(left), "r")
+    hub_html = (
+        '<div class="hubcore" data-box data-tag="hub" id="hub" style="%s">'
+        '<div class="ic">%s</div>'
+        '<div class="httl fit" data-minfs="13">%s</div>%s'
+        '</div>' % (
+            css_vars(hub_st), icon_svg(hub.get("icon") or "target"), esc(hub.get("title", "")),
+            ('<div class="htd fit" data-minfs="9">%s</div>' % esc(hub["desc"])) if hub.get("desc") else ""))
+    body = ('<div class="hub"><div class="hubside left">%s</div><div class="hubmid">%s</div>'
+            '<div class="hubside right">%s</div></div>' % (left_html, hub_html, right_html))
+    links = [["l%d" % j, "hub", "h"] for j in range(len(left))] + \
+            [["hub", "r%d" % j, "h"] for j in range(len(right))]
+    layout_css = fill_tpl("""
+.hub{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@TOP@@px;bottom:@@BOT@@px;z-index:2;display:grid;grid-template-columns:1fr 1.12fr 1fr;gap:24px;align-items:center}
+.hubside{min-width:0;min-height:0;display:flex;flex-direction:column;gap:@@GAP@@px;justify-content:center}
+.hubmid{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
+.hcard{flex:none;min-width:0;max-height:38%;overflow:hidden;display:flex;align-items:center;gap:10px;padding:13px 14px;border-radius:12px;
+  background:var(--sk-mini,#fff);border:1.4px solid var(--bd);border-left:5px solid var(--c);box-shadow:0 8px 16px -12px var(--sh)}
+.hcard .hic{flex:none;width:@@HIC@@px;height:@@HIC@@px;border-radius:10px;background:linear-gradient(135deg,var(--c),var(--l));color:#fff;display:flex;align-items:center;justify-content:center}
+.hcard .hic svg{width:58%;height:58%;display:block}
+.hcard .ht{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hcard .httl{font-size:@@HT@@px;font-weight:800;color:var(--sk-ink,#16253F);line-height:1.22;text-align:left;text-wrap:balance}
+.hcard .htd{font-size:@@HD@@px;color:var(--sk-muted,#7D8CA1);line-height:1.3;text-align:left;overflow:hidden}
+.hubcore{width:100%;height:auto;max-height:86%;min-height:0;overflow:hidden;border-radius:22px;padding:22px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;
+  background:var(--bg);border:2px solid var(--bd);box-shadow:0 16px 34px -18px var(--sh)}
+.hubcore .ic{width:@@CIC@@px;height:@@CIC@@px;margin:0}
+.hubcore .httl{font-size:@@CT@@px;font-weight:800;color:var(--sk-ink,#16253F);line-height:1.24;letter-spacing:.01em}
+.hubcore .htd{font-size:@@CD@@px;color:var(--sk-muted,#7D8CA1);line-height:1.38}
+""", MX=mx, TOP=top, BOT=bot, GAP=12 if len(rest) <= 4 else 8,
+       HIC=round(min(W, H) * 0.042), HT=18 if n <= 5 else 16, HD=13 if n <= 5 else 12, CIC=round(min(W, H) * 0.075), CT=25 if n <= 5 else 22, CD=14.5)
+    pills_html, layout_css = _pills_block(spec, layout_css)
+    return head, body, pills_html, layout_css, json.dumps(links)
+
+
+LAYOUT_BUILDERS = {
+    "steps": build_steps, "layers": build_layers, "columns": build_columns,
+    "checklist": build_checklist, "alert": build_alert, "hub": build_hub,
+}
+
+
+def fit_layout(layout, n_cards):
+    """版式与卡片数的适配兜底：不满足最少/最多卡片数时回退 row/grid。"""
+    n = int(n_cards or 0)
+    lay = str(layout or "row")
+    if lay == "grid":
+        return "grid"
+    if lay in ("row", "ga-chengdu", "ga_chengdu"):
+        return "row" if n <= 7 else "grid"
+    if lay == "steps" or lay == "columns":
+        return lay if 2 <= n <= 6 else ("row" if n <= 7 else "grid")
+    if lay == "layers":
+        return lay if 2 <= n <= 7 else ("row" if n <= 7 else "grid")
+    if lay in ("alert", "checklist"):
+        return lay if n >= 2 else "row"
+    if lay == "hub":
+        return lay if 3 <= n <= 7 else ("row" if n <= 7 else "grid")
+    return "row" if n <= 7 else "grid"
+
+
+def build_layout(spec):
+    """按 spec['layout'] 分派版式构建器。"""
+    lay = spec.get("layout") or "row"
+    if lay in ("row", "grid"):
+        return build_ga_chengdu(spec)
+    fn = LAYOUT_BUILDERS.get(lay)
+    if not fn:
+        return build_ga_chengdu(spec)
+    return fn(spec)
+
 
 # ------------------------------------------------------------------ Chrome 无头渲染
 def find_chrome():
@@ -583,10 +1364,12 @@ DEFAULT_BG_PROMPT = {
 
 
 def ensure_ai_bg(spec, out_dir, say, seed=None, timeout=None, regen=False):
-    """调本机离线模型（local_image_backend.generate）只生成一张无文字底图；失败返回 None（调用方回退 CSS 背景）。"""
+    """调本机离线模型（local_image_backend.generate）只生成一张无文字底图；失败返回 None（调用方回退 CSS 背景）。
+    底图 prompt 跟随命中风格包（skin.bg_prompt）；内置/无契约皮肤用旧 GA成都文案。"""
     import local_image_backend as local_ai
     theme = spec.get("theme") or "light"
-    prompt = DEFAULT_BG_PROMPT.get(theme, DEFAULT_BG_PROMPT["light"])
+    sk = spec.get("skin") if isinstance(spec.get("skin"), dict) else {}
+    prompt = sk.get("bg_prompt") or DEFAULT_BG_PROMPT.get(theme, DEFAULT_BG_PROMPT["light"])
     if "不要出现" not in prompt and "无文字" not in prompt:
         prompt = prompt.rstrip("。") + "。" + BG_NO_TEXT_SUFFIX
     W, H = spec["size"]
@@ -610,13 +1393,14 @@ def ensure_ai_bg(spec, out_dir, say, seed=None, timeout=None, regen=False):
             "elapsed_s": round(time.time() - t0, 1), "seed": res.get("seed")}
 
 
-# ------------------------------------------------------------------ 组装 HTML（只保留 ga-chengdu 版式：横排卡片 / 网格）
+# ------------------------------------------------------------------ 组装 HTML（按皮肤 + 版式渲染）
 def build_html(spec, bg_ctx):
     W, H = spec["size"]
     theme = spec.get("theme", "light")
-    accent = spec.get("accent") or ("#FF6A1F" if theme == "light" else "#FFD166")
-    head, body, pills_html, layout_css, links = build_ga_chengdu(spec)
-    ttl_font = spec.get("title_font", "serif")
+    skin = spec.get("skin") if isinstance(spec.get("skin"), dict) else normalize_skin(None, theme, spec.get("layout"))
+    accent = spec.get("accent") or skin.get("accent") or ("#FF6A1F" if theme == "light" else "#FFD166")
+    head, body, pills_html, layout_css, links = build_layout(spec)
+    ttl_font = spec.get("title_font", skin.get("title_font") or "serif")
     base_pad = fill_tpl(CSS_BASE, W=W, H=H, T1=round(H * 0.062), TW=round(W * 0.885), TS=64,
                         SG=round(H * 0.018), SS=round(W * 0.0175),
                         MX=round(W * 0.036), ROWTOP=round(H * 0.30), ROWBOT=round(H * 0.135),
@@ -624,6 +1408,7 @@ def build_html(spec, bg_ctx):
                         BODYTOP=0, BODYH=100, FG=10, CW=100, FIC=46, FCT=19, FCD=14, CX=0, COREW=100,
                         CORETOP=0, COREH=100, CIC=60, CKT=24, CCL=14, PB=round(H * 0.032), PG=20,
                         PH=48, PF=round(W * 0.0172), PMAX=300)
+    sk_css = skin_css(skin)
     decor = ""
     if bg_ctx.get("kind") == "img":
         op = bg_ctx.get("opacity", 0.9)
@@ -631,8 +1416,18 @@ def build_html(spec, bg_ctx):
         decor = ('<div class="bgimg" style="background-image:url(\'%s\');opacity:%s;%s"></div><div class="veil"></div>'
                  % (bg_ctx["src"], op, ("filter:blur(%spx);" % blur) if blur else ""))
     else:
-        decor = decor_svg(W, H, theme)
-    arrow_color = "#6E9BD4" if theme == "light" else "#5FC8FF"
+        decor = decor_svg(W, H, theme, skin)
+    if (skin or {}).get("builtin"):
+        arrow_color = "#6E9BD4" if theme == "light" else "#5FC8FF"
+    else:
+        arrow_color = skin.get("arrow") or skin.get("sub") or "#6E9BD4"
+    p_cls = ["poster"]
+    if theme == "dark":
+        p_cls.append("dark")
+    if not (skin or {}).get("builtin"):
+        p_cls.append("skin")
+    p_cls.append("ttl-sans" if ttl_font == "sans" else "ttl-serif")
+    p_style = skin_inline_vars(skin)
     return """<!doctype html>
 <html lang="zh-CN" data-fit-done="0" data-overflow="">
 <head>
@@ -641,11 +1436,12 @@ def build_html(spec, bg_ctx):
 <style>
 %(base_css)s
 %(layout_css)s
+%(skin_css)s
 :root{--accent:%(accent)s}
 </style>
 </head>
 <body>
-<div class="poster %(theme_cls)s %(ttl_cls)s">
+<div class="%(p_cls)s" style="%(p_style)s">
 %(decor)s
 <svg class="conn" viewBox="0 0 %(W)d %(H)d" width="%(W)d" height="%(H)d" data-arrow="%(arrow)s"></svg>
 %(head)s
@@ -657,8 +1453,8 @@ def build_html(spec, bg_ctx):
 </body>
 </html>
 """ % {
-        "title": esc(spec["title"]), "base_css": base_pad, "layout_css": layout_css, "accent": accent,
-        "theme_cls": "dark" if theme == "dark" else "", "ttl_cls": "ttl-sans" if ttl_font == "sans" else "ttl-serif",
+        "title": esc(spec["title"]), "base_css": base_pad, "layout_css": layout_css, "skin_css": sk_css,
+        "accent": accent, "p_cls": " ".join(p_cls), "p_style": p_style,
         "decor": decor, "W": W, "H": H, "arrow": arrow_color, "head": head, "body": body,
         "pills": pills_html, "links": links or "[]", "js": JS_FIT,
     }
@@ -707,8 +1503,9 @@ def guess_icons(cards):
     return out
 
 
-def overview_to_spec(overview, width=1200, height=900, theme="light", pills=None):
-    """把专题总览 overview {title, subtitle, sections:[{label, items}]} 转成排字合成 spec（ga-chengdu 横排/网格）。"""
+def overview_to_spec(overview, width=1200, height=900, theme=None, pills=None, poster=None, layout=None):
+    """把专题总览 overview {title, subtitle, sections:[{label, items}]} 转成排字合成 spec。
+    poster=风格包 poster 契约（皮肤），layout=版式（缺省取皮肤 layout；不满足卡片数时自动兜底）。"""
     overview = overview or {}
     title = re.sub(r"\s+", " ", str(overview.get("title") or "知识专题")).strip() or "知识专题"
     sections = []
@@ -738,22 +1535,38 @@ def overview_to_spec(overview, width=1200, height=900, theme="light", pills=None
     for c, ic in zip(cards, guess_icons(cards)):
         c["icon"] = ic
     multi = len(cards) > 1
+    eff_layout_arg = layout
+    if not eff_layout_arg and isinstance(poster, dict):
+        if str(poster.get("layout_policy") or "") == "signal":
+            ov_text = " ".join([title, str(overview.get("subtitle") or "")] +
+                               ["%s %s" % (c.get("title", ""), c.get("desc", "")) for c in cards])
+            eff_layout_arg = signal_layout_from_text(ov_text, default=poster.get("layout") or "row")
+        if not eff_layout_arg:
+            eff_layout_arg = poster.get("layout")
+    skin = normalize_skin(poster if isinstance(poster, dict) and poster else None, theme, eff_layout_arg)
+    eff_layout = fit_layout(layout or skin.get("layout"), len(cards))
+    skin["layout"] = eff_layout
     return {
-        "template": "ga-chengdu",
+        "template": skin.get("template") or "ga-chengdu",
         "size": [int(width), int(height)],
-        "theme": "dark" if str(theme).lower() == "dark" else "light",
+        "theme": "dark" if skin.get("theme") == "dark" else "light",
         "title": title,
         "title_hl": [],
-        "title_font": "serif",
+        "title_font": skin.get("title_font") or "serif",
+        "accent": skin.get("accent"),
         "subtitle": ANKI_SUBTITLE if multi else "",
         "cards": cards,
         "pills": list(pills) if pills is not None else (list(ANKI_PILLS) if multi else []),
+        "skin": skin,
+        "layout": eff_layout,
     }
 
 
-def render_topic_poster(overview, out_png, width=1200, height=900, theme="light", bg="css",
-                        bg_seed=None, bg_timeout=None, bg_regen=False, scale=2, pills=None, log_fn=None):
-    """排字合成渲染专题总结图：返回 {ok, provider, template, theme, png, html, png_px, render_s, background, overflow, warnings, spec}。"""
+def render_topic_poster(overview, out_png, width=1200, height=900, theme=None, bg="css",
+                        bg_seed=None, bg_timeout=None, bg_regen=False, scale=2, pills=None, log_fn=None,
+                        poster=None, layout=None):
+    """排字合成渲染专题总结图：返回 {ok, provider, template, theme, layout, png, html, png_px, render_s, background, overflow, warnings, spec}。
+    poster=风格包 poster 契约（皮肤/装饰/底图 prompt）；layout=版式（缺省随皮肤默认或 signal 选出的版式）。"""
     say = log_fn or (lambda *a: None)
     chrome = find_chrome()
     if not chrome:
@@ -761,7 +1574,7 @@ def render_topic_poster(overview, out_png, width=1200, height=900, theme="light"
     out_png = os.path.abspath(out_png)
     out_dir = os.path.dirname(out_png)
     os.makedirs(out_dir, exist_ok=True)
-    spec = overview_to_spec(overview, width, height, theme, pills=pills)
+    spec = overview_to_spec(overview, width, height, theme, pills=pills, poster=poster, layout=layout)
     W, H = spec["size"]
     scale = int(scale or 2)
     warnings = []
@@ -796,6 +1609,7 @@ def render_topic_poster(overview, out_png, width=1200, height=900, theme="light"
     ok = (not overflow) and fit_done and not warnings
     return {
         "ok": ok, "provider": "topic-poster", "template": spec["template"], "theme": spec["theme"],
+        "layout": spec["layout"],
         "png": out_png, "html": html_path, "png_px": [pw, ph], "render_s": render_s,
         "background": bg_ctx.get("src") if bg_ctx.get("kind") == "img" else "css-vector",
         "overflow": overflow, "warnings": warnings, "spec": spec,
@@ -815,7 +1629,10 @@ def _cli(argv=None):
     r.add_argument("--out", required=True, help="输出 PNG 路径")
     r.add_argument("--width", type=int, default=1200)
     r.add_argument("--height", type=int, default=900)
-    r.add_argument("--theme", choices=["light", "dark"], default="light")
+    r.add_argument("--theme", choices=["light", "dark"], default=None,
+                   help="不传跟随 --style 风格包的深浅；显式 light/dark 覆盖")
+    r.add_argument("--style", default=None, help="内置风格包名（cankao/gov/tech/humanities/safety/minimal/paper），读取其 poster 契约")
+    r.add_argument("--layout", default=None, help="版式：row/grid/steps/layers/columns/checklist/alert/hub（不传取皮肤默认）")
     r.add_argument("--bg", choices=["css", "ai"], default="css")
     r.add_argument("--scale", type=int, default=2)
     r.add_argument("--seed", type=int, default=None)
@@ -825,11 +1642,22 @@ def _cli(argv=None):
         c = find_chrome()
         print(json.dumps({"available": bool(c), "chrome": c or ""}, ensure_ascii=False))
         return 0 if c else 2
+    poster = None
+    if getattr(args, "style", None):
+        sp = os.path.join(HERE, "..", "references", "illustration-styles", args.style, "style.json")
+        try:
+            with open(sp, encoding="utf-8") as f:
+                poster = (json.load(f) or {}).get("poster")
+        except (OSError, ValueError) as e:
+            log("错误：读取风格包 %s 失败：%s" % (args.style, e))
+            print(json.dumps({"ok": False, "error": "style_unreadable"}, ensure_ascii=False))
+            return 1
     try:
         with open(args.overview, encoding="utf-8") as f:
             overview = json.load(f)
         res = render_topic_poster(overview, args.out, width=args.width, height=args.height, theme=args.theme,
-                                  bg=args.bg, bg_seed=args.seed, bg_timeout=args.timeout, scale=args.scale, log_fn=log)
+                                  bg=args.bg, bg_seed=args.seed, bg_timeout=args.timeout, scale=args.scale,
+                                  log_fn=log, poster=poster, layout=getattr(args, "layout", None))
     except Exception as e:
         log("错误：%s" % e)
         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))

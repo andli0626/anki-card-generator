@@ -47,7 +47,7 @@
 
 ### 配图
 
-- **每次新专题至少 1 条笔记带专题总结图**：默认排字合成 `poster`（本机有 Chrome 时 HTML/CSS/SVG + 无头 Chrome 精确排字，套 `cankao` 风格 `ga-chengdu` 模板，0 积分约 1 秒、文字不乱码）；无 Chrome 才降级本机离线模型 `ai_local` → draw.io/Pillow 自绘。
+- **每次新专题至少 1 条笔记带专题总结图**：默认排字合成 `poster`（本机有 Chrome 时 HTML/CSS/SVG + 无头 Chrome 精确排字，**按专题主题动态选风格包皮肤与版式**：`gov` 政务红金 / `tech` 科技冷蓝 / `humanities` 人文纸墨 / `safety` 安全警示深色 / `minimal` 极简黑白，或 `cankao` 马卡龙 / `paper` 纸感，无匹配时自动设计专属风格；0 积分约 1 秒、文字不乱码）；无 Chrome 才降级本机离线模型 `ai_local` → draw.io/Pillow 自绘。
 - **其余按需配图**：原文图优先，draw.io/archify/Pillow 自绘按需，正面不剧透答案。
 
 各路线细节见 [配图规则](#配图规则)。
@@ -87,14 +87,14 @@ ln -s "$PWD" ~/.agents/skills/anki-card-generator
 
 | 顺序 | 路线 | 触发条件 | `image_origin` | 说明 |
 | --- | --- | --- | --- | --- |
-| 1 | 排字合成 `poster` | 本机有 Chrome | `poster` | `image_scope=topic`、图注「专题图：…」不带自绘、0 公网积分、约 1 秒、文字逐字准确；支持 `--theme light\|dark`、`--bg css\|ai`（AI 只出无文字底图再叠字）、`--outline` |
+| 1 | 排字合成 `poster` | 本机有 Chrome | `poster` | `image_scope=topic`、图注「专题图：…」不带自绘、0 公网积分、约 1 秒、文字逐字准确；**皮肤+版式随主题动态匹配**（`gov`/`tech`/`humanities`/`safety`/`minimal`/`cankao`/`paper` 风格包，与 AI 路线同一套 `resolve_style`；版式 row/grid/steps/layers/columns/checklist/alert/hub 按结构信号选）；支持 `--style`、`--theme light\|dark`（覆盖风格包深浅）、`--bg css\|ai`（AI 只按命中风格出无文字底图再叠字）、`--outline` |
 | 2 | 本机离线模型 `ai_local` | 本机无 Chrome | `ai_local` | 写入 `image_origin=ai_local`，图注「专题图：…」 |
 | 3 | draw.io / Pillow 本地非 AI | 以上都不可用 | `self` | 图注「专题图：…（自绘）」 |
 
 显式参数：
 
 - `--provider poster`：严格要求 Chrome（不可用报 `poster_unavailable` 退出 1）。
-- `--provider ai`：纯模型路线。`--ai-backend auto` 本机优先，本机 ComfyUI · Qwen-Image-2.1 Turbo 可用就直出 `ai_local`（0 公网积分）；不可用或 `--ai-backend online` 才退回公网三步（`image_origin=ai`，每专题 1 张）。默认 `--style auto` 按内容匹配 `cankao` 多版式（无匹配时自动设计专属风格）。
+- `--provider ai`：纯模型路线。`--ai-backend auto` 本机优先，本机 ComfyUI · Qwen-Image-2.1 Turbo 可用就直出 `ai_local`（0 公网积分）；不可用或 `--ai-backend online` 才退回公网三步（`image_origin=ai`，每专题 1 张）。默认 `--style auto` 按内容匹配内置风格包与 `cankao` 多版式（无匹配时自动设计专属风格）。
 - `--provider drawio|pillow`：强制非 AI。
 - 缺图报 `topic_illustration_required`；本机离线模型可用但专题图仍是 `self`/`ai` 报 `topic_illustration_local_required`。
 
@@ -157,11 +157,11 @@ python3 scripts/plan_cards.py merge --chunks $OUT/ingest/chunks.json --atoms $OU
 # 专题总结图（每次必做）：默认有 Chrome 即排字合成 poster（0 积分约 1 秒、文字精确）；无 Chrome 才降级本机模型 ai_local → draw.io/Pillow 本地非 AI
 python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
 # （旧式独立 merge 已有 cards.json 时用 --cards $OUT/gen/cards.json）
-# 默认 `topic`：有 Chrome → poster（--theme dark 深色版；--bg ai 用本机模型只画无文字底图）；
+# 默认 `topic`：有 Chrome → poster（按主题动态选风格包皮肤+版式；--style gov|tech|... 显式锁定；--theme dark 覆盖深浅；--bg ai 用本机模型只画无文字底图）；
 # 显式 --provider poster 要求 Chrome；显式 --provider ai 保留纯模型（默认 --ai-backend auto 本机可用直出 ai_local）；
 # 用户明确要求公网 AI 才加 --ai-backend online（跳过本机，image_origin=ai，每专题 1 张）；强制非 AI 加 --provider drawio|pillow
 python3 scripts/local_image_backend.py doctor     # 只读自检本机 ComfyUI + Qwen-Image-2.1 Turbo 是否可用
-python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json [--style auto|cankao|paper|cankao:pitfalls] [--style-file <json>] [--seed N] # 仅显式 --provider ai 的纯模型路线用风格库
+python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json [--style auto|gov|tech|humanities|safety|minimal|cankao|paper|cankao:pitfalls] [--style-file <json>] [--seed N] # poster 与显式 --provider ai 共用同一套动态风格库
 
 # 其余按需配图（默认 0 积分；公网 AI 禁止单卡）：原文图优先；结构图 diagram=archify；纸感主题图 render drawio；
 #   本机模型可用时单卡也可 render --provider ai-local（image_origin=ai_local、图注「AI图：」开头；提示词已限字 ≤3 短词）

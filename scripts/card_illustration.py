@@ -186,6 +186,8 @@ def apply_style_variant(data, variant_id):
     out["_style_key"] = "%s:%s" % (out["id"], variant_id)
     if v.get("constraints"):
         out["constraints"] = v["constraints"]
+    if isinstance(v.get("poster"), dict):
+        out["poster"] = v["poster"]
     out["topic_template"] = _variant_fill(_variant_topic_template(v), v)
     out["card_template"] = _variant_fill(_variant_card_template(v), v)
     if v.get("examples"):
@@ -308,13 +310,32 @@ def _fill_template(tpl, **kw):
 
 
 DOMAIN_KEYWORDS = {
-    "institution": ["规范", "制度", "管理", "流程", "职责", "考核", "标准", "办法", "细则", "指南",
+    "institution": ["政务", "政务服务", "帮办", "代办", "窗口", "审批", "办件", "便民", "受理",
+                    "一网通办", "申报", "许可", "备案", "接诉即办", "民生", "台账",
+                    "规范", "制度", "管理", "流程", "职责", "考核", "标准", "办法", "细则", "指南",
                     "评审", "需求", "调研", "条款", "项目经理", "交付", "合规", "纪律", "检查"],
     "tech": ["代码", "架构", "接口", "服务", "模块", "系统", "部署", "开发", "研发", "前端", "后端",
-             "框架", "源码", "调用", "函数", "类图", "工程", "技术", "数据流"],
-    "data": ["数据模型", "实体", "表结构", "主键", "外键", "字段", "ER", "数据库", "关系", "数据表"],
-    "humanities": ["历史", "文学", "哲学", "诗歌", "人物", "朝代", "文化", "地理", "艺术", "书", "理论"],
-    "safety": ["安全", "攻防", "漏洞", "应急", "告警", "隐患", "风险", "故障", "监控", "审计"],
+             "框架", "源码", "调用", "函数", "类图", "工程", "技术", "数据流", "API", "微服务",
+             "容器", "中间件", "网关", "编译", "调试", "运维", "组件", "脚本"],
+    "data": ["数据模型", "实体", "表结构", "主键", "外键", "字段", "ER", "数据库", "关系", "数据表", "索引", "模型"],
+    "humanities": ["历史", "文学", "哲学", "诗歌", "人物", "朝代", "文化", "地理", "艺术", "书", "理论",
+                   "科举", "诗词", "古典", "文明", "思想", "史学", "人文", "典籍", "文物"],
+    "safety": ["安全", "攻防", "漏洞", "应急", "告警", "隐患", "风险", "故障", "监控", "审计",
+               "加密", "密钥", "权限", "越权", "隔离", "防护", "渗透", "入侵", "攻击", "鉴权"],
+}
+# 领域强特征词（权重 2）：出现一次即可确立领域归属，避免“制度/流程/管理”等通用词把人文/技术专题误判成制度规范
+DOMAIN_STRONG_KEYWORDS = {
+    "institution": {"政务", "政务服务", "帮办", "代办", "窗口", "审批", "办件", "便民", "受理",
+                    "一网通办", "申报", "许可", "备案", "接诉即办", "台账", "职责", "考核", "细则",
+                    "办法", "条款", "合规", "纪律", "项目经理"},
+    "tech": {"代码", "架构", "接口", "服务", "模块", "系统", "部署", "开发", "研发", "前端", "后端",
+             "框架", "源码", "调用", "函数", "类图", "工程", "数据流", "API", "微服务", "容器",
+             "中间件", "网关", "编译", "调试", "运维"},
+    "data": {"数据模型", "实体", "表结构", "主键", "外键", "字段", "ER", "数据库", "关系", "数据表", "索引"},
+    "humanities": {"历史", "文学", "哲学", "诗歌", "朝代", "文化", "科举", "诗词", "古典", "文明",
+                   "思想", "史学", "典籍", "文物", "人文"},
+    "safety": {"安全", "攻防", "漏洞", "应急", "告警", "隐患", "风险", "故障", "审计", "加密",
+               "密钥", "渗透", "入侵", "防护", "鉴权"},
 }
 
 SIGNAL_LAYOUTS = {
@@ -381,6 +402,101 @@ DOMAIN_STYLE_PRESETS = {
 }
 
 
+DOMAIN_POSTER_PRESETS = {
+    "institution": {
+        "theme": "light", "title_font": "serif", "accent": "#B3261E",
+        "bg": "linear-gradient(180deg,#FFFDF8 0%,#FBF5EA 52%,#F3E8D4 100%)",
+        "ink": "#4A1C17", "sub": "#8A6A4F", "muted": "#8B7A66",
+        "palette": ["#B3261E", "#C08A2E", "#2B4A6F", "#3F7A5A", "#A65E2E", "#3B5B8C"],
+        "decor": ["paper", "meander", "seal"],
+        "card": {"bg": "#FFFDF8", "border": "rgba(179,38,30,.20)", "radius": 12,
+                 "shadow": "0 8px 18px -12px rgba(90,40,20,.28)"},
+        "badge": {"radius": "12px", "bg": "linear-gradient(135deg,var(--l) 0%,var(--c) 100%)",
+                  "shadow": "0 8px 16px -8px var(--sh)"},
+        "pill": {"bg": "rgba(255,253,248,.92)", "border": "rgba(179,38,30,.38)", "color": "#8E1F1F",
+                 "shadow": "0 4px 12px -8px rgba(90,40,20,.3)"},
+        "mini_bg": "#FFFFFF",
+        "bg_prompt": "扁平化政务公开海报纯背景，横版，米白到暖象牙色纸感柔和渐变；淡墨回纹角饰、底部极淡政务柱廊剪影、右上朱红印章纹样，中部大面积留白。留白充足，无水印，无品牌标志。",
+    },
+    "tech": {
+        "theme": "light", "title_font": "sans", "accent": "#1F6FEB",
+        "bg": "linear-gradient(180deg,#F7FAFF 0%,#EDF4FF 55%,#E1ECFB 100%)",
+        "ink": "#10233D", "sub": "#4F6788", "muted": "#64748B",
+        "palette": ["#2F6FEB", "#12A5B8", "#5B5FEF", "#0E9F6E", "#F08C2E", "#3D5A80"],
+        "decor": ["grid", "circuit"],
+        "card": {"bg": "rgba(255,255,255,.96)", "border": "#D3E2F6", "radius": 14,
+                 "shadow": "0 10px 22px -14px rgba(19,60,120,.35)"},
+        "badge": {"radius": "12px", "bg": "linear-gradient(135deg,var(--l) 0%,var(--c) 100%)",
+                  "shadow": "0 8px 16px -8px var(--sh)"},
+        "pill": {"bg": "#FFFFFF", "border": "#C6DAF5", "color": "#1F5FBF",
+                 "shadow": "0 4px 12px -8px rgba(19,60,120,.3)"},
+        "mini_bg": "#FFFFFF",
+        "bg_prompt": "扁平化科技研发海报纯背景，横版，冷白到浅灰蓝的柔和渐变；淡蓝色细网格背景，左下与右上角青色电路走线与节点圆点，中部大面积留白。留白充足，无水印，无品牌标志。",
+    },
+    "data": {
+        "theme": "light", "title_font": "sans", "accent": "#E07B2E",
+        "bg": "linear-gradient(180deg,#FBFBF9 0%,#F4F3EE 55%,#EAECF4 100%)",
+        "ink": "#1F2937", "sub": "#5B6472", "muted": "#6B7280",
+        "palette": ["#E07B2E", "#12A5B8", "#5B5FEF", "#0E9F6E", "#3D5A80", "#C08A2E"],
+        "decor": ["dots"],
+        "card": {"bg": "#FFFFFF", "border": "rgba(70,80,100,.16)", "radius": 14,
+                 "shadow": "0 10px 22px -14px rgba(40,50,70,.30)"},
+        "badge": {"radius": "50%", "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 70%)",
+                  "shadow": "0 8px 16px -8px var(--sh)"},
+        "pill": {"bg": "#FFFFFF", "border": "rgba(70,80,100,.24)", "color": "#334155",
+                 "shadow": "0 4px 12px -8px rgba(40,50,70,.28)"},
+        "mini_bg": "#FFFFFF",
+        "bg_prompt": "扁平化数据模型海报纯背景，横版，暖灰到米白柔和渐变；淡灰色点阵纹理与细线，左下与右上角几何节点连线，中部大面积留白。留白充足，无水印，无品牌标志。",
+    },
+    "humanities": {
+        "theme": "light", "title_font": "serif", "accent": "#8C3B32",
+        "bg": "linear-gradient(180deg,#FBF6EA 0%,#F5ECD9 55%,#EDE0C6 100%)",
+        "ink": "#2E2A22", "sub": "#6B5B45", "muted": "#7C6B57",
+        "palette": ["#2F5D50", "#A6693A", "#8C3B32", "#4A5A7A", "#6B7F4E", "#9A7B4F"],
+        "decor": ["ink", "seal"],
+        "card": {"bg": "#FFFBF0", "border": "rgba(90,70,45,.22)", "radius": 10,
+                 "shadow": "0 8px 18px -14px rgba(70,50,30,.35)"},
+        "badge": {"radius": "50%", "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 72%)",
+                  "shadow": "0 6px 14px -8px var(--sh), 0 0 0 4px rgba(255,251,240,.9)"},
+        "pill": {"bg": "rgba(255,251,240,.9)", "border": "rgba(140,59,50,.35)", "color": "#6E2E27",
+                 "shadow": "0 4px 10px -8px rgba(70,50,30,.3)"},
+        "mini_bg": "#FFFDF6",
+        "bg_prompt": "扁平化人文教材海报纯背景，横版，暖米色到浅赭石色纸感柔和渐变；底部淡墨色水墨远山剪影与留白雾气，左上角飞白毛笔笔触，右上角一枚朱红小印章，中部大面积留白。留白充足，无水印，无品牌标志。",
+    },
+    "safety": {
+        "theme": "dark", "title_font": "sans", "accent": "#F5A623",
+        "bg": "linear-gradient(180deg,#0A1424 0%,#0D2036 55%,#0F2B46 100%)",
+        "ink": "#EAF2FF", "sub": "#9DB7D9", "muted": "#9FB3CF",
+        "palette": ["#F5A623", "#E5484D", "#20C2D6", "#3B82F6", "#F59E0B", "#8B5CF6"],
+        "decor": ["hex", "radar"],
+        "card": {"bg": "linear-gradient(180deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.04) 100%)",
+                 "border": "rgba(255,255,255,.20)", "radius": 14,
+                 "shadow": "0 14px 28px -16px rgba(0,0,0,.65)"},
+        "badge": {"radius": "12px", "bg": "linear-gradient(135deg,var(--l) 0%,var(--c) 100%)",
+                  "shadow": "0 8px 18px -6px var(--sh)"},
+        "pill": {"bg": "rgba(255,255,255,.10)", "border": "rgba(255,255,255,.28)", "color": "#FFD98A",
+                 "shadow": "0 4px 14px -8px rgba(0,0,0,.5)"},
+        "mini_bg": "rgba(255,255,255,.10)",
+        "bg_prompt": "扁平化安全警示海报纯背景，横版，深墨蓝到午夜蓝的柔和渐变；淡青色六边形网格与右上角雷达同心圆环，中部大面积留白。留白充足，无水印，无品牌标志。",
+    },
+    "general": {
+        "theme": "light", "title_font": "sans", "accent": "#3E8E7E",
+        "bg": "linear-gradient(180deg,#FAF8F3 0%,#F3EFE6 55%,#ECEFE8 100%)",
+        "ink": "#2B2F2A", "sub": "#6B6A5E", "muted": "#78766A",
+        "palette": ["#3E8E7E", "#C08A2E", "#4A5A7A", "#6B7F4E", "#A6693A", "#3B5B8C"],
+        "decor": ["dots"],
+        "card": {"bg": "#FFFDF8", "border": "rgba(90,95,80,.18)", "radius": 14,
+                 "shadow": "0 10px 22px -14px rgba(60,60,40,.30)"},
+        "badge": {"radius": "50%", "bg": "radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 70%)",
+                  "shadow": "0 8px 16px -8px var(--sh)"},
+        "pill": {"bg": "#FFFDF8", "border": "rgba(90,95,80,.26)", "color": "#3F4A40",
+                 "shadow": "0 4px 12px -8px rgba(60,60,40,.28)"},
+        "mini_bg": "#FFFDF8",
+        "bg_prompt": "扁平化知识概念海报纯背景，横版，暖灰米白柔和渐变；淡色几何圆点与细线分隔，中部大面积留白。留白充足，无水印，无品牌标志。",
+    },
+}
+
+
 def _profile_text(profile):
     parts = []
     for key in ("topic", "type_mix"):
@@ -413,9 +529,12 @@ def collect_style_signals(profile):
     text = _profile_text(profile or {})
     domain_scores = {}
     for dom, kws in DOMAIN_KEYWORDS.items():
+        strong = DOMAIN_STRONG_KEYWORDS.get(dom) or set()
         sc = 0
         for kw in kws:
-            sc += _count_term(text, kw)
+            c = _count_term(text, kw)
+            if c:
+                sc += c * (2 if kw in strong else 1)
         if sc:
             domain_scores[dom] = sc
     domain = max(domain_scores, key=lambda k: (domain_scores[k], k)) if domain_scores else "general"
@@ -484,8 +603,9 @@ def design_custom_style(profile, evaluation=None, root_style=None):
     domain = ev.get("domain") or "general"
     preset = DOMAIN_STYLE_PRESETS.get(domain) or DOMAIN_STYLE_PRESETS["general"]
     sig_scores = ev.get("signals") or {}
-    top_signal = max(sig_scores, key=lambda k: (sig_scores[k], k)) if sig_scores else "concept"
-    if sig_scores.get(top_signal, 0) <= 0 or top_signal not in SIGNAL_LAYOUTS:
+    layout_keys = [k for k in sig_scores if k in SIGNAL_LAYOUTS]
+    top_signal = max(layout_keys, key=lambda k: (sig_scores[k], k)) if layout_keys else "concept"
+    if sig_scores.get(top_signal, 0) <= 0:
         top_signal = "concept"
     layout_name, layout_structure = SIGNAL_LAYOUTS[top_signal]
     topic = str((profile or {}).get("topic") or "知识专题")
@@ -530,6 +650,13 @@ def design_custom_style(profile, evaluation=None, root_style=None):
         "why": "内置参考风格最高得分 %s 低于阈值 %s，主题领域与版式信号不匹配固定模板，因此重新设计专题专属风格" % (
             best.get("score", 0), AUTO_STYLE_THRESHOLD),
     }
+    poster_preset = dict(DOMAIN_POSTER_PRESETS.get(domain) or DOMAIN_POSTER_PRESETS["general"])
+    poster = dict(poster_preset)
+    poster.update({
+        "template": "custom",
+        "layout_policy": "fixed",
+        "layout": tp.LAYOUT_BY_SIGNAL.get(top_signal, "row"),
+    })
     data = {
         "id": style_id,
         "name": name,
@@ -548,6 +675,7 @@ def design_custom_style(profile, evaluation=None, root_style=None):
         "prompt_style": "dynamic-design",
         "constraints": constraints,
         "examples": [],
+        "poster": poster,
         "topic_template": topic_template,
         "card_template": card_template,
         "design_basis": design_basis,
@@ -645,6 +773,50 @@ def resolve_style(style=None, profile=None, out_dir=None, style_file=None,
         "reference_examples": st.get("examples") or [],
     }
     return st, sel
+
+
+POSTER_LAYOUT_THRESHOLD = 3
+
+
+def layout_signal_scores(profile):
+    """结构版式信号打分（复用 cankao 各版式的关键词）：steps/swimlane/layers/pitfalls/relations/topology/checklist/dark。"""
+    try:
+        base = load_style("cankao")
+    except SystemExit:
+        return {}
+    variants = base.get("variants") if isinstance(base.get("variants"), dict) else {}
+    text = _profile_text(profile or {})
+    out = {}
+    for vid, v in variants.items():
+        if not isinstance(v, dict):
+            continue
+        sc = 0
+        for kw in v.get("keywords") or []:
+            sc += _count_term(text, kw)
+        for kw in v.get("anti_keywords") or []:
+            sc -= 2 * _count_term(text, kw)
+        out[vid] = sc
+    return out
+
+
+def choose_poster_layout(style_obj, profile):
+    """排字合成版式：变体自带的 layout 优先；主题包按结构信号选版式（低于阈值用包默认）；否则固定默认。"""
+    poster = (style_obj or {}).get("poster")
+    if not isinstance(poster, dict):
+        return "row"
+    vlay = ((style_obj or {}).get("_variant") or {}).get("layout")
+    if vlay:
+        return tp.LAYOUT_BY_SIGNAL.get(vlay, "row")
+    default = poster.get("layout") or "row"
+    if poster.get("layout_policy") != "signal":
+        return default
+    scores = layout_signal_scores(profile)
+    cands = [(sc, k) for k, sc in scores.items()
+             if k in tp.LAYOUT_BY_SIGNAL and sc >= POSTER_LAYOUT_THRESHOLD]
+    if not cands:
+        return default
+    cands.sort(key=lambda x: (-x[0], x[1]))
+    return tp.LAYOUT_BY_SIGNAL.get(cands[0][1], default)
 
 
 def style_profile_from_view(view, branches):
@@ -1788,16 +1960,6 @@ def cmd_topic(args):
                              ensure_ascii=False), file=sys.stderr)
             sys.exit(1)
         route_local = (ai_backend == "local") or (ai_backend == "auto" and bool((local_info or {}).get("available")))
-    if provider == "poster":
-        # 排字合成版式固定为参考风格（GA成都基准横排卡；深色用 --theme dark 或 --style cankao:dark / dark）
-        th = str(getattr(args, "theme", None) or "").strip().lower()
-        if not th:
-            th = "dark" if (style.lower() == "dark" or style.lower().endswith(":dark")) else "light"
-        poster_theme = "dark" if th == "dark" else "light"
-        style_id = "cankao:dark" if poster_theme == "dark" else "cankao"
-        style_sel = {"mode": "poster", "style": style_id, "variant": "dark" if poster_theme == "dark" else "",
-                     "source": "typeset", "score": None, "matched_signals": [],
-                     "reason": "排字合成：参考风格 GA成都基准版式（文字/卡片/图标由 HTML+CSS 渲染，100% 正确）"}
 
     outline = None
     if getattr(args, "outline", None):
@@ -1820,7 +1982,7 @@ def cmd_topic(args):
     fp = topic_fingerprint(profile)
     out_dir = resolve_out_dir(args, ctx)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if provider == "ai":
+    if provider in ("ai", "poster"):
         root_style = None
         try:
             root_style = load_style("cankao")
@@ -1831,6 +1993,19 @@ def cmd_topic(args):
             style_file=getattr(args, "style_file", None), root_style=root_style)
         style_id = style_sel.get("style") or style_obj.get("id") or "none"
         example_rels = list(style_sel.get("reference_examples") or style_obj.get("examples") or [])
+    # 排字合成同样消费主题风格：皮肤取自命中的风格包（poster 契约），版式按结构信号/变体决定；
+    # 显式 --theme 覆盖皮肤深浅；--style / --style-file 与 AI 路线同一套语义。
+    poster_contract = None
+    poster_layout = "row"
+    if provider == "poster":
+        poster_contract = style_obj.get("poster") if isinstance(style_obj.get("poster"), dict) else None
+        poster_layout = choose_poster_layout(style_obj, profile)
+        th = str(getattr(args, "theme", None) or "").strip().lower()
+        if th not in ("light", "dark"):
+            th = str((poster_contract or {}).get("theme") or "light").strip().lower()
+            if th not in ("light", "dark"):
+                th = "light"
+        poster_theme = "dark" if th == "dark" else "light"
     anchor, how = pick_topic_anchor(all_entries, args)
     rec = anchor["record"]
     existing = str(rec.get("image") or "").strip()
@@ -1906,12 +2081,15 @@ def cmd_topic(args):
             spec["style_examples"] = example_rels
     if route_poster:
         spec["style"] = style_id
-        spec["style_variant"] = "dark" if poster_theme == "dark" else ""
-        spec["style_source"] = "typeset"
+        spec["style_variant"] = (style_sel or {}).get("variant") or ""
+        spec["style_source"] = (style_sel or {}).get("source") or ""
         spec["style_reason"] = (style_sel or {}).get("reason") or ""
         spec["style_selection"] = style_sel
-        spec["poster"] = {"template": "ga-chengdu", "theme": poster_theme,
+        spec["poster"] = {"template": (poster_contract or {}).get("template") or "ga-chengdu",
+                          "theme": poster_theme, "layout": poster_layout,
                           "bg": str(getattr(args, "bg", None) or "css")}
+        if example_rels:
+            spec["style_examples"] = example_rels
     spec_path = out_dir / "topic-spec.json"
 
     if route_poster:
@@ -1947,7 +2125,8 @@ def cmd_topic(args):
             pres = tp.render_topic_poster(
                 overview, abs_out, width=args.width, height=args.height, theme=poster_theme,
                 bg=bg_mode, bg_seed=getattr(args, "seed", None),
-                bg_timeout=getattr(args, "timeout", None), log_fn=_local_log)
+                bg_timeout=getattr(args, "timeout", None), log_fn=_local_log,
+                poster=poster_contract, layout=poster_layout)
             poster_warnings.extend(pres.get("warnings") or [])
             info = image_info(abs_out)
             if info.get("width") and info["width"] > 1440:
@@ -1960,14 +2139,19 @@ def cmd_topic(args):
         rec["image_scope"] = "topic"
         backup_file(anchor["file"])
         write_json_atomic(anchor["file"], ctx["containers"][anchor["file"]])
-        meta = {"provider": "topic-poster", "template": pres.get("template") or "ga-chengdu",
-                "theme": poster_theme, "background": pres.get("background") or "css-vector",
+        meta = {"provider": "topic-poster", "template": pres.get("template") or (poster_contract or {}).get("template") or "ga-chengdu",
+                "theme": poster_theme, "layout": pres.get("layout") or poster_layout,
+                "background": pres.get("background") or "css-vector",
                 "html": pres.get("html") or "", "render_s": pres.get("render_s")}
         manifest = update_manifest(out_dir, [{
             "id": anchor["id"], "kid": anchor["kid"], "point_id": item["point_id"],
             "image": abs_out, "image_ref": rec["image"], "origin": "poster", "scope": "topic",
             "caption": caption, "topic": title, "fingerprint": fp,
             "provider": "topic-poster", "template": meta["template"], "style": style_id,
+            "style_variant": (style_sel or {}).get("variant") or "",
+            "style_source": (style_sel or {}).get("source") or "",
+            "style_reason": (style_sel or {}).get("reason") or "",
+            "style_selection": style_sel, "layout": meta["layout"],
             "theme": poster_theme, "background": meta["background"], "render_s": meta["render_s"],
             "source": meta["html"], "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "width": info.get("width"), "height": info.get("height"),
@@ -1989,10 +2173,13 @@ def cmd_topic(args):
             "out": abs_out, "image_ref": rec["image"], "origin": "poster", "scope": "topic",
             "caption": caption, "fingerprint": fp, "source": meta["html"],
             "html": meta["html"], "template": meta["template"], "theme": poster_theme,
-            "background": meta["background"], "render_s": meta["render_s"],
+            "layout": meta["layout"], "background": meta["background"], "render_s": meta["render_s"],
             "width": info.get("width"), "height": info.get("height"),
             "spec": str(spec_path), "manifest": manifest, "warnings": poster_warnings,
-            "style": style_id, "style_selection": style_sel,
+            "style": style_id, "style_variant": (style_sel or {}).get("variant") or "",
+            "style_source": (style_sel or {}).get("source") or "",
+            "style_reason": (style_sel or {}).get("reason") or "",
+            "style_selection": style_sel,
             "ai_backend": "none", "ai_used": False, "ai_credit_used": False,
             "ai_quota": "0/%d" % policy["ai_max_per_topic"],
         }, ensure_ascii=False, separators=(",", ":")))
@@ -2667,7 +2854,7 @@ def main(argv=None):
     tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
     tp.add_argument("--provider", choices=["auto", "poster", "drawio", "pillow", "ai"], default=None,
                     help="绘图后端：不传取 config.json illustration.topic_provider（默认 auto）；"
-                         "auto=本机 Chrome 可用先用排字合成 poster（GA成都/参考风格版式，文字由 HTML+CSS 渲染、约 1–2 秒、"
+                         "auto=本机 Chrome 可用先用排字合成 poster（按专题主题动态选风格包与版式，文字由 HTML+CSS 渲染、约 1–2 秒、"
                          "image_origin=poster、0 积分）；无 Chrome 再本机离线模型直出 ai_local；都不行降级 draw.io→Pillow；"
                          "poster=强制排字合成（无 Chrome 报错退出）；drawio/pillow=强制非 AI 纸感图（self）；"
                          "ai=纯模型 AI 专题总结图（每专题最多 1 张）：默认 --ai-backend auto，本机可用就调本机"
@@ -2675,17 +2862,17 @@ def main(argv=None):
                          "已有 ai/ai_local/poster 专题总结图且未 --force 时保留；旧 self 自绘专题图在排字/本机可用时自动升级")
     tp.add_argument("--bg", choices=["css", "ai"], default="css",
                     help="排字合成（poster）底图：css=纯 CSS+SVG 矢量装饰（默认，秒出，0 积分）；"
-                         "ai=本机离线模型只生成无文字底图（约 3–4 分钟，缓存到 _bg/，失败自动回退 css）")
+                         "ai=本机离线模型只生成无文字底图（prompt 跟随命中风格，约 3–4 分钟，缓存到 _bg/，失败自动回退 css）")
     tp.add_argument("--theme", choices=["light", "dark"], default=None,
-                    help="排字合成（poster）主题：light（默认，浅蓝白底）/ dark（深藏青霓虹版）；"
-                         "不传时按 --style（cankao:dark / dark）推断")
+                    help="排字合成（poster）主题：不传时跟随命中风格包的深浅（如 safety 默认深色、gov 默认浅色）；"
+                         "显式 light/dark 会覆盖风格包默认，用于单独出深色/浅色变体")
     tp.add_argument("--ai-backend", dest="ai_backend", choices=["auto", "local", "online"], default="auto",
                     help="AI 绘图后端：auto=本机可用就本机直出、否则退回公网三步（默认）；"
                          "local=只走本机（不可用报错退出）；online=用户明确要求公网 AI，不探测本机直接出 prompt/spec"
                          "（provider=auto 时单独传 --ai-backend online 也可跳过本机直走公网）")
     tp.add_argument("--style", default=None,
-                    help="绘图风格：默认 auto（按专题内容动态匹配 references/illustration-styles 下各版式；"
-                         "都不匹配时自动设计专题专属风格）；也可显式指定 cankao / paper / cankao:steps 等锁定风格")
+                    help="绘图风格（AI 与 poster 共用同一套动态风格）：默认 auto（按专题内容动态匹配 references/illustration-styles 下各风格包；"
+                         "都不匹配时自动设计专题专属风格）；也可显式指定 cankao / gov / tech / humanities / safety / minimal / paper / cankao:dark 等锁定风格")
     tp.add_argument("--style-file", dest="style_file", default=None,
                     help="显式指定自定义风格 JSON 文件（不参与动态匹配，也不写回公共风格库）")
     tp.add_argument("--seed", type=int, default=None, help="本机模型随机种子（固定可复现；不传随机并记录）")
