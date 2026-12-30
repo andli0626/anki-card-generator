@@ -1895,6 +1895,10 @@ def _local_log(msg):
 
 
 def cmd_topic(args):
+    return _cmd_topic(args, poster_disabled=False)
+
+
+def _cmd_topic(args, poster_disabled=False):
     ctx = build_context(args)
     all_entries = ctx.get("all_entries") or ctx["entries"]
     if not all_entries:
@@ -1912,7 +1916,8 @@ def cmd_topic(args):
     local_info = None
     # 排字合成（poster）：本机 Chrome/Chromium 可用即可（秒出、文字 100% 正确、0 积分）；
     # ANKI_TOPIC_POSTER_DISABLE=1 可临时关闭（测试/强制走旧的纯模型或 draw.io 路线）
-    poster_ok = bool(tp.chrome_available()) and os.environ.get("ANKI_TOPIC_POSTER_DISABLE") != "1"
+    poster_ok = (not poster_disabled and bool(tp.chrome_available())
+                 and os.environ.get("ANKI_TOPIC_POSTER_DISABLE") != "1")
     # 默认/auto 路由：先排字合成 → 无 Chrome 再探本机离线模型（ai_local，0 公网积分）→ 都不行才降级 draw.io/Pillow 非 AI。
     # 显式 --provider poster 强制排字合成（无 Chrome 报错退出）；显式 --provider drawio/pillow 强制非 AI；
     # 显式 --provider ai 或 --ai-backend online 视为用户明确要走纯模型 AI 路线，不参与排字。
@@ -1930,6 +1935,9 @@ def cmd_topic(args):
             if (local_info or {}).get("available"):
                 provider = "ai"
                 ai_backend = "local"
+    # 仅当本次 poster 是 auto 路由自动选中（非用户/策略显式指定）时，运行期渲染失败才允许继续降级。
+    auto_poster = (provider == "poster" and (cli_provider in (None, "auto"))
+                   and (policy.get("topic_provider") or "auto") == "auto" and ai_backend != "online")
     if provider == "poster" and not poster_ok:
         print(json.dumps({"ok": False, "error": "poster_unavailable",
                           "message": "排字合成需要本机 Chrome/Chromium（未找到，或 ANKI_TOPIC_POSTER_DISABLE=1）",
@@ -2122,12 +2130,39 @@ def cmd_topic(args):
                 raise ValueError("illustration_spoiler_risk: 总览图文字包含疑似答案片段：%s；"
                                  "请改用概念/分类词，或用 --outline 指定板块关键词"
                                  % "、".join(hits[:3]))
+        except Exception as e:
+            _print_error_and_exit(str(e))
+        try:
             pres = tp.render_topic_poster(
                 overview, abs_out, width=args.width, height=args.height, theme=poster_theme,
                 bg=bg_mode, bg_seed=getattr(args, "seed", None),
                 bg_timeout=getattr(args, "timeout", None), log_fn=_local_log,
                 poster=poster_contract, layout=poster_layout)
-            poster_warnings.extend(pres.get("warnings") or [])
+        except Exception as e:
+            if poster_disabled or not auto_poster:
+                _print_error_and_exit(str(e))
+            # auto 自动选中的 poster 若运行时渲染失败（如 Chrome GPU 沙箱不可用），
+            # 按既定链路降级到本机离线模型（若可用）再降级 draw.io → Pillow；内容/剧透错误不在此列。
+            _local_log("poster 渲染失败，auto 链继续降级：%s" % str(e).splitlines()[0][:200])
+            if os.path.isfile(abs_out):
+                try:
+                    os.remove(abs_out)
+                except OSError:
+                    pass
+            fb_args = argparse.Namespace(**dict(vars(args)))
+            if ai_allowed:
+                try:
+                    fb_local = local_ai.probe()
+                except Exception:
+                    fb_local = None
+                if (fb_local or {}).get("available"):
+                    fb_args.provider = "ai"
+                    fb_args.ai_backend = "local"
+                    return _cmd_topic(fb_args, poster_disabled=True)
+            fb_args.provider = "auto"
+            return _cmd_topic(fb_args, poster_disabled=True)
+        poster_warnings.extend(pres.get("warnings") or [])
+        try:
             info = image_info(abs_out)
             if info.get("width") and info["width"] > 1440:
                 info, _ = shrink_to_width(abs_out, info, 1440)

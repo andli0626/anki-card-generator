@@ -575,6 +575,93 @@ class TopicPosterCommandTests(unittest.TestCase):
         self.assertNotIn("自绘", row["image_caption"])
 
 
+class PosterRuntimeFallbackTests(unittest.TestCase):
+    """poster 运行期失败：auto 路由按链降级，显式 poster 与剧透错误不降级。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "out"
+        (self.root / "plan" / "atoms").mkdir(parents=True)
+        self.atoms = self.root / "plan" / "atoms" / "part-01.json"
+        self.atoms.write_text(json.dumps({"atoms": [
+            _atom(point_id="p1", front="题一？", back="答案一"),
+            _atom(point_id="p2", category="架构", concept="分层", front="题二？", back="答案二"),
+        ]}, ensure_ascii=False), encoding="utf-8")
+
+    def _run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            ci.main(list(argv))
+        return out.getvalue(), err.getvalue()
+
+    def test_single_browser_call_supplies_dom_and_png(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(tp.bs, "capture_html") as cap:
+            def fake_cap(hp, pp, W, H, **kw):
+                _write_png(pp, (W * 2, H * 2))
+                return {"driver": "playwright", "dom": '<html data-fit-done="1" data-overflow="">'}
+            cap.side_effect = fake_cap
+            res = tp.render_topic_poster(_overview(), str(Path(td) / "t.png"))
+        self.assertEqual(cap.call_count, 1)
+        self.assertTrue(cap.call_args.kwargs.get("with_dom"))
+        self.assertTrue(cap.call_args.kwargs.get("allow_cli_fallback"))
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["driver"], "playwright")
+        self.assertEqual(res["png_px"], [2400, 1800])
+
+    def test_auto_poster_failure_falls_back_to_drawio_then_pillow(self):
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster",
+                                  side_effect=RuntimeError("Chrome GPU sandbox failed")) as rp, \
+                mock.patch.object(ci.local_ai, "probe", return_value={"available": False}), \
+                mock.patch.object(ci.dr, "render_topic_drawio",
+                                  side_effect=RuntimeError("drawio not installed")):
+            out, _ = self._run("topic", "--atoms", str(self.atoms))
+        self.assertEqual(rp.call_count, 1, "poster 失败后不得死循环重试")
+        res = json.loads(out)
+        self.assertEqual(res["status"], "rendered")
+        self.assertEqual(res["origin"], "self")
+        self.assertEqual(res["provider"], "pillow")
+        self.assertIn("drawio", res["fallback"])
+        self.assertTrue(Path(res["out"]).is_file())
+
+    def test_auto_poster_failure_uses_available_local_ai_before_non_ai(self):
+        def fake_gen(prompt, out_png, width, height, **kw):
+            _write_png(out_png, (width, height))
+            return {"status": "success", "seed": 3}
+
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster",
+                                  side_effect=RuntimeError("chrome cli crash")), \
+                mock.patch.object(ci.local_ai, "probe", return_value=AVAIL), \
+                mock.patch.object(ci.local_ai, "generate", side_effect=fake_gen):
+            out, _ = self._run("topic", "--atoms", str(self.atoms))
+        res = json.loads(out)
+        self.assertEqual(res["origin"], "ai_local")
+        self.assertEqual(res["ai_backend"], "local")
+
+    def test_explicit_poster_failure_does_not_silently_fallback(self):
+        err = io.StringIO()
+        with mock.patch.object(ci.tp, "chrome_available", return_value=True), \
+                mock.patch.object(ci.tp, "render_topic_poster",
+                                  side_effect=RuntimeError("poster render broken")), \
+                mock.patch.object(ci.local_ai, "probe") as probe, \
+                self.assertRaises(SystemExit) as cm, redirect_stderr(err):
+            ci.main(["topic", "--atoms", str(self.atoms), "--provider", "poster"])
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("poster render broken", err.getvalue())
+        probe.assert_not_called()
+
+    def test_probe_render_reports_real_failure(self):
+        with mock.patch.object(tp, "find_chrome", return_value="/fake/chrome"), \
+                mock.patch.object(tp, "capture_poster_html",
+                                  side_effect=RuntimeError("gpu process unusable")):
+            r = tp.probe_render()
+        self.assertFalse(r["available"])
+        self.assertIn("gpu process unusable", r["error"])
+
+
 class SingleCardLocalAiTextLimitTests(unittest.TestCase):
     def test_build_styled_card_prompt_clamps_text_for_local_model(self):
         view = {"title": "Agent Harness 的可靠执行机制", "type": "qa", "category": "可靠执行",

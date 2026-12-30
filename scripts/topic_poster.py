@@ -12,7 +12,7 @@
 未传契约时保持旧 GA成都（cankao）默认皮肤与版式，行为不变。
 
 用法：
-  python3 topic_poster.py doctor
+  python3 topic_poster.py doctor [--binary-only]   # 默认真实渲染最小探针图验证浏览器可用
   python3 topic_poster.py render --overview overview.json --out x.png [--width 1200 --height 900]
                                  [--theme light|dark] [--bg css|ai] [--scale 2] [--style gov|tech|...]
 
@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import browser_shot as bs  # noqa: E402  共享离线浏览器截图后端（Playwright 单会话优先，CLI 兜底）
 import diagram_render as dr  # noqa: E402  复用 which_chrome（支持 CHROME_BIN 与各平台路径）
 
 
@@ -1322,23 +1323,38 @@ def find_chrome():
     return dr.which_chrome()
 
 
-def chrome_run(chrome, html_path, W, H, png_path=None, scale=2, dump_dom=False, timeout=120):
-    prof = tempfile.mkdtemp(prefix="poster_chrome_")
-    url = pathlib.Path(html_path).resolve().as_uri()
-    args = [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
-            "--no-default-browser-check", "--disable-extensions", "--disable-sync",
-            "--disable-background-networking", "--disable-component-update", "--mute-audio",
-            "--user-data-dir=" + prof, "--virtual-time-budget=4000"]
-    if dump_dom:
-        args += ["--dump-dom", url]
-    else:
-        args += ["--force-device-scale-factor=%s" % scale, "--window-size=%d,%d" % (W, H),
-                 "--screenshot=" + os.path.abspath(png_path), url]
+FIT_READY_JS = "document.documentElement.getAttribute('data-fit-done') === '1'"
+
+
+def capture_poster_html(chrome, html_path, W, H, png_path, scale=2, timeout=45):
+    """一次浏览器会话完成排字脚本等待、截图与 DOM 读取；Playwright 失败可回落 CLI。"""
+    return bs.capture_html(
+        html_path, png_path, W, H, scale=scale, timeout=timeout, chrome_hint=chrome,
+        block_network=True, with_dom=True, wait_js=FIT_READY_JS, allow_cli_fallback=True)
+
+
+def probe_render(timeout=30):
+    """真实渲染一张最小测试图验证浏览器可用（doctor 与诊断用，不做模型联网）。"""
+    c = find_chrome()
+    if not c:
+        return {"available": False, "chrome": "", "probed": True, "error": "chrome_binary_missing"}
+    tiny = ("<!doctype html><html data-fit-done=\"0\" data-overflow=\"\"><body style=\"margin:0;"
+            "background:#fff;color:#222;font-size:20px\">排字探针<div id=\"ok\">ok</div><script>"
+            "document.documentElement.setAttribute('data-fit-done','1');</script></body></html>")
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    finally:
-        shutil.rmtree(prof, ignore_errors=True)
-    return p
+        with tempfile.TemporaryDirectory(prefix="poster-probe-") as td:
+            hp = os.path.join(td, "probe.html")
+            pp = os.path.join(td, "probe.png")
+            pathlib.Path(hp).write_text(tiny, encoding="utf-8")
+            info = capture_poster_html(c, hp, 320, 200, pp, scale=1, timeout=timeout)
+            blank, detail = bs.is_blank_image(pp)
+            if blank:
+                return {"available": False, "chrome": c, "probed": True,
+                        "driver": info.get("driver"), "error": "blank_probe_image: %s" % detail}
+            return {"available": True, "chrome": c, "probed": True,
+                    "driver": info.get("driver"), "png_px": list(png_size(pp))}
+    except Exception as e:
+        return {"available": False, "chrome": c, "probed": True, "error": str(e)[:400]}
 
 
 def png_size(path):
@@ -1592,12 +1608,9 @@ def render_topic_poster(overview, out_png, width=1200, height=900, theme=None, b
     if os.path.isfile(out_png):
         os.remove(out_png)
     t0 = time.time()
-    p1 = chrome_run(chrome, html_path, W, H, png_path=out_png, scale=scale)
-    if not os.path.isfile(out_png):
-        raise RuntimeError("Chrome 截图失败（退出码 %s）：%s" % (p1.returncode, (p1.stderr or "")[-400:]))
+    info = capture_poster_html(chrome, html_path, W, H, out_png, scale=scale)
     render_s = round(time.time() - t0, 2)
-    p2 = chrome_run(chrome, html_path, W, H, dump_dom=True)
-    dom = p2.stdout or ""
+    dom = info.get("dom") or ""
     m = re.search(r'data-overflow="([^"]*)"', dom)
     overflow = [x.strip() for x in html.unescape(m.group(1)).split("|") if x.strip()] if m else []
     fit_done = 'data-fit-done="1"' in dom
@@ -1609,7 +1622,7 @@ def render_topic_poster(overview, out_png, width=1200, height=900, theme=None, b
     ok = (not overflow) and fit_done and not warnings
     return {
         "ok": ok, "provider": "topic-poster", "template": spec["template"], "theme": spec["theme"],
-        "layout": spec["layout"],
+        "layout": spec["layout"], "driver": info.get("driver") or "",
         "png": out_png, "html": html_path, "png_px": [pw, ph], "render_s": render_s,
         "background": bg_ctx.get("src") if bg_ctx.get("kind") == "img" else "css-vector",
         "overflow": overflow, "warnings": warnings, "spec": spec,
@@ -1623,7 +1636,8 @@ def chrome_available():
 def _cli(argv=None):
     p = argparse.ArgumentParser(prog="topic_poster.py", description="Anki 专题总结图排字合成（HTML/CSS 排字 + Chrome 无头截图）")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("doctor", help="检查本机是否可用（只需 Chrome/Chromium）")
+    d = sub.add_parser("doctor", help="检查本机是否可用（默认实渲小图探针，--binary-only 只查浏览器路径）")
+    d.add_argument("--binary-only", action="store_true", help="只检查 Chrome/Chromium 路径存在，不启动浏览器")
     r = sub.add_parser("render", help="按 overview JSON 渲染专题总结图")
     r.add_argument("--overview", required=True, help="专题总览 JSON（含 title/sections）")
     r.add_argument("--out", required=True, help="输出 PNG 路径")
@@ -1639,9 +1653,13 @@ def _cli(argv=None):
     r.add_argument("--timeout", type=int, default=None)
     args = p.parse_args(argv)
     if args.cmd == "doctor":
-        c = find_chrome()
-        print(json.dumps({"available": bool(c), "chrome": c or ""}, ensure_ascii=False))
-        return 0 if c else 2
+        if args.binary_only:
+            c = find_chrome()
+            res = {"available": bool(c), "chrome": c or "", "probed": False}
+        else:
+            res = probe_render()
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("available") else 2
     poster = None
     if getattr(args, "style", None):
         sp = os.path.join(HERE, "..", "references", "illustration-styles", args.style, "style.json")

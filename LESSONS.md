@@ -289,3 +289,10 @@
 - 根因：① `check_cards.check_page_analysis` 的循环变量 `kid` 是 1 基整数下标而非卡号，`page_analysis_uncovered` 用页面名做 `card`，`delivery.review()` 只按 `c["kid"]`（`K-0001`）建 errors 索引，整数/页面名键匹配不到任何卡被静默丢弃；② code 维把「8–12 张」写死，总量 >100 时 12 张 <12% 需要 ≥14 张却超上限；③ `extract_refs.walk` 只认 `file`+`start/line/lines`，不认 `path`+`line_start/line_end`；④ 正则分支 `js` 排在 `json` 前且无词边界。
 - 规则：`prepare/publish` 放行前必须同时确认 `review/quality.json` 的 `problems == []`，不能只看 `tasks.json` 是否为空；`delivery.review()` 对任何无法关联到卡片或页面的硬问题必须 fail-closed 抛错；页面级硬问题挂到该页 `page=<name>` 的卡；`code_audit` 张数阈值须随总量缩放；引用支持 `file/path` 双形状。
 - 已固化为检查：`tests/code/test_v1301_regression_fixes.py`（`test_int_index_kid_and_page_problems_map_to_cards`、`test_unmapped_problem_is_fail_closed`、`test_page_aspect_problem_reports_real_kid`、`test_large_deck_allows_scaled_code_count`、`test_path_with_line_start_and_line_end`、`test_json_files_not_truncated_to_js`、`test_raw_lt_in_back_is_warned` 等 10 项）。
+
+## 2026-12-30 · 专题海报 HTML 未复用 Playwright 后端导致真机全挂，auto 遇运行失败无降级
+
+- 现象：全量回归与冒烟中 `topic_poster` / `card_illustration topic` 在 macOS 稳定失败：Chrome CLI 退出码 -5（`sandbox initialization failed` / `GPU process exited unexpectedly`）；即使放开外层沙箱也复现。同机 Playwright 驱动同一 Chrome 完全正常。此外 `topic --provider auto` 一旦海报渲染运行时报错直接整体退出，且 `doctor` 只查二进制存在。
+- 根因：12-26 已规定 HTML 截图统一复用 `browser_shot` 的 Playwright 后端（见 2026-12-26 条目），但后加的 `topic_poster` 仍自写 `chrome_run` 起两次 Chrome CLI（一次截图、一次 dump-dom）；`card_illustration` 的 `auto` 只在选路前判能力，路由后执行失败不做降级；全局 `~/.gitignore_global` 的裸 `tests` / `code` 规则还会让 `tests/code/` 下新增测试被静默忽略。
+- 规则：① HTML 截图/排字检测一律走 `browser_shot.capture_html`，用单次 Playwright 会话完成 `wait_js` 等待 + PNG 截图 + DOM 获取；CLI 仅作显式允许时的兜底（poster 场景带 `--virtual-time-budget` 与独立临时 profile）。② `doctor` 默认跑真实渲染探针（`--binary-only` 才只查文件）。③ 显式 `--provider poster` 失败必须硬报错；仅策略与 CLI 都是 auto 时，poster 运行失败才按「本机离线 AI（可用且允许）→ draw.io → Pillow」降级，内容剧透门禁绝不降级绕过。④ 仓库 `.gitignore` 必须显式 `!tests` / `!tests/code/` 抵消全局 ignore。
+- 已固化为检查：`tests/code/test_topic_poster.py`（`PosterRuntimeFallbackTests` 5 项）、`tests/code/test_browser_shot.py`（路由 3 项 + 真实 Playwright 单会话 1 项）、`tests/test_repo_hygiene.py`。

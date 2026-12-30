@@ -128,13 +128,18 @@ def is_blank_image(path, tol=8, min_ratio=0.004):
 
 
 def _try_playwright(chrome_bin, html_path, out_png, width, height, scale, selector,
-                    timeout, block_network):
-    """Playwright 路径。未安装时返回 None；已安装但失败抛 RuntimeError。"""
+                    timeout, block_network, with_dom=False, wait_js=None):
+    """Playwright 路径。未安装时返回 None；已安装但失败抛 RuntimeError。
+
+    with_dom=True 时截图与 DOM 采集在同一浏览器会话完成（不二次启动浏览器）。
+    """
     try:
         from playwright.sync_api import sync_playwright, Error as PlaywrightError
     except ImportError:
         return None
     blocked = []
+    fit_timed_out = False
+    dom = None
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=chrome_bin, headless=True,
@@ -157,34 +162,56 @@ def _try_playwright(chrome_bin, html_path, out_png, width, height, scale, select
                 page.goto(Path(html_path).resolve().as_uri(), wait_until="load")
                 page.evaluate("async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready;"
                               " await Promise.all(Array.from(document.images, i => i.decode().catch(() => 0))); }")
+                if wait_js:
+                    try:
+                        page.wait_for_function(wait_js, timeout=min(int(timeout * 1000), 10000))
+                    except PlaywrightError:
+                        fit_timed_out = True
                 target = page.locator(selector) if selector else page
                 target.screenshot(path=str(out_png), animations="disabled")
+                if with_dom:
+                    dom = page.content()
             finally:
                 browser.close()
     except PlaywrightError as exc:
         raise RuntimeError("chrome_screenshot_failed: " + str(exc)) from exc
-    return {"driver": "playwright", "blocked_requests": blocked,
-            "network_blocked": "playwright-route-abort" if block_network else "off"}
+    out = {"driver": "playwright", "blocked_requests": blocked,
+           "network_blocked": "playwright-route-abort" if block_network else "off"}
+    if with_dom:
+        out["dom"] = dom
+        out["fit_timed_out"] = fit_timed_out
+    return out
 
 
-def _chrome_cli(chrome_bin, html_path, out_png, width, height, scale, timeout, block_network):
+def _chrome_cli(chrome_bin, html_path, out_png, width, height, scale, timeout, block_network,
+                with_dom=False):
     """Chrome CLI 兜底路径：临时 profile；可选死端口代理 + DNS 黑洞阻断外网。"""
-    cmd = [chrome_bin, "--headless=new", "--disable-gpu", "--no-first-run",
-           "--no-default-browser-check", "--disable-background-networking",
-           "--disable-component-update", "--disable-sync", "--disable-default-apps",
-           "--hide-scrollbars", "--disable-extensions", "--mute-audio",
-           "--allow-file-access-from-files",
-           "--force-device-scale-factor=%s" % scale,
-           "--window-size=%d,%d" % (int(width), int(height)),
-           "--screenshot=%s" % out_png]
-    if block_network:
-        cmd += ["--proxy-server=" + BLOCK_PROXY, "--proxy-bypass-list=<-loopback>",
-                "--host-resolver-rules=MAP * ~NOTFOUND"]
-    cmd.append(Path(html_path).resolve().as_uri())
+    def base_cmd(profile):
+        c = [chrome_bin, "--headless=new", "--disable-gpu", "--no-first-run",
+             "--no-default-browser-check", "--disable-background-networking",
+             "--disable-component-update", "--disable-sync", "--disable-default-apps",
+             "--hide-scrollbars", "--disable-extensions", "--mute-audio",
+             "--allow-file-access-from-files"]
+        if block_network:
+            c += ["--proxy-server=" + BLOCK_PROXY, "--proxy-bypass-list=<-loopback>",
+                  "--host-resolver-rules=MAP * ~NOTFOUND"]
+        c.append("--user-data-dir=" + profile)
+        return c
+
+    url = Path(html_path).resolve().as_uri()
+    dom = None
     try:
         with tempfile.TemporaryDirectory(prefix="anki-browser-shot-") as profile:
-            cmd.insert(1, "--user-data-dir=" + profile)
+            cmd = base_cmd(profile) + [
+                "--force-device-scale-factor=%s" % scale,
+                "--window-size=%d,%d" % (int(width), int(height)),
+                "--virtual-time-budget=4000", "--screenshot=%s" % out_png, url]
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            if with_dom:
+                dcmd = base_cmd(os.path.join(profile, "dom-profile")) + [
+                    "--virtual-time-budget=4000", "--dump-dom", url]
+                dproc = subprocess.run(dcmd, capture_output=True, text=True, timeout=timeout)
+                dom = dproc.stdout or ""
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("chrome_timeout: 无头截图超过 %ss" % timeout) from exc
     except OSError as exc:
@@ -192,16 +219,23 @@ def _chrome_cli(chrome_bin, html_path, out_png, width, height, scale, timeout, b
     if not os.path.isfile(out_png) or os.path.getsize(out_png) < 100:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
         raise RuntimeError("chrome_screenshot_failed: rc=%s %s" % (proc.returncode, " | ".join(detail)))
-    return {"driver": "chrome-cli", "blocked_requests": [],
-            "network_blocked": "chrome-cli-dead-proxy+dns-blackhole" if block_network else "off"}
+    out = {"driver": "chrome-cli", "blocked_requests": [],
+           "network_blocked": "chrome-cli-dead-proxy+dns-blackhole" if block_network else "off"}
+    if with_dom:
+        out["dom"] = dom
+        out["fit_timed_out"] = False
+    return out
 
 
 def capture_html(html_path, out_png, width, height, scale=1.0, selector=None,
-                 timeout=CHROME_TIMEOUT, chrome_hint=None, block_network=True):
+                 timeout=CHROME_TIMEOUT, chrome_hint=None, block_network=True,
+                 with_dom=False, wait_js=None, allow_cli_fallback=False):
     """把本地 HTML 截成 PNG。返回 {"png","driver","blocked_requests","network_blocked"}。
 
     - 自动删除目标位置的历史文件，避免把旧图当新图；失败必抛错。
     - block_network=True 时，两条驱动路径都在浏览器层阻断全部非 file/data 请求。
+    - with_dom=True：同一会话返回页面 DOM（info["dom"]）。
+    - allow_cli_fallback=True：Playwright 驱动失败时再尝试 Chrome CLI，并记录 playwright_error。
     """
     html_path = str(html_path)
     out_png = str(out_png)
@@ -211,11 +245,21 @@ def capture_html(html_path, out_png, width, height, scale=1.0, selector=None,
     os.makedirs(os.path.dirname(os.path.abspath(out_png)) or ".", exist_ok=True)
     if os.path.exists(out_png):
         os.remove(out_png)
-    info = _try_playwright(chrome_bin, html_path, out_png, width, height, scale, selector,
-                           timeout, block_network)
+    pw_error = None
+    try:
+        info = _try_playwright(chrome_bin, html_path, out_png, width, height, scale, selector,
+                               timeout, block_network, with_dom=with_dom, wait_js=wait_js)
+    except RuntimeError as exc:
+        if not allow_cli_fallback:
+            raise
+        pw_error = str(exc)
+        info = None
     if info is None:
-        info = _chrome_cli(chrome_bin, html_path, out_png, width, height, scale, timeout, block_network)
+        info = _chrome_cli(chrome_bin, html_path, out_png, width, height, scale, timeout, block_network,
+                           with_dom=with_dom)
     if not os.path.isfile(out_png) or os.path.getsize(out_png) < 100:
         raise RuntimeError("chrome_screenshot_failed: 截图文件缺失或为空：%s" % out_png)
     info.update({"png": out_png, "browser": chrome_bin})
+    if pw_error:
+        info["playwright_error"] = pw_error[:300]
     return info
