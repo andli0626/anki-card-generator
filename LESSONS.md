@@ -296,3 +296,10 @@
 - 根因：12-26 已规定 HTML 截图统一复用 `browser_shot` 的 Playwright 后端（见 2026-12-26 条目），但后加的 `topic_poster` 仍自写 `chrome_run` 起两次 Chrome CLI（一次截图、一次 dump-dom）；`card_illustration` 的 `auto` 只在选路前判能力，路由后执行失败不做降级；全局 `~/.gitignore_global` 的裸 `tests` / `code` 规则还会让 `tests/code/` 下新增测试被静默忽略。
 - 规则：① HTML 截图/排字检测一律走 `browser_shot.capture_html`，用单次 Playwright 会话完成 `wait_js` 等待 + PNG 截图 + DOM 获取；CLI 仅作显式允许时的兜底（poster 场景带 `--virtual-time-budget` 与独立临时 profile）。② `doctor` 默认跑真实渲染探针（`--binary-only` 才只查文件）。③ 显式 `--provider poster` 失败必须硬报错；仅策略与 CLI 都是 auto 时，poster 运行失败才按「本机离线 AI（可用且允许）→ draw.io → Pillow」降级，内容剧透门禁绝不降级绕过。④ 仓库 `.gitignore` 必须显式 `!tests` / `!tests/code/` 抵消全局 ignore。
 - 已固化为检查：`tests/code/test_topic_poster.py`（`PosterRuntimeFallbackTests` 5 项）、`tests/code/test_browser_shot.py`（路由 3 项 + 真实 Playwright 单会话 1 项）、`tests/test_repo_hygiene.py`。
+
+## 2026-12-30 · 自更新器快照放目标目录内会递归膨胀，且恢复元数据不能等同步完才写
+
+- 现象：旧 `update_skill.py` 把快照写进 `<dest>/.update-backup/` 且回滚 `keep_extra=True`（回滚后本次新增脚本残留），资产包内 `VERSION` 与 tag 不一致只警告继续；`raise SystemExit("...")` 实际退出码是 1 而非文档承诺的 2；git 模式盲拉本地 `origin`（可能是 Gitee/Gitea）。测试中模拟「同步中途断电」发现：若 `created_files` 等同步完才计算写入 meta，崩溃恢复就不知道该删哪些新文件。
+- 根因：把「快照元数据落盘」放在「同步完成」之后，恢复依赖后置状态；异常类型未收敛导致 `BadZipFile` 等裸抛；备份与目标同目录天然有递归/生命周期耦合。
+- 规则：① 快照一律放 `dest` 外部兄弟目录 `.anki-card-generator-backups/`，并在写任何 `dest` 文件**之前**把 `planned_files - pre_files`（计划新增文件）原子写入 `meta.json`，保证任意时刻中断都能精确恢复与清理新增文件；② 包内 `VERSION` 严格等于 tag、sha256（有 GitHub digest 或 `--asset-sha256` 时）不符一律 `UpdateError` 硬中止；业务错误统一 `main` 捕获返回退出码 2；③ git 模式只拉 `https://github.com/<repo>.git` 并用 `ls-remote` peeled commit SHA 核对 `FETCH_HEAD` 和 `merge --ff-only` 结果。
+- 已固化为检查：`tests/test_update_skill.py`（17 项：sha256 不符零写入、VERSION/SKILL/语法/坏 zip 硬中止、同步中途崩溃自动清掉半截新文件、精确回滚删新增并兼容旧内部快照、prune 只碰托管清单、规范远端 SHA 校验等）。
