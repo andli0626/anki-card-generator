@@ -359,3 +359,10 @@
 - 根因：把「同一台机器、同一个 ComfyUI 服务」误当成「两份代码必须逐行一致」；用人工记忆做跨目录代码同步，既不可验证又阻碍各自演化。
 - 规则：① 本仓库 `local_image_backend.py` 与 `topic_poster.py` 自包含、独立维护，**严禁** import 或硬编码外部 `local-image-gen` 路径，也不再承担向外部目录同步源码的义务；② 外部技能/脚本需要本机生图能力时，通过 `local_image_backend.py` 的子进程 CLI 契约复用（`doctor`/`status`/`stop` 退出码 0 + stdout JSON；`run` 退出码 0=success / 2=skipped_timeout / 1=error，stdout 末行 JSON）；③ 共享 ComfyUI 服务的并行安全靠共同的 HTTP `/queue` 协议约束，不靠复制代码。
 - 已固化为检查：`tests/code/test_image_backend_cli_contract.py`（doctor/status/stop/run 退出码与 JSON 字段、非法 size 不调 generate、子进程 `--help` 列出全部子命令、docstring/参考文档无旧双写口径、scripts/ 零外部 local-image-gen 路径）；原有 `test_local_image_backend.py` 继续覆盖 probe/generate/队列安全。
+
+## 2026-12-30 · 一次性库修复脚本无 argparse 且 main() 直接 close_anki + fold_wal + 写真库
+
+- 现象：`scripts/anki_repair_v1_templates.py` 没有任何参数解析，`main()` 一上来就 `close_anki()`、`fold_wal(DB_PATH)` 并直接 update 真实 `collection.anki2`（甚至用户加 `--help` 或 `--dry-run` 都会照样执行写库）；备份库用 `sqlite3.connect` 读写方式打开，写前也没有给目标库做全量备份。
+- 根因：事故应急修复脚本按「只跑这一次」写成硬编码脚本，事后没有补安全护栏就与 slim 系列一起留在 `scripts/`。
+- 规则：① 所有直接操作 Anki SQLite 的维护脚本必须支持 `main(argv=None)` 与 argparse，**默认 dry-run**（只在临时目录复制主库+WAL 快照上完整跑改写与 `integrity_check`），只有显式 `--yes` 才写真目标库；② dry-run 绝不调用 `close_anki` / `fold_wal`；读备份库用 `mode=ro` URI；③ `--yes` 写目标库前强制 `backup_collection` 全量备份；④ 只有目标路径等于默认真实库 `DB_PATH` 时才在 `--yes` 下关 Anki，修副本时绝不影响用户正在运行的 Anki。路径保持在 `scripts/anki_*.py` 不动以兼容既有引用。
+- 已固化为检查：`tests/test_repair_v1_safety.py` 3 项（目标等于真实 DB_PATH 时 dry-run 仍零字节改动且 close/fold_wal 一调就炸、--yes 对副本也强制写前备份并验证重放后模板/CSS 字节与 scm、缺备份/目标返回退出码 1）；`tests/test_module_boundaries.py` 保证 maintenance 组不被主流水线 import。
