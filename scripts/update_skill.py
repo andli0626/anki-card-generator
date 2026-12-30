@@ -22,23 +22,30 @@
   回滚精确恢复所有旧文件并删除本次新增的文件，同时兼容旧版 `<dest>/.update-backup/` 快照。
 - 默认不删除 `dest` 里上游没有的文件（保护 `.task/` 等用户产物）；`--prune` 也只清理「上次受控清单里有、
   本次包里没有」的受控文件，绝不删除未知用户文件；`config.json` 默认保留；绝不把 `.git` 复制进 zip 安装目录。
+- 写操作（更新与回滚）持有外部跨进程锁 `<dest.parent>/.anki-card-generator-update.lock`（`O_CREAT|O_EXCL` + token
+  校验释放）：活进程持有的锁绝不强抢；仅当持有 PID 已退出，或锁无有效 PID 且超过 `LOCK_STALE_SECONDS` 才回收。
+- 仅在持锁后清理 `dest.parent` 下超过 `STAGING_ORPHAN_SECONDS`（默认 24 小时）的孤儿 `.anki-skill-update-*`
+  目录；绝不跟随或删除符号链接、绝不删除新 staging 或 `dest` 本身。
 
 退出码：0 成功 / 2 出错 / 10 有新版本（仅 --check）/ 11 已是最新（仅 --check）
 """
 
 import argparse
+import contextlib
 import fnmatch
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -46,6 +53,10 @@ DEFAULT_REPO = "andli0626/anki-card-generator"
 SKILL_NAME = "anki-card-generator"
 UA = "anki-card-generator-updater/2.0 (+https://github.com/%s)" % DEFAULT_REPO
 BACKUP_DIRNAME = ".anki-card-generator-backups"
+LOCK_FILENAME = ".anki-card-generator-update.lock"
+STAGING_PREFIX = ".anki-skill-update-"
+LOCK_STALE_SECONDS = 3600
+STAGING_ORPHAN_SECONDS = 24 * 3600
 
 # 覆盖安装与快照都不触碰 / 不打包的目录
 KEEP_DIRS = {".git", "__pycache__", ".update-backup", BACKUP_DIRNAME, ".idea", ".vscode"}
@@ -572,6 +583,156 @@ def _repo_git_head(dest):
         return None
 
 
+# ------------------------------------------------------------------ 跨进程锁与孤儿 staging 清理
+def _pid_alive(pid):
+    """PID 是否仍存活（权限不足按存活保守处理，绝不因探测异常误判死锁）。"""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
+def _lock_state(lock_path, now=None):
+    """返回 (is_stale, pid_or_none, raw_bytes_or_None)；不跟随软链，异常一律保守按不陈旧处理。"""
+    now = time.time() if now is None else now
+    try:
+        st = os.lstat(str(lock_path))
+    except OSError:
+        return False, None, None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return False, None, None
+    try:
+        raw = Path(lock_path).read_bytes()
+    except OSError:
+        return False, None, None
+    try:
+        info = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        info = None
+    pid = info.get("pid") if isinstance(info, dict) else None
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+        # 有明确属主 PID：只有进程已退出才回收，活进程持有的锁永不过期强抢
+        return (not _pid_alive(pid)), pid, raw
+    # 无有效 PID（空文件/损坏 JSON）：仅在超过宽限期后回收，避免误删刚创建尚未写完的锁
+    return (max(0.0, now - st.st_mtime) > LOCK_STALE_SECONDS), None, raw
+
+
+def _try_reclaim_stale_lock(lock_path, now=None):
+    stale, _pid, raw = _lock_state(lock_path, now=now)
+    if not stale or raw is None:
+        return False
+    try:
+        # 删除前复核内容未变化，缩小「判定陈旧后被新进程替换」的竞态窗口
+        if Path(lock_path).read_bytes() != raw:
+            return False
+        os.unlink(str(lock_path))
+        return True
+    except OSError:
+        return False
+
+
+def _release_owned_lock(lock_path, token):
+    """只释放仍由自己持有（token 匹配且非软链）的锁，防止删掉已被接管的新锁。"""
+    try:
+        st = os.lstat(str(lock_path))
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return
+        cur = json.loads(Path(lock_path).read_text(encoding="utf-8"))
+        if isinstance(cur, dict) and cur.get("token") == token:
+            os.unlink(str(lock_path))
+    except (OSError, ValueError, UnicodeDecodeError):
+        pass
+
+
+@contextlib.contextmanager
+def update_lock(dest):
+    """对 dest 的跨进程互斥锁（位于 dest 外部父目录，O_CREAT|O_EXCL 原子创建）。"""
+    dest = Path(dest).resolve()
+    lock_path = dest.parent / LOCK_FILENAME
+    token = uuid.uuid4().hex
+    acquired = False
+    for _ in range(3):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            if _try_reclaim_stale_lock(lock_path):
+                continue
+            _stale, pid, _raw = _lock_state(lock_path)
+            holder = ("PID=%s" % pid) if pid else "属主未知"
+            raise UpdateError(
+                "另一更新/回滚进程正在运行（%s，锁文件 %s），本次中止未改动任何文件。"
+                "请等待其结束；若确认对应 PID 已退出但仍被占用，请稍后重试。" % (holder, lock_path))
+        try:
+            payload = json.dumps({"pid": os.getpid(), "token": token,
+                                  "dest": str(dest), "created_at": time.time()},
+                                 ensure_ascii=False).encode("utf-8")
+            with os.fdopen(fd, "wb") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+        except Exception:
+            try:
+                os.unlink(str(lock_path))
+            except OSError:
+                pass
+            raise
+        acquired = True
+        break
+    if not acquired:
+        raise UpdateError("无法获取更新锁：%s" % lock_path)
+    try:
+        yield lock_path
+    finally:
+        _release_owned_lock(lock_path, token)
+
+
+def cleanup_orphan_staging(dest, max_age_seconds=STAGING_ORPHAN_SECONDS, now=None):
+    """清理 dest.parent 下超时的孤儿 staging 目录，返回已清理路径列表（失败静默跳过，不阻断更新）。
+
+    安全边界：只处理 STAGING_PREFIX 开头、非软链的真实目录；目录树内最新 mtime 未超阈值、
+    或解析后等于 dest 本身的候选一律保留。仅应在持有 update_lock 后调用。
+    """
+    dest = Path(dest)
+    now = time.time() if now is None else now
+    removed = []
+    try:
+        candidates = sorted(dest.parent.glob(STAGING_PREFIX + "*"))
+    except OSError:
+        return removed
+    dest_real = dest.resolve()
+    for entry in candidates:
+        try:
+            st = os.lstat(str(entry))
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                continue
+            if entry.resolve() == dest_real:
+                continue
+            latest_mtime = st.st_mtime
+            for root, dirs, files in os.walk(str(entry), followlinks=False):
+                for name in dirs + files:
+                    try:
+                        latest_mtime = max(latest_mtime, os.lstat(os.path.join(root, name)).st_mtime)
+                    except OSError:
+                        pass
+            if now - latest_mtime < max_age_seconds:
+                continue
+            st2 = os.lstat(str(entry))
+            if stat.S_ISLNK(st2.st_mode) or not stat.S_ISDIR(st2.st_mode):
+                continue
+            shutil.rmtree(str(entry))
+            removed.append(str(entry))
+        except OSError:
+            continue
+    return removed
+
+
 # ------------------------------------------------------------------ CLI 主流程
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -612,7 +773,12 @@ def main(argv=None):
             raise UpdateError("目标目录不像技能根目录（缺 SKILL.md）：%s" % dest)
 
         if args.rollback:
-            rc = cmd_rollback(dest, args.dry_run, quiet=args.quiet)
+            if args.dry_run:
+                rc = cmd_rollback(dest, True, quiet=args.quiet)
+            else:
+                with update_lock(dest):
+                    cleanup_orphan_staging(dest)
+                    rc = cmd_rollback(dest, False, quiet=args.quiet)
             if args.json:
                 log(json.dumps({"status": "rolled-back" if not args.dry_run else "dry-run-rollback",
                                 "dir": str(dest), "version": read_version(dest)}, ensure_ascii=False))
@@ -664,96 +830,110 @@ def main(argv=None):
                                ensure_ascii=False))
             return 0
 
-        result = {"status": "updated", "from": local, "to": remote_ver, "method": plan,
-                  "dir": str(dest), "backup": None, "changed": {}}
-
-        if plan == "git":
-            ok, msg = git_update(dest, tag, remote_ver, repo=args.repo, dry_run=False)
-            if ok:
-                if not args.quiet:
-                    log(msg)
-                result["changed"] = {"note": "git", "version": read_version(dest)}
-            else:
-                if not args.quiet:
-                    log("git 更新不可用（%s），改用经校验的 Release 资产。" % msg)
-                plan = "release"
-                result["method"] = "release"
-
-        if plan == "release":
-            # staging 与快照都放在 dest 同级（同文件系统、且不进 dest 内部防递归）
-            work = Path(tempfile.mkdtemp(prefix=".anki-skill-update-", dir=str(dest.parent)))
-            try:
-                zp = work / rel["zip_name"]
-                url = (args.mirror.rstrip("/") + "/" + zip_url) if args.mirror else zip_url
-                if not args.quiet:
-                    log("下载：%s" % url)
-                size = download(url, zp, args.token)
-                if rel["size"] and abs(size - int(rel["size"])) > 0:
-                    # size 字段在经代理重打包或源码 zip 时可能不一致，仅记录不硬判；sha256 才是硬依据
-                    pass
-                if expected_sha:
-                    actual_sha = sha256_file(zp)
-                    if actual_sha != expected_sha:
-                        raise UpdateError("下载包 sha256 校验失败：期望 %s，实际 %s（已中止，未改动任何文件）"
-                                          % (expected_sha, actual_sha))
-                    result["sha256"] = actual_sha
+        with update_lock(dest):
+            # 等锁期间其他进程可能已完成同版本更新：非 force 且版本已到位时直接幂等返回
+            current_now = read_version(dest)
+            if not args.force and current_now != local and cmp_version(remote_ver, current_now) <= 0:
+                if args.json:
+                    log(json.dumps({"status": "up-to-date", "local": current_now, "remote": remote_ver,
+                                    "dir": str(dest)}, ensure_ascii=False))
                 else:
-                    result["sha256"] = sha256_file(zp)
+                    log("另一进程已完成更新到 %s，无需重复写入。" % current_now)
+                return 0
+            removed_orphans = cleanup_orphan_staging(dest)
+            if removed_orphans and not args.quiet:
+                log("已清理 %d 个超时孤儿 staging 目录" % len(removed_orphans))
+
+            result = {"status": "updated", "from": local, "to": remote_ver, "method": plan,
+                      "dir": str(dest), "backup": None, "changed": {}}
+
+            if plan == "git":
+                ok, msg = git_update(dest, tag, remote_ver, repo=args.repo, dry_run=False)
+                if ok:
                     if not args.quiet:
-                        log("提示：上游资产未提供 sha256 digest，已记录实测 sha256=%s" % result["sha256"])
+                        log(msg)
+                    result["changed"] = {"note": "git", "version": read_version(dest)}
+                else:
+                    if not args.quiet:
+                        log("git 更新不可用（%s），改用经校验的 Release 资产。" % msg)
+                    plan = "release"
+                    result["method"] = "release"
 
-                extracted = extract_zip(zp, work / "x")
-                # 在 staging 完整组装目标内容并验证（config.json 也先备好）
-                stage = work / "stage"
-                shutil.copytree(extracted, stage, ignore=shutil.ignore_patterns(*KEEP_DIRS, "*.pyc", "*.apkg"))
-                py_count = _verify_staged_tree(stage, remote_ver)
-                if not args.reset_config and (dest / "config.json").is_file():
-                    shutil.copy2(dest / "config.json", stage / "config.json")
-                if not args.quiet:
-                    log("staging 校验通过（%d 个 Python 文件语法 OK，VERSION=%s）" % (py_count, remote_ver))
-
-                stage_files = [p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()]
-                bak = snapshot(dest, label="v%s-before-v%s" % (local, remote_ver),
-                               version_after=remote_ver, method="release",
-                               planned_files=stage_files)
-                result["backup"] = str(bak)
-                if not args.quiet:
-                    log("已在外部目录备份快照：%s" % bak)
-
-                try:
-                    old_managed = _load_managed_manifest(dest)
-                    changed = sync_tree(stage, dest, reset_config=args.reset_config,
-                                        dry_run=False, keep_extra=not args.prune,
-                                        prune_files=old_managed)
-                    _write_managed_manifest(dest, stage)
-                    after_now = read_version(dest)
-                    if norm_ver(after_now) != norm_ver(remote_ver) or not (dest / "SKILL.md").is_file():
-                        raise UpdateError("写入后版本校验失败（VERSION=%s）" % after_now)
-                    _finalize_snapshot_meta(bak, dest)
-                except UpdateError:
-                    _restore_snapshot(bak, dest, legacy=False)
-                    raise
-                except Exception as exc:
-                    _restore_snapshot(bak, dest, legacy=False)
-                    raise UpdateError("更新过程出错，已自动用快照还原：%s" % exc)
-                result["changed"] = changed
-                if not args.quiet:
-                    log("已更新：新增 %d / 覆盖 %d / 删除 %d 个文件"
-                        % (changed.get("added", 0), changed.get("updated", 0), changed.get("removed", 0)))
-            finally:
-                shutil.rmtree(work, ignore_errors=True)
-
-        after = read_version(dest)
-        if norm_ver(after) != norm_ver(remote_ver):
-            raise UpdateError("更新结束后版本号异常：期望 %s，实际 %s" % (remote_ver, after))
-        result["version"] = after
-        if args.json:
-            log(json.dumps(result, ensure_ascii=False))
-        else:
-            log("完成：%s → %s" % (local, after))
             if plan == "release":
-                log("回滚：python3 scripts/update_skill.py --rollback")
-        return 0
+                # staging 与快照都放在 dest 同级（同文件系统、且不进 dest 内部防递归）
+                work = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=str(dest.parent)))
+                try:
+                    zp = work / rel["zip_name"]
+                    url = (args.mirror.rstrip("/") + "/" + zip_url) if args.mirror else zip_url
+                    if not args.quiet:
+                        log("下载：%s" % url)
+                    size = download(url, zp, args.token)
+                    if rel["size"] and abs(size - int(rel["size"])) > 0:
+                        # size 字段在经代理重打包或源码 zip 时可能不一致，仅记录不硬判；sha256 才是硬依据
+                        pass
+                    if expected_sha:
+                        actual_sha = sha256_file(zp)
+                        if actual_sha != expected_sha:
+                            raise UpdateError("下载包 sha256 校验失败：期望 %s，实际 %s（已中止，未改动任何文件）"
+                                              % (expected_sha, actual_sha))
+                        result["sha256"] = actual_sha
+                    else:
+                        result["sha256"] = sha256_file(zp)
+                        if not args.quiet:
+                            log("提示：上游资产未提供 sha256 digest，已记录实测 sha256=%s" % result["sha256"])
+
+                    extracted = extract_zip(zp, work / "x")
+                    # 在 staging 完整组装目标内容并验证（config.json 也先备好）
+                    stage = work / "stage"
+                    shutil.copytree(extracted, stage, ignore=shutil.ignore_patterns(*KEEP_DIRS, "*.pyc", "*.apkg"))
+                    py_count = _verify_staged_tree(stage, remote_ver)
+                    if not args.reset_config and (dest / "config.json").is_file():
+                        shutil.copy2(dest / "config.json", stage / "config.json")
+                    if not args.quiet:
+                        log("staging 校验通过（%d 个 Python 文件语法 OK，VERSION=%s）" % (py_count, remote_ver))
+
+                    stage_files = [p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()]
+                    bak = snapshot(dest, label="v%s-before-v%s" % (local, remote_ver),
+                                   version_after=remote_ver, method="release",
+                                   planned_files=stage_files)
+                    result["backup"] = str(bak)
+                    if not args.quiet:
+                        log("已在外部目录备份快照：%s" % bak)
+
+                    try:
+                        old_managed = _load_managed_manifest(dest)
+                        changed = sync_tree(stage, dest, reset_config=args.reset_config,
+                                            dry_run=False, keep_extra=not args.prune,
+                                            prune_files=old_managed)
+                        _write_managed_manifest(dest, stage)
+                        after_now = read_version(dest)
+                        if norm_ver(after_now) != norm_ver(remote_ver) or not (dest / "SKILL.md").is_file():
+                            raise UpdateError("写入后版本校验失败（VERSION=%s）" % after_now)
+                        _finalize_snapshot_meta(bak, dest)
+                    except UpdateError:
+                        _restore_snapshot(bak, dest, legacy=False)
+                        raise
+                    except Exception as exc:
+                        _restore_snapshot(bak, dest, legacy=False)
+                        raise UpdateError("更新过程出错，已自动用快照还原：%s" % exc)
+                    result["changed"] = changed
+                    if not args.quiet:
+                        log("已更新：新增 %d / 覆盖 %d / 删除 %d 个文件"
+                            % (changed.get("added", 0), changed.get("updated", 0), changed.get("removed", 0)))
+                finally:
+                    shutil.rmtree(work, ignore_errors=True)
+
+            after = read_version(dest)
+            if norm_ver(after) != norm_ver(remote_ver):
+                raise UpdateError("更新结束后版本号异常：期望 %s，实际 %s" % (remote_ver, after))
+            result["version"] = after
+            if args.json:
+                log(json.dumps(result, ensure_ascii=False))
+            else:
+                log("完成：%s → %s" % (local, after))
+                if plan == "release":
+                    log("回滚：python3 scripts/update_skill.py --rollback")
+            return 0
 
     except UpdateError as e:
         if args.json:

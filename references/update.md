@@ -44,6 +44,10 @@ python3 ~/.agents/skills/anki-card-generator/scripts/update_skill.py --dir ~/.ag
    - 默认不删 `dest` 里上游没有的文件（`.task/`、`.code-review-graph/`、用户自加脚本都保留）；
    - `--prune` 也只按上次写入的受控清单清理上游已删的受控文件，**绝不删未知文件**；
    - `.git`、`__pycache__`、`*.pyc`、`*.apkg` 绝不从 zip 复制进安装目录。
+7. **跨进程锁与孤儿 staging 清理**：
+   - 实际更新与回滚前在技能目录**外部同级**获取 `.anki-card-generator-update.lock`（`O_CREAT|O_EXCL` 原子锁，退出/异常自动按持有 token 释放）；若已有**仍存活进程**持有锁，立即报错退出码 2，不会强抢或双写同一技能目录。
+   - 仅当锁内记录 PID 已退出，或无有效 PID 的锁超过 1 小时宽限期时才回收；锁路径为软链时拒绝操作。
+   - 拿到锁后顺手清理同级超过 24 小时（按目录树内最新修改时间）的孤儿 `.anki-skill-update-*` staging 目录；新 staging、软链与目标目录本身绝不清理。`--check` / `--dry-run` 不加锁也不清理。
 
 ## 常用参数
 

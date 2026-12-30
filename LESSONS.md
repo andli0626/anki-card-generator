@@ -331,3 +331,10 @@
 - 根因：文档索引与操作命令说明只靠手写同步，缺少自动校验索引完整性、相对链接有效性与关键命令字符串的测试。
 - 规则：① `docs/` 下新增/历史顶层 `.md` 必须全部在 `docs/README.md` 以 `](文件名)` 链接索引；② 同步发布只走受控清单（`sync_runtime`）或 `update_skill.py`，文档不得再引导手工 `rsync`（尤其 `rsync --delete`）；`style_export` 一律 `--bin`；③ 说「只读」要区分「不改源数据」与「会写输出 HTML」。
 - 已固化为检查：`tests/test_docs_consistency.py`（全量 `docs/*.md` 索引覆盖；4 份根文档 + `references/*.md` + `docs/*.md` 本地相对链接零断链（剔除代码示例后）；SOP/delivery/AGENTS/style_gallery 关键口径防回归；SKILL.md 提及脚本存在）。
+
+## 2026-12-30 · 自更新器缺跨进程互斥产生孤儿 staging，补外部 PID+token 锁与保守回收
+
+- 现象：两个进程并发升级同一运行副本时，后启动的一方看到对方遗留/残留的 `.anki-skill-update-*` staging 目录，只能人工辨别后挪走；若允许 `--rollback` 与更新并发跑，还可能交叉覆盖刚写入的文件。
+- 根因：`update_skill.py` 每个实例独立 `mkdtemp` + 写 `dest`，无跨进程互斥；退出时只清理自己的 `work` 目录，进程崩溃留下的 staging 永远没人收。
+- 规则：① 所有写操作（更新、`--rollback`，不含 `--dry-run`）必须先拿 `<dest.parent>/.anki-card-generator-update.lock`（`O_CREAT|O_EXCL` + 唯一 token，`finally` 校验 token 才删锁）；② **活进程持有的锁永不过期强抢**，只有锁内 PID 确认已退出、或无有效 PID 且 mtime 超过 1 小时才回收，软链锁一律拒绝；③ 孤儿 staging 只在持锁后清理，按目录树内最新 mtime 超 24 小时判定，软链、`dest` 本身与近期有写入的目录一律不动。
+- 已固化为检查：`tests/test_update_skill.py` 的 `UpdateLockAndStagingTests` 6 项（活 PID 锁拦截更新与回滚且不删对方锁、死 PID 锁回收与成败路径释放锁、空锁宽限期与软链拒绝、互斥与 token 防误删、孤儿目录只清超期真实目录且按内部最新 mtime 判断）。

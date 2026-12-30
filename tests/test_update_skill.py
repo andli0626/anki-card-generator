@@ -2,8 +2,11 @@
 """update_skill.py 安全自更新器单元测试（全离线：mock 网络/git，真实文件系统验证 staging/快照/回滚）。"""
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from contextlib import redirect_stdout
@@ -368,6 +371,185 @@ class GitModeTests(unittest.TestCase):
             ok, msg = U.git_update(tmp, "v1.1.0", "1.1.0")
         self.assertFalse(ok)
         self.assertIn("不一致", msg)
+
+
+class UpdateLockAndStagingTests(unittest.TestCase):
+    def _setup_dest(self, tmp, ver="1.0.0"):
+        dest = Path(tmp) / "dest"
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "VERSION").write_text(ver + "\n", encoding="utf-8")
+        (dest / "SKILL.md").write_text("old skill %s" % ver, encoding="utf-8")
+        (dest / "config.json").write_text('{"user_style": "custom"}', encoding="utf-8")
+        return dest
+
+    def _run_update(self, dest, ver="1.1.0", files=None, extra_args=None):
+        tmp = Path(dest).parent
+        zp = _build_zip(tmp / ("lock-pkg-%s.zip" % ver), files or _pkg_files(ver))
+        rel = {"tag": "v" + ver, "version": ver, "zip_url": "https://dl/pkg.zip",
+               "zip_name": zp.name, "html_url": "https://example/r", "digest": U.sha256_file(zp),
+               "size": zp.stat().st_size, "source_zip": False}
+
+        def fake_download(url, out_p, token=None):
+            Path(out_p).write_bytes(zp.read_bytes())
+            return len(zp.read_bytes())
+
+        out = io.StringIO()
+        with mock.patch.object(U, "pick_release", return_value=rel), \
+                mock.patch.object(U, "download", side_effect=fake_download):
+            with redirect_stdout(out):
+                rc = U.main(["--dir", str(dest), "--json"] + list(extra_args or []))
+        return rc, json.loads(out.getvalue())
+
+    def _lock_path(self, dest):
+        return Path(dest).parent / U.LOCK_FILENAME
+
+    def test_live_owner_lock_blocks_update_and_rollback_and_keeps_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            dest = self._setup_dest(tmp)
+            legacy = dest / ".update-backup/20261201-120000-before"
+            legacy.mkdir(parents=True)
+            (legacy / "VERSION").write_text("0.9.0\n")
+            (legacy / "SKILL.md").write_text("legacy")
+            (dest / ".update-backup/latest.txt").write_text("20261201-120000-before\n")
+
+            lp = self._lock_path(dest)
+            payload = json.dumps({"pid": os.getpid(), "token": "other-live-owner"}).encode()
+            lp.write_bytes(payload)
+
+            rc, res = self._run_update(dest)
+            self.assertEqual(rc, 2, res)
+            self.assertIn("另一更新", res["error"])
+            self.assertEqual((dest / "VERSION").read_text(), "1.0.0\n")
+            self.assertEqual(lp.read_bytes(), payload, "失败方绝不能删除活进程持有的锁")
+
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc_rb = U.main(["--dir", str(dest), "--rollback", "--json"])
+            self.assertEqual(rc_rb, 2)
+            self.assertIn("另一更新", json.loads(out.getvalue())["error"])
+            self.assertEqual((dest / "SKILL.md").read_text(), "old skill 1.0.0")
+            self.assertEqual(lp.read_bytes(), payload)
+
+    def test_dead_pid_lock_reclaimed_and_lock_released_on_success_failure_and_orphans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            dest = self._setup_dest(tmp)
+            # 起一个立即退出的真实子进程，拿到一个确定已退出（非 os.getpid 复用风险）的 PID
+            proc = subprocess.Popen([sys.executable, "-c", "pass"])
+            proc.wait(timeout=10)
+            lp = self._lock_path(dest)
+            lp.write_text(json.dumps({"pid": proc.pid, "token": "dead-owner"}), encoding="utf-8")
+
+            # 造一个超过 24h 的孤儿 staging，更新持锁时应一并清理
+            orphan = tmp / (U.STAGING_PREFIX + "stale-from-crash")
+            (orphan / "stage").mkdir(parents=True)
+            (orphan / "stage/x.py").write_text("X=1\n")
+            old_ts = time.time() - U.STAGING_ORPHAN_SECONDS - 60
+            os.utime(orphan / "stage/x.py", (old_ts, old_ts))
+            os.utime(orphan / "stage", (old_ts, old_ts))
+            os.utime(orphan, (old_ts, old_ts))
+
+            rc, res = self._run_update(dest)
+            self.assertEqual(rc, 0, res)
+            self.assertEqual((dest / "VERSION").read_text(), "1.1.0\n")
+            self.assertFalse(lp.exists(), "正常完成后锁文件必须释放")
+            self.assertFalse(orphan.exists(), "持锁后超过时限的孤儿 staging 应被清理")
+
+            # 校验失败（exit 2）路径也必须在 finally 释放锁，不阻塞下一次重试
+            rc_bad, _res_bad = self._run_update(dest, ver="1.2.0", files=_pkg_files("9.9.9"))
+            self.assertEqual(rc_bad, 2)
+            self.assertFalse(lp.exists(), "失败路径同样必须释放锁")
+            rc_retry, res_retry = self._run_update(dest, ver="1.2.0")
+            self.assertEqual(rc_retry, 0, res_retry)
+            self.assertFalse(lp.exists())
+            self.assertFalse(list(tmp.glob(U.STAGING_PREFIX + "*")), "结束后不应残留新 staging")
+
+    def test_unparseable_fresh_lock_kept_expired_reclaimed_and_symlink_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            dest = self._setup_dest(tmp)
+            lp = self._lock_path(dest)
+            lp.write_bytes(b"")  # 模拟刚 O_EXCL 创建、尚未写完 JSON 的瞬间
+            rc, res = self._run_update(dest)
+            self.assertEqual(rc, 2, res)
+            self.assertTrue(lp.exists(), "刚创建的空锁还在宽限期内，不能当作陈旧锁删除")
+
+            old_ts = time.time() - U.LOCK_STALE_SECONDS - 10
+            os.utime(lp, (old_ts, old_ts))
+            self.assertTrue(U._try_reclaim_stale_lock(lp), "超过宽限期的空/损坏锁可回收")
+            self.assertFalse(lp.exists())
+
+            victim = tmp / "victim.txt"
+            victim.write_text("do not touch")
+            lp.symlink_to(victim)
+            with self.assertRaises(U.UpdateError):
+                with U.update_lock(dest):
+                    self.fail("软链锁路径不应被正常获取")
+            self.assertTrue(lp.is_symlink())
+            self.assertEqual(victim.read_text(), "do not touch")
+
+    def test_lock_mutual_exclusion_and_token_guard_on_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = self._setup_dest(tmp)
+            lp = self._lock_path(dest)
+            with U.update_lock(dest):
+                self.assertTrue(lp.exists())
+                with self.assertRaises(U.UpdateError):
+                    with U.update_lock(dest):
+                        self.fail("持锁期间第二次获取必须失败")
+                # 模拟锁在持有期间被外部替换为新持有者的锁文件
+                lp.write_text(json.dumps({"pid": os.getpid(), "token": "new-owner-token"}), encoding="utf-8")
+            self.assertTrue(lp.exists(), "token 不匹配说明锁已易主，绝不能删")
+            self.assertEqual(json.loads(lp.read_text())["token"], "new-owner-token")
+            lp.unlink()
+            with U.update_lock(dest):
+                self.assertTrue(lp.exists())
+            self.assertFalse(lp.exists())
+
+    def test_cleanup_orphan_staging_never_touches_fresh_nested_or_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            dest = self._setup_dest(tmp)
+            now = time.time()
+            old_ts = now - U.STAGING_ORPHAN_SECONDS - 3600
+
+            old_dir = tmp / (U.STAGING_PREFIX + "old")
+            (old_dir / "x/stage").mkdir(parents=True)
+            (old_dir / "x/stage/a.txt").write_text("old")
+            for p in (old_dir / "x/stage/a.txt", old_dir / "x/stage", old_dir / "x", old_dir):
+                os.utime(p, (old_ts, old_ts))
+
+            fresh_dir = tmp / (U.STAGING_PREFIX + "fresh")
+            fresh_dir.mkdir()
+            os.utime(fresh_dir, (now - 3600, now - 3600))
+
+            # 根目录 mtime 很旧但内部文件刚写过：说明仍可能有写入活动，不能删
+            active_dir = tmp / (U.STAGING_PREFIX + "old-root-recent-file")
+            active_dir.mkdir()
+            (active_dir / "recent.bin").write_bytes(b"busy")
+            os.utime(active_dir / "recent.bin", (now, now))
+            os.utime(active_dir, (old_ts, old_ts))
+
+            victim = tmp / "victim-dir"
+            victim.mkdir()
+            (victim / "keep.txt").write_text("important")
+            link = tmp / (U.STAGING_PREFIX + "symlink")
+            link.symlink_to(victim, target_is_directory=True)
+            os.utime(link, (old_ts, old_ts), follow_symlinks=False)
+
+            other = tmp / "unrelated-old-dir"
+            other.mkdir()
+            os.utime(other, (old_ts, old_ts))
+
+            removed = U.cleanup_orphan_staging(dest, now=now)
+            self.assertEqual(removed, [str(old_dir)])
+            self.assertFalse(old_dir.exists())
+            self.assertTrue(fresh_dir.exists())
+            self.assertTrue((active_dir / "recent.bin").exists())
+            self.assertTrue(link.is_symlink())
+            self.assertEqual((victim / "keep.txt").read_text(), "important")
+            self.assertTrue(other.exists())
 
 
 if __name__ == "__main__":
