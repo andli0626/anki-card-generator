@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       ANKI_LOCAL_IMAGE_DISABLE: "1"
