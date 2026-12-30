@@ -101,7 +101,7 @@ python3 scripts/style_matrix.py --patch --channel msedge --out "$REPORT/edge"
 python3 scripts/delivery.py doctor --copy "$RUNTIME"
 ```
 
-`--patch` 只在临时副本应用并自动清理。人工合入后去掉该参数，直接验收本地样式。需本机具备 Python Playwright、目标浏览器、genanki 和 patch。只读 doctor 对比手册、脚本、主题、模板、配置、版本和参考资料内容。退出码 1 表示存在差异，不会自动同步。
+`--patch` 只在临时副本应用并自动清理。人工合入后去掉该参数，直接验收本地样式。需本机具备 Python Playwright、目标浏览器、genanki 和 patch。只读 doctor 对比手册、脚本、主题、模板、版本和参考资料内容；本地 `config.json` 配置差异单独列在 `config_overrides`（并给出 `config_same`），不计入 `same` 与 `differences`。退出码 1 表示存在受控代码/样式差异，不会自动同步。
 
 每个浏览器检查 5 主题 × 6 题型 × 5 宽度，覆盖双面及夜间。测试使用包内字段和模板，模拟本技能使用的字段展开，核查 HTML 预览、GUID、溢出、长行横滑及行号位置、宽表、图像、来源展开、数字与对比度。这里只覆盖合成样例和浏览器可见文字。真实 Anki Desktop、AnkiMobile、AnkiDroid 需要另外验证，尤其是翻面、夜间切换、图片放大和重导后的学习进度。
 

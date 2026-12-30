@@ -712,8 +712,12 @@ def doctor(copy):
                          and "__pycache__" not in p.parts)
         return {str(p.relative_to(base)): checksum(p) for p in paths if p.is_file()}
     left, right = manifest(root), manifest(other)
-    diff = sorted(k for k in left.keys() | right.keys() if left.get(k) != right.get(k))
-    return {"same": not diff, "source": str(root), "copy": str(other), "differences": diff}
+    # config.json 是用户本地样式/配置覆盖，差异单列 config_overrides，不影响代码一致性 same
+    cfg_same = left.get("config.json") == right.get("config.json")
+    diff = sorted(k for k in left.keys() | right.keys()
+                  if k != "config.json" and left.get(k) != right.get(k))
+    return {"same": not diff, "source": str(root), "copy": str(other), "differences": diff,
+            "config_same": cfg_same, "config_overrides": ([] if cfg_same else ["config.json"])}
 
 
 def main(argv=None):
