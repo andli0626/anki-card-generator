@@ -324,3 +324,10 @@
 - 根因：把「生成时选路探测」放进了「验收时卡检」，两者职责混淆；真正该防的是「Agent 绕过标准命令手写塞 `self`」与「不符合显式策略」，而不是探测此刻本机服务活没活着。
 - 规则：① 实时 probe 只留在生成路由层（`card_illustration.py`），`check_cards` / `delivery` 验收绝不调用 `local_image_backend.probe()` 或 `topic_poster.chrome_available()`；② 非 `poster`/`ai_local` 专题图仅在三类确定性证据下放行：标准命令落盘 `manifest.json`（`scope=topic`、同 `origin`、`provider` 属 `drawio`/`pillow`/`local-ai`/`topic-poster` 且图片路径或 `image_ref` 匹配）、静态配置 `illustration.topic_provider` 显式为 `drawio`/`pillow`、显式 `--allow-local-ai-fallback`（或 `ai_policy=off`）；③ 结果报告新增 `topic_illustration_policy: {mode, unverified_cards}` 便于审计放行依据。
 - 已固化为检查：`tests/cards/test_ai_image_policy.py` 新增/改写 3 项（probe 抛 AssertionError 时无证据 `self` 仍被拦且有 `--allow-local-ai-fallback` 可放行；标准 manifest 降级证据在 probe/Chrome 探测全禁下直接放行且 `mode=manifest`；`topic_provider=drawio` 配置放行且 `mode=explicit-config`）。
+
+## 2026-12-30 · 文档索引漏 19 篇且 SOP 残留 rsync/--example 错误命令，靠人工维护必然漂移
+
+- 现象：`docs/README.md` 漏索引 19 篇顶层 `docs/*.md`（含 `新手从0到1开发指南.md`）；`AGENTS.md` 写 `style_gallery.py`「不改任何文件」而它实际会生成/覆盖 `docs/样式总览.html`；`docs/样式同步发布SOP.md` 两处把 `--bin style_export` 写成 `--example style_export`（按文档跑 cargo 必失败）并残留「rsync 运行副本」；`references/delivery.md` 的 `doctor` 行还教用户「rsync 同步再复查」（既没提 `config.json` 豁免又会诱导误删运行副本）。
+- 根因：文档索引与操作命令说明只靠手写同步，缺少自动校验索引完整性、相对链接有效性与关键命令字符串的测试。
+- 规则：① `docs/` 下新增/历史顶层 `.md` 必须全部在 `docs/README.md` 以 `](文件名)` 链接索引；② 同步发布只走受控清单（`sync_runtime`）或 `update_skill.py`，文档不得再引导手工 `rsync`（尤其 `rsync --delete`）；`style_export` 一律 `--bin`；③ 说「只读」要区分「不改源数据」与「会写输出 HTML」。
+- 已固化为检查：`tests/test_docs_consistency.py`（全量 `docs/*.md` 索引覆盖；4 份根文档 + `references/*.md` + `docs/*.md` 本地相对链接零断链（剔除代码示例后）；SOP/delivery/AGENTS/style_gallery 关键口径防回归；SKILL.md 提及脚本存在）。

@@ -78,11 +78,11 @@ python3 scripts/delivery.py publish --out "$OUT" --deck "$DECK" --deck-id "$DECK
 
 | 现象 / 退出码 | 原因与处理 |
 |---|---|
-| stderr `error` 含 `topic_illustration_required`（`prepare` 退出码 1） | 缺专题总结图。对本批 `plan/atoms/part-*.json` 跑一条 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`（默认本机离线模型可用直出 ai_local、不可用降级本地非 AI 并写回，0 公网积分）后再 `prepare`（不要指向尚未生成的 `gen/cards.json`）；走公网 AI 三步（`--ai-backend online`）时才需要再走 `attach --spec` |
+| stderr `error` 含 `topic_illustration_required`（`prepare` 退出码 1） | 缺专题总结图。对本批 `plan/atoms/part-*.json` 跑一条 `card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`（默认 auto：有 Chrome 优先 poster 排字合成，无 Chrome 降级本机 ai_local，再降级 draw.io/Pillow 并写 manifest，0 公网积分）后再 `prepare`（不要指向尚未生成的 `gen/cards.json`）；走公网 AI 三步（`--ai-backend online`）时才需要再走 `attach --spec` |
 | `publish` 输出 `published:false` | 仍有 pending/待审核，或无新增通过项；看 `review/brief.md` 补 `decisions.json` 或修 atoms。只有 `published:true` 才替换包 |
 | 卡片进入 `pending.json` 但历史卡仍在 | 正常保护：新稿未过审不会覆盖上一版合格卡；同题改答案/缺依据/指纹过期会单列原因 |
 | `anki_import.py` 退出码 6 | 导入校验已通过但 AnkiWeb 同步失败或 `usn=-1` 未归零；联网后用 `--sync-only` 重试，勿重复导入生成额外副本 |
-| `doctor` 退出码 1 | 运行副本与源仓库文件 sha256 有差异（只读报告）；备份后 rsync 同步再复查 |
+| `doctor` 退出码 1 | 除 `config.json` 外有代码文件 sha256 差异（`same:false`；本地 `config.json` 差异单列在 `config_overrides` 不影响退出码）。同步运行副本用 `sync_from_ankihub.py` 的受控清单同步或 `update_skill.py`（自动外部备份、保护 `config.json` 与 `.task/`），**不要手工 `rsync --delete`** |
 
 ## 历史迁移和恢复
 

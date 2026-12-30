@@ -15,7 +15,7 @@
     预览图是自包含 iframe（srcdoc），不依赖网络或外部文件；
   - 样式名 / 视觉 / 适用 / 正面分类 取自 styles/README.md 的表格，缺失时留空不编造。
 
-退出码：0 成功；1 生成失败。不修改技能里的样式文件，只读。
+退出码：0 成功；1 生成失败。不修改 `styles/` 样式文件、`config.json` 或 Anki 笔记；仅写出输出 HTML（默认 `docs/样式总览.html`，存在则覆盖同名输出）。
 """
 import argparse
 import html

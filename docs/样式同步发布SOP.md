@@ -37,7 +37,7 @@ $PY scripts/sync_from_ankihub.py --check --json   # 机器可读状态（AnkiHub
 # 2) 预览将写入什么（不写任何文件，不需要 --yes）
 $PY scripts/sync_from_ankihub.py --sync --dry-run
 
-# 3) 由用户主动发布：同步 + 门禁 + commit/tag + 备份并 rsync 运行副本 → 复核
+# 3) 由用户主动发布：同步 + 门禁 + commit/tag + 按受控清单安全同步运行副本 → 复核
 $PY scripts/sync_from_ankihub.py --release --yes
 
 # 4) 可选：本地发布后推 GitHub/Gitee 并等 GitHub Release（需本地已发布）
@@ -74,13 +74,13 @@ $PY scripts/sync_from_ankihub.py --push --yes --remotes github,origin
 
 ## 三、脚本做了什么（发布时）
 
-1. **导出 bundle**：`cargo run --quiet --manifest-path <AnkiHub>/src-tauri/Cargo.toml --example style_export -- --out <tmp>`；失败时可直接用 `--bundle-file` 消费手工导出的 bundle。
+1. **导出 bundle**：`cargo run --quiet --manifest-path <AnkiHub>/src-tauri/Cargo.toml --bin style_export -- --out <tmp>`；失败时可直接用 `--bundle-file` 消费手工导出的 bundle。
 2. **比对**：style.css 的 md5 / 覆盖层 `/* params: {...} */` 逐项 diff / `PAPER_SHA` / 同步状态；校验模板含 `class="sheet"` 与 `.divider`。
 3. **写入**（先备份 `styles/paper/style.css` 到 `.sync-backup/<时间戳>/`）：`style.css`、`PAPER_SHA` 行、`VERSION`、`style_matrix.py` 阈值（仅下调时）、升级说明、`docs/README.md` 索引、四份文档的状态标记块、`style_sync_state.json`。
 4. **门禁**：`py_compile scripts/*.py` → `unittest discover -s tests -p 'test_*.py'`（超时 1200s）→ `tests/smoke/run_smoke.py`；可选 `style_matrix.py --themes paper`（自动探测可 `import playwright.sync_api` 的解释器：门禁 python → `sys.executable` → `PY` → `/tmp/pw-venv/bin/python`；全部不可导入才记录「未执行」）。任一必需门禁或已执行矩阵失败立即中止，不提交、不打标、不动运行副本。
 5. **本地发布**：`git status` 白名单校验（白名单外改动直接中止）→ `git add -f` 同步文件 → `git commit "release: vX.Y.Z 同步 AnkiHub 默认样式（asset version）"` → `git tag vX.Y.Z` → 按「受控清单」同步运行副本（清单存于运行副本 `.skill-managed-manifest.json`：只覆盖/新增包内受控文件，只删除「上次清单有、本次没有」的受控文件；**永不删除** `.task/`、`.code-review-graph/`、用户自加文件、`.git` 与软链，**永不覆盖/删除** `config.json`；首次无清单同步不删除任何已有文件；仅把本次会被覆盖/删除的文件备份到 `BACKUP_ROOT`）→ 复核运行副本 `VERSION` / md5 / `PAPER_SHA` / `config.json` 未变。
 6. **发布后自检**：自动再跑一次 `--check`，必须返回 0（幂等）。
-7. **可视核对（可选）**：运行 `python3 scripts/style_gallery.py --open` 生成 `docs/样式总览.html`——头部显示默认样式与「已同步到位 / 未同步」实时判定（对比 skill `styles/paper/style.css` 与 AnkiHub 当前默认样式），下方逐套样式给出 4 种题型示例与指纹。
+7. **可视核对（可选）**：运行 `python3 scripts/style_gallery.py --open` 生成（或覆盖更新）`docs/样式总览.html`——头部显示默认样式与「已同步到位 / 未同步」实时判定（对比 skill `styles/paper/style.css` 与 AnkiHub 当前默认样式），下方逐套样式给出 4 种题型示例与指纹。
 
 ## 四、人工复核清单（脚本会提示）
 
@@ -97,7 +97,7 @@ $PY scripts/sync_from_ankihub.py --push --yes --remotes github,origin
 | 工作树有无关改动 | 先提交/暂存或清理这些文件，再重跑（脚本不会替你提交它们）；`--push` 要求工作树干净 |
 | 本地发布后想回退 | 仅限未推远端且工作树干净：`git reset --keep <发版前提交> && git tag -d vX.Y.Z`；`styles/paper/style.css` 从 `.sync-backup/<时间戳>/style.css` 恢复；运行副本把 `BACKUP_ROOT` 下本次 `runtime-before-v<版本>-<时间戳>` 里的文件按相对路径复制回原处（备份目录含 `_backup-meta.json` 列明文件清单） |
 | 远端推送失败 | 不影响本地 commit/tag/运行副本；按脚本输出补推，例如 `git push github main && git push github vX.Y.Z`（tag 必须推到 **GitHub** 才会触发 GitHub Release；`origin` 为 Gitee 镜像不会触发）。推 tag 用规范 GitHub 远端并注意本机 URL rewrite/凭据配置 |
-| 导出器失败（cargo 不可用 / 编译失败） | 在 AnkiHub 侧修好导出器，或手工 `cargo run --example style_export -- --out /tmp/bundle.json` 后用 `--bundle-file` 同步 |
+| 导出器失败（cargo 不可用 / 编译失败） | 在 AnkiHub 侧修好导出器，或手工 `cargo run --quiet --manifest-path <AnkiHub>/src-tauri/Cargo.toml --bin style_export -- --out /tmp/bundle.json` 后用 `--bundle-file` 同步 |
 | 已发布的版本重复执行 `--release` | 样式一致 + 工作树干净 + tag 指向 HEAD 时真 no-op（不跑门禁、不 commit/tag、不动运行副本）；若 tag 已存在但还有新改动或 tag 不在 HEAD，**拒绝 `--amend` / `tag -f`** 并提示 `--bump` 递增版本号；GitHub Release 侧同样拒绝覆盖已存在 Release 资产 |
 | 非交互调用未带 `--yes` | 直接拒绝退出 2 且零写入；由用户手动加上 `--yes` 或改用 AnkiHub 确认弹窗 |
 
