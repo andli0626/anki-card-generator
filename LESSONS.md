@@ -345,3 +345,10 @@
 - 根因：历史补丁验收测试没随样式多次叠加升级而改测「当前最终生效值」，而是继续围绕补丁文本切片做同义反复断言。
 - 规则：① 历史补丁（如 `references/paper-reading-c.patch`）只作旧基线存档与参数透传校验，测试绝不把旧 patch 应用到现代 `styles/` 上；② 样式效果断言针对当前 CSS 的最后一条同名选择器同名属性声明（或直接断言关键规则），不拿切片子串冒充生效样式；③ 单元测试不调用外部 `patch` 命令、不复制改动 `styles/` 保护目录。
 - 已固化为检查：`tests/cards/test_meta_source_render.py` 的 `PaperReadingStyleTest`（当前 CSS 自包含与 PAPER_SHA 指纹、最后一条题干字体声明含 Songti SC、最后一条答案字号 ≥16px、无外部字体导入、代码横滑/夜间模式/来源规则保留、历史 patch 仅静态校验 unified diff 头）。
+
+## 2026-12-30 · 71 个脚本平铺在 scripts/ 缺显式模块边界，靠口头分层难以防止跨层反向依赖
+
+- 现象：主制卡流水线、代码工程解读、配图引擎、直接改用户 Anki 库的维护工具全混在同一目录；维护脚本仅靠文件名前缀区分，新脚本随手 import 上游或维护模块不会触发任何检查。
+- 根因：缺少机器可校验的分组清单与依赖方向断言，文档分层与真实 import 图容易脱节。
+- 规则：① 新增 `scripts/*.py` 必须在 `scripts/module_groups.py` 显式登记到 primitive/core/code-reading/illustration/maintenance 之一；② `maintenance` 不被非维护脚本 import；`core` 不 import `illustration`/`maintenance`；`illustration` 不反向依赖 `code-reading`；`check_cards` 不 import 生图/实时探测模块；跨组窄入口只允许 `module_groups.ALLOWED_CORE_TO_CODE_READING` 白名单。③ 为兼容桌面启动器与既有文档，`anki_optimize.py` 等维护脚本保留原路径，用依赖隔离 + 默认 dry-run 隔离风险。
+- 已固化为检查：`tests/test_module_boundaries.py` 6 项（分组唯一且 100% 覆盖磁盘脚本、维护隔离、core/illustration 依赖方向、白名单与实际 import 精确一致、check_cards 零生图 import、叶子模块零本地依赖）。
