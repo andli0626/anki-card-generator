@@ -1,7 +1,7 @@
 # anki-card-generator
 
 <!-- STYLE-SYNC:START -->
-> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.23.1 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋21 项微调覆盖层 · 25,676 字符 / 26,707 字节 / 596 行 · md5 `2312f90e…`、sha1[:8] `f71238ec`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-28 11:31:40
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.33.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.2.0）＋39 项微调覆盖层 · 29,871 字符 / 31,382 字节 / 669 行 · md5 `ca2df975…`、sha1[:8] `378f8ccc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-30 14:13:40
 <!-- STYLE-SYNC:END -->
 
 > 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。

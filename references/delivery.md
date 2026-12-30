@@ -1,7 +1,7 @@
 # 审核、累计交付和五主题验收
 
 <!-- STYLE-SYNC:START -->
-> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.23.1 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.1.0）＋21 项微调覆盖层 · 25,676 字符 / 26,707 字节 / 596 行 · md5 `2312f90e…`、sha1[:8] `f71238ec`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-28 11:31:40
+> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.33.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.2.0）＋39 项微调覆盖层 · 29,871 字符 / 31,382 字节 / 669 行 · md5 `ca2df975…`、sha1[:8] `378f8ccc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-30 14:13:40
 <!-- STYLE-SYNC:END -->
 
 从技能根目录运行，`OUT` 指向一个专题根目录。新流程面向问答两字段和填空 Text/Extra 模型，保留现有模型 ID、牌组 ID、问答字段名以及 GUID 计算方式。旧版五字段代码精讲仍在独立轨道维护。仓库 VERSION 保持原值，以下是工作区升级内容。
