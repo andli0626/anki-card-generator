@@ -762,7 +762,7 @@ def main(argv=None):
     parser.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                         help="旧专题兼容：把历史单卡 AI 图/超配额 AI 图从硬错误降为告警（新专题不要加）")
     parser.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
-                        help="显式允许本机/排字合成为可用时仍保留旧 self 自绘专题图（默认不允许：本机 Chrome 可排字合成或本机模型可用就必须 poster/ai_local）；"
+                        help="显式允许缺标准 manifest 证据的 self/ai 专题图（卡检默认按落盘 manifest 与静态策略判定，不实时探测本机服务）；"
                              "仅在用户明确要求非 AI 绘制时开启")
     parser.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                         help="旧专题兼容：存在 plan/pages.json 但缺页面图/缺报告/图没被引用时降为告警；"

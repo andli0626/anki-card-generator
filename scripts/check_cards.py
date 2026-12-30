@@ -886,6 +886,74 @@ def load_quote_source(path):
     return norm("\n".join(texts)), path
 
 
+
+STANDARD_TOPIC_PROVIDERS = {"topic-poster", "local-ai", "drawio", "pillow"}
+
+
+def _topic_non_ai_evidence(topic_img_cards, cards_arg, media_base, illustration_policy):
+    """确定性判定非 poster/ai_local 专题图是否具备标准命令/策略证据（不做任何网络或服务探测）。"""
+    cfg_tp = illustration_policy.get("topic_provider")
+    if cfg_tp in ("drawio", "pillow"):
+        return True, "explicit-config", []
+
+    cards_dir = os.path.dirname(os.path.abspath(cards_arg))
+    base = str(media_base or cards_dir)
+    search_bases = []
+    for b in (base, os.path.dirname(base.rstrip(os.sep)) or base, cards_dir):
+        if b and b not in search_bases:
+            search_bases.append(b)
+
+    manifest_files = []
+    for b in search_bases:
+        mp = os.path.join(b, "figs", "illustrations", "manifest.json")
+        if os.path.isfile(mp) and mp not in manifest_files:
+            manifest_files.append(mp)
+
+    img_abs_map = {}
+    for idx, c in enumerate(topic_img_cards):
+        img = str(c.get("image") or "").strip()
+        if not img:
+            continue
+        cands = [img] if os.path.isabs(img) else [os.path.join(b, img) for b in search_bases]
+        for p in cands:
+            if os.path.isfile(p):
+                ap = os.path.abspath(p)
+                img_abs_map[idx] = ap
+                mp = os.path.join(os.path.dirname(ap), "manifest.json")
+                if os.path.isfile(mp) and mp not in manifest_files:
+                    manifest_files.append(mp)
+                break
+
+    entries = []
+    for mp in manifest_files:
+        try:
+            data = json.loads(Path(mp).read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        for it in (data.get("images") or []):
+            if isinstance(it, dict) and it.get("scope") == "topic":
+                entries.append((it, os.path.dirname(mp)))
+
+    def matches(idx_c):
+        idx, c = idx_c
+        img = str(c.get("image") or "").strip()
+        c_abs = img_abs_map.get(idx)
+        for it, mdir in entries:
+            if it.get("origin") != c.get("image_origin"):
+                continue
+            if it.get("provider") not in STANDARD_TOPIC_PROVIDERS:
+                continue
+            im = str(it.get("image") or "")
+            im_abs = os.path.abspath(im if os.path.isabs(im) else os.path.join(mdir, im)) if im else ""
+            iref = str(it.get("image_ref") or "")
+            if (c_abs and im_abs == c_abs) or (iref and iref == img):
+                return True
+        return False
+
+    unmatched = [str(c.get("kid") or c.get("point_id") or "?")
+                 for i, c in enumerate(topic_img_cards) if not matches((i, c))]
+    return (not unmatched), "manifest", unmatched
+
 def check(argv=None, media_base=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cards", required=True)
@@ -934,8 +1002,8 @@ def check(argv=None, media_base=None):
     ap.add_argument("--allow-legacy-ai", dest="allow_legacy_ai", action="store_true",
                     help="旧专题兼容：把 AI 配图超配额/非专题 AI 图从硬错误降为告警（新专题不要加）")
     ap.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
-                    help="显式允许本机离线模型可用时仍使用非 AI 专题图（默认不允许：本机可用就必须 ai_local）；"
-                         "仅在用户明确要求非 AI 绘制时开启")
+                    help="显式允许无标准 manifest 证据的非 poster/ai_local 专题图（默认按 config 策略与落盘 manifest 判定，不实时探测服务）；"
+                         "仅在用户明确要求非 AI 绘制或保留历史自绘图时开启")
     ap.add_argument("--pages-plan", dest="pages_plan", default=None,
                     help="plan/pages.json：校验页面配图（page_live/page_mock）与清单、报告一致；"
                          "缺省自动在 cards 的 gen/plan 或专题根 plan/ 下查找，存在即校验")
@@ -1640,33 +1708,34 @@ def check(argv=None, media_base=None):
             "已有 gen/cards.json 的旧式独立 merge 流程用 --cards OUT/gen/cards.json；"
             "旧专题兼容可加 --allow-no-topic-image（--allow-no-self-image 为同义别名）")
 
-    # 本机可用时（Chrome 可排字合成 poster，或本机离线模型可出 ai_local），专题总结图不能是旧 self 自绘或公网 ai：
-    # 禁止绕过 card_illustration.py 手绘 self。用户明确要求非 AI（或本机不可用）时才允许降级；
-    # 显式 --allow-local-ai-fallback 可放行。
+    # 专题图非 poster/ai_local 的判定只看确定性证据（config 策略 / 落盘 manifest.json / 显式 flag），
+    # 绝不实时 probe ComfyUI 或 Chrome：同一批产物在任何时候、任何机器上跑卡检结论一致。
+    topic_policy_mode = "not-required"
+    topic_unverified = []
     if cards and topic_required and topic_cards >= 1 and ai_policy != "off" \
             and not getattr(args, "allow_local_ai_fallback", False) \
             and not local_ai_topic_cards and not poster_topic_cards:
-        try:
-            import local_image_backend as _local_ai
-            _local_info = _local_ai.probe()
-        except Exception as _exc:  # 探测失败按不可用处理，不阻断旧流程
-            _local_info = {"available": False, "reasons": [str(_exc)]}
-        if _local_info.get("available"):
-            _try_poster = ""
-            try:
-                import topic_poster as _tp
-                if _tp.chrome_available():
-                    _try_poster = "（本机 Chrome 可用：默认命令即走排字合成 poster，0 积分、文字 100% 正确）"
-            except Exception:
-                pass
+        topic_img_cards = [c for c in cards if _has_image(c) and c.get("image_scope") == "topic"
+                           and c.get("image_origin") in ("self", "ai")]
+        ev_ok, ev_mode, topic_unverified = _topic_non_ai_evidence(
+            topic_img_cards, args.cards, media_base, illustration_policy)
+        topic_policy_mode = ev_mode if ev_ok else "unverified"
+        if not ev_ok:
             bad("topic_illustration_local_required", "-",
-                "本机离线模型当前可用（%s），但专题总结图既不是 image_origin=poster（排字合成）也不是 ai_local"
-                "（当前为 %s）：请在 prepare 前执行 `python3 scripts/card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json --force` "
-                "本机重画专题图（0 公网积分，写回 poster 或 ai_local）%s；如用户明确要求非 AI 绘制才加 "
-                "--allow-local-ai-fallback，或把 illustration.ai_policy 设为 off。"
-                % (_local_info.get("model") or "qwen-image-2.1-turbo",
-                   ",".join(sorted({str(c.get("image_origin")) for c in cards
-                                    if _has_image(c) and c.get("image_scope") == "topic"})), _try_poster))
+                "专题总结图非 poster/ai_local（当前来源：%s）且缺少确定性降级证据（未通过 manifest 核对的卡：%s）。"
+                "卡检不做实时服务探测；放行条件为以下之一："
+                "① 由 `card_illustration.py topic` 标准命令生成并在 manifest.json 留有 drawio/pillow 降级记录（同一 image 与 origin）；"
+                "② config.json 的 illustration.topic_provider 显式设为 drawio/pillow；"
+                "③ 用户明确要求非 AI 绘制或保留旧图时加 `--allow-local-ai-fallback`（或 ai_policy=off）。"
+                "请用标准命令重画（`python3 scripts/card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json --force`，"
+                "环境有 Chrome 会自动出 poster，无 Chrome 会落 drawio/pillow 并写 manifest），不要用自写脚本塞 self 绕过。"
+                % (",".join(sorted({str(c.get("image_origin")) for c in topic_img_cards})),
+                   ",".join(topic_unverified)[:80] or "-"))
+    elif cards and topic_required and topic_cards >= 1:
+        if local_ai_topic_cards or poster_topic_cards:
+            topic_policy_mode = "poster-or-local-ai"
+        elif args.allow_local_ai_fallback or ai_policy == "off":
+            topic_policy_mode = "explicit-flag-or-policy"
 
     result = {"cards": total, "types": types,
               "type_pct": {k: round(v / max(1, total) * 100, 1) for k, v in types.items()},
@@ -1683,6 +1752,7 @@ def check(argv=None, media_base=None):
               "local_ai_images": {"total": local_ai_total, "topic": len(local_ai_topic_cards),
                                   "card": len(local_ai_card_cards)},
               "typeset_images": {"total": len(poster_topic_cards), "topic": len(poster_topic_cards)},
+              "topic_illustration_policy": {"mode": topic_policy_mode, "unverified_cards": topic_unverified},
               "decks": {"parent": parent_deck, "declared": sorted(n for n in declared_decks if n),
                         "cards_by_deck": deck_counts},
               "problems": problems, "warnings": warnings, "coverage": coverage,

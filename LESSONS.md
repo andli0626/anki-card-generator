@@ -317,3 +317,10 @@
 - 根因：历次升级把新增细则直接叠加进 SKILL.md，缺少体积预算测试与单一存放点。
 - 规则：① `SKILL.md` 只保留场景路由、第 0–5 步主流程、不可绕过的硬门禁与精确 reference 指针，详细参数/manifest/坑表/映射表统一放对应 `references/*.md` 并在 SKILL 指明小节；② 保留 `STYLE-SYNC` 标记块、分类硬门禁与 `review-packet.json` 契约不变；③ `SKILL.md` 体积不得超过 10,240 字节（留同步标记浮动余量）。
 - 已固化为检查：`tests/cards/test_skill_budget.py`（体积 ≤10KB + STYLE-SYNC 标记 + `references/` 链接全部存在）；精简后 SKILL.md 约 9.8KB，相关 classification/token_budget/style_sync 测试全绿。
+
+## 2026-12-30 · 卡检实时 probe ComfyUI/Chrome 导致同一批产物时过时不过，改为确定性 manifest/策略证据
+
+- 现象：`check_cards.py` 的 `topic_illustration_local_required` 门禁先实时调用 `local_image_backend.probe()`，只有探测返回 `available=True` 才拦截 `self`/`ai` 专题图。结果 ComfyUI 在线时旧 `self` 图被拦，重启后或换台没装模型的机器跑同一批 `cards.json` 又放行；卡检结论依赖运行瞬间的外部服务状态。
+- 根因：把「生成时选路探测」放进了「验收时卡检」，两者职责混淆；真正该防的是「Agent 绕过标准命令手写塞 `self`」与「不符合显式策略」，而不是探测此刻本机服务活没活着。
+- 规则：① 实时 probe 只留在生成路由层（`card_illustration.py`），`check_cards` / `delivery` 验收绝不调用 `local_image_backend.probe()` 或 `topic_poster.chrome_available()`；② 非 `poster`/`ai_local` 专题图仅在三类确定性证据下放行：标准命令落盘 `manifest.json`（`scope=topic`、同 `origin`、`provider` 属 `drawio`/`pillow`/`local-ai`/`topic-poster` 且图片路径或 `image_ref` 匹配）、静态配置 `illustration.topic_provider` 显式为 `drawio`/`pillow`、显式 `--allow-local-ai-fallback`（或 `ai_policy=off`）；③ 结果报告新增 `topic_illustration_policy: {mode, unverified_cards}` 便于审计放行依据。
+- 已固化为检查：`tests/cards/test_ai_image_policy.py` 新增/改写 3 项（probe 抛 AssertionError 时无证据 `self` 仍被拦且有 `--allow-local-ai-fallback` 可放行；标准 manifest 降级证据在 probe/Chrome 探测全禁下直接放行且 `mode=manifest`；`topic_provider=drawio` 配置放行且 `mode=explicit-config`）。

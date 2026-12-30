@@ -112,9 +112,9 @@ class AiPolicyCheckTests(unittest.TestCase):
                           ai["max_per_topic"], ai["exceeded"]), (1, 1, 0, "topic-only", 1, False))
 
     def test_local_ai_available_blocks_non_local_topic_image(self):
-        """本机模型可用时，专题图必须是 ai_local；self/ai 被 topic_illustration_local_required 阻断。"""
-        avail = {"available": True, "model": "turbo_int8"}
-        with mock.patch("local_image_backend.probe", return_value=avail):
+        """无 manifest 证据的自手绘 self 专题图被 topic_illustration_local_required 阻断，且卡检不实时 probe。"""
+        with mock.patch("local_image_backend.probe", side_effect=AssertionError("卡检不得调用实时 probe")), \
+                mock.patch("topic_poster.chrome_available", side_effect=AssertionError("卡检不得探测 Chrome")):
             r = self._run([card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览（自绘）",
                                 image_origin="self", image_scope="topic")])
             self.assertIn("topic_illustration_local_required", [p["code"] for p in r["problems"]])
@@ -132,11 +132,41 @@ class AiPolicyCheckTests(unittest.TestCase):
             self.assertTrue(r["ok"], r["problems"])
             self.assertEqual(r["local_ai_images"]["topic"], 1)
 
-    def test_local_ai_unavailable_keeps_self_topic_allowed(self):
-        with mock.patch("local_image_backend.probe", return_value={"available": False}):
+    def test_standard_manifest_fallback_allowed_without_any_probe(self):
+        """标准命令落盘的 drawio/pillow 降级 manifest 证据放行，即使实时 probe 一碰就炸。"""
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "figs" / "illustrations").mkdir(parents=True)
+            png = base / "figs/illustrations/topic-self.png"
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            (base / "figs/illustrations/manifest.json").write_text(json.dumps({
+                "version": 1, "images": [{
+                    "id": "t1", "image": str(png.resolve()), "image_ref": "figs/illustrations/topic-self.png",
+                    "origin": "self", "scope": "topic", "provider": "drawio",
+                }]
+            }), encoding="utf-8")
+            cfg = {"deck": "测试::AI配额", "generated_at": "2026-12-25 18:00",
+                   "model": {"fields": ["正面", "背面"]},
+                   "cloze_model": {"fields": ["Text", "Extra"]},
+                   "cards": [card("K-0001", image="figs/illustrations/topic-self.png",
+                                 image_caption="专题图：测试总览（自绘）", image_origin="self", image_scope="topic")]}
+            cpath = base / "cards.json"
+            cpath.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+            with mock.patch("local_image_backend.probe", side_effect=AssertionError("禁止 probe")), \
+                    mock.patch("topic_poster.chrome_available", side_effect=AssertionError("禁止 chrome probe")):
+                r = check_cards.check(["--cards", str(cpath)])
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertEqual(r["topic_illustration_policy"]["mode"], "manifest")
+
+    def test_explicit_topic_provider_drawio_policy_allows_without_manifest(self):
+        pol = {"ai_policy": "topic-only", "ai_max_per_topic": 1,
+               "topic_provider": "drawio", "card_provider": "local"}
+        with mock.patch.object(check_cards.cf, "illustration_policy", return_value=pol), \
+                mock.patch("local_image_backend.probe", side_effect=AssertionError("禁止 probe")):
             r = self._run([card("K-0001", image="figs/topic.png", image_caption="专题图：测试总览（自绘）",
                                 image_origin="self", image_scope="topic")])
-            self.assertTrue(r["ok"], r["problems"])
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertEqual(r["topic_illustration_policy"]["mode"], "explicit-config")
 
     def test_ai_policy_off_blocks_any_ai(self):
         r = self._run([
