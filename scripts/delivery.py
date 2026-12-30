@@ -183,7 +183,12 @@ def merge(args, root, stage, old, chunks):
     if not deck:
         raise ValueError("首次交付需要 --deck")
     if old:
-        write(stage / "gen/deck.json", {"subdecks": old.get("decks", [])})
+        write(stage / "gen/deck.json", {
+            "deck_id": old.get("deck_id"),
+            "model_id": (old.get("model") or {}).get("id"),
+            "cloze_model_id": (old.get("cloze_model") or {}).get("id"),
+            "subdecks": old.get("decks", []),
+        })
     index = root / "plan/split-index.json"
     batches = args.atoms
     if not batches and index.exists():
@@ -202,6 +207,8 @@ def merge(args, root, stage, old, chunks):
                         ("--cloze-model-id", old.get("cloze_model", {}).get("id", args.cloze_model_id))]:
         if value is not None:
             argv.extend([flag, str(value)])
+    # 首次未指定 --deck-id 时，plan_cards/id_policy 按真实专题根（而非 /tmp staging）的兄弟目录避让分配
+    argv.extend(["--id-scan-root", str(root.parent)])
     try:
         with redirect_stdout(io.StringIO()):
             plan_cards.main(argv)

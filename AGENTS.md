@@ -40,7 +40,7 @@ python scripts/<脚本>.py --help                        # 参数以 argparse �
 
 1. **guid 基准不变**：笔记 guid 由 `card_format` 基准生成，改了就重复导入。
 2. **字段结构不变**：问答卡两字段（Front/Back）；填空卡 Text + Extra。
-3. **模型与牌组 id 不变**：笔记类型与牌组 id 分配口径（见 `scripts/model_shared.py` / `id_alloc.py`）。
+3. **模型与牌组 id 不变**：笔记类型与牌组 id 分配口径（统一见 `scripts/id_policy.py` 与只读顾问 `id_alloc.py`；默认共用模型 `1800000000200`/`1800000000202` 不变，台账原 ID 优先复用，新父牌组不再硬编码 `1800000000201`）。
 
 ## 5. 改动规则（自动化流水线会强制检查）
 

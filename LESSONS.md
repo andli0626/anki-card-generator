@@ -310,3 +310,10 @@
 - 根因：把「同一版本号重复修正」当成覆盖发布，破坏内容寻址与已下载用户一致性；Playwright 环境探测写死单一虚拟环境路径。
 - 规则：① 已发布 tag 与 Release 永不覆盖——同版本 tag 存在但还有新改动/不指向 HEAD 时硬报错要求 `--bump`；`release.yml` 先跑 `py_compile` + 全量 `unittest` + `SMOKE OK` 冒烟，再用 `package_release.py` 白名单确定性打包（git 模式只取已跟踪文件），Release 已存在直接 exit 1；② 新增 `ci.yml` 在 main push / PR 跑同样门禁；③ Playwright 解释器按可 `import playwright.sync_api` 动态探测；④ `.gitignore` 显式 `!docs`、`!.github` 抵消全局 ignore。
 - 已固化为检查：`tests/cards/test_release_immutability.py`（白名单/确定性 zip、git 只打已跟踪文件、解释器探测、同 tag 拒绝改动且不调 amend/tag -f、YAML 与 workflow 命令断言）；`tests/test_repo_hygiene.py` 扩展 docs/.github 路径检查。
+
+## 2026-12-30 · 父牌组 ID 硬编码 1800000000201 会撞模型 ID 或串牌组，merge 成功路径不可写 stderr
+
+- 现象：`plan_cards merge` 与 `code_scan` 把 `--deck-id` 写死默认 `1800000000201`；只读查本机 AnkiConnect 发现该号在库里其实是模型「保险业务·问答」的 ID（不是牌组 ID），且多个新专题不传参时会共用同一父牌组 ID。重跑旧专题不传 `--deck-id` 也会把台账里的自定义父 ID 打回 201。另外 `merge` 新增一行 `sys.stderr.write` 诊断日志，直接打破 `delivery.py`「失败时 stderr 仅一行 JSON 错误」契约（`test_token_budget.py` 断言 `stderr.splitlines()` 长度为 1）。历史 `model_shared.py` 无人 import，表中 1800000100382/383 实际已被其他主题模型占用，名实不符。
+- 根因：ID 策略散落在 `plan_cards` / `code_scan` / `id_alloc` / 死代码 `model_shared` 多处；把「模型 ID 占用」与「牌组 ID 占用」当两个独立空间；在共用库函数里输出诊断日志。
+- 规则：① 模型/牌组 ID 口径统一收敛到 `scripts/id_policy.py`：默认共用模型仍 `1800000000200` / `1800000000202` 不动；父 `deck_id` 按「显式 `--deck-id` > 本专题 `gen/deck.json` 台账（含台账 model_id/cloze_model_id）> 自动避让分配」解析；自动分配同时比对本地台账 JSON 与只读 AnkiConnect（仅 `deckNamesAndIds`/`modelNamesAndIds`，1s 超时、离线静默回退、`ANKI_ID_POLICY_OFFLINE=1` 可关），并永久避开历史保留号 `1800000000201`。② `plan_cards.cmd_merge` 成功路径绝不写 stderr，附加信息只放 stdout JSON（`deck_id`/`deck_id_source`）。③ 死代码 `model_shared.py` 已删除，`id_alloc.py` 只保留兼容导出并复用 `id_policy`。
+- 已固化为检查：`tests/cards/test_id_policy.py`（10 项：默认不取 201、台账复用与显式优先、兄弟专题避让、Anki 模型 ID 避让与只读动作白名单、离线回退、`id_alloc --base` 撞模型 ID 退出 1、`code_scan` 默认建议来源、死脚本移除）；`tests/code/test_token_budget.py` 单行 stderr 契约回归。

@@ -951,8 +951,28 @@ def cmd_merge(args):
                     prior_ids[d["name"]] = int(d["id"])
         except (ValueError, OSError) as exc:
             raise ValueError("无法读取历史牌组 ID，停止重分配") from exc
+    # ID 口径统一走 id_policy：显式参数 > 本专题台账 gen/deck.json > 只读避让分配；
+    # 不再硬编码父 deck_id 1800000000201，模型默认仍为全库共用 200/202（兼容红线③）。
+    # 注意：本函数成功路径不写 stderr，保持 delivery 单行错误 JSON 契约。
+    import id_policy
+    subs_hint = 1
+    if args.subdeck == "chapter":
+        subs_hint = max(1, sum(1 for c in cards if (c.get("chapter") or "").strip()))
+    resolved = id_policy.resolve_merge_ids(
+        explicit_deck_id=args.deck_id,
+        explicit_model_id=args.model_id,
+        explicit_cloze_model_id=args.cloze_model_id,
+        out_dir=out, id_scan_root=getattr(args, "id_scan_root", None),
+        subs_hint=subs_hint,
+        include_anki=not getattr(args, "no_anki_id_probe", False),
+    )
+    args.deck_id = resolved["deck_id"]
+    args.model_id = resolved["model_id"]
+    args.cloze_model_id = resolved["cloze_model_id"]
     next_subdeck_id = int(args.subdeck_id_start or (args.deck_id + 100))
-    used_deck_ids = {int(args.deck_id), args.model_id, args.cloze_model_id} | set(prior_ids.values())
+    used_deck_ids = ({int(args.deck_id), args.model_id, args.cloze_model_id}
+                     | set(prior_ids.values())
+                     | set(resolved.get("used_ids") or ()))
     chap_index, chap_title = {}, {}
     if args.subdeck == "chapter" and args.deck_template == "{parent}::{idx:02d} {title}":
         for prior in prior_ids:
@@ -1060,6 +1080,7 @@ def cmd_merge(args):
         notes += written
 
     print(json.dumps({"pending": len(pending), "merged": len(merged), "cards": total, "actual": actual, "deviation_pp": report["deviation_pp"],
+                      "deck_id": args.deck_id, "deck_id_source": resolved["deck_id_source"],
                       "coverage": cov["coverage_rate"], "notes": len(notes),
                       "subdecks": sub_decks, "cards_by_deck": deck_counts,
                       "cards_json": os.path.join(gen_dir, "cards.json"),
@@ -1101,9 +1122,16 @@ def main(argv=None):
     mg.add_argument("--atoms", nargs="+", required=True)
     mg.add_argument("--out", required=True)
     mg.add_argument("--deck", required=True)
-    mg.add_argument("--deck-id", dest="deck_id", type=int, default=1800000000201)
-    mg.add_argument("--model-id", dest="model_id", type=int, default=1800000000200)
-    mg.add_argument("--cloze-model-id", dest="cloze_model_id", type=int, default=1800000000202)
+    mg.add_argument("--deck-id", dest="deck_id", type=int, default=None,
+                    help="父牌组 ID：不传时先复用本专题 gen/deck.json，再不行由 id_policy 只读扫描本地与 AnkiConnect 分配不冲突 ID（不再默认 1800000000201）")
+    mg.add_argument("--model-id", dest="model_id", type=int, default=None,
+                    help="问答模型 ID：默认沿用台账或全库共用 1800000000200")
+    mg.add_argument("--cloze-model-id", dest="cloze_model_id", type=int, default=None,
+                    help="填空模型 ID：默认沿用台账或全库共用 1800000000202")
+    mg.add_argument("--id-scan-root", dest="id_scan_root", default=None,
+                    help="额外扫描已用 ID 的根目录（如各专题共同上级目录）")
+    mg.add_argument("--no-anki-id-probe", dest="no_anki_id_probe", action="store_true",
+                    help="分配 ID 时不连 AnkiConnect，只扫本地 JSON（离线/CI 用）")
     mg.add_argument("--category", default="")
     mg.add_argument("--style", default=None,
                     help="显示样式：classic/paper/cornell/code/dark；不传取本机全局 config.json（默认 paper）")

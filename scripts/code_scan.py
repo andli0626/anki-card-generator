@@ -9,7 +9,7 @@
 
 用法：
   python3 code_scan.py --root <工程根> --out <目录> [--theme 名称] \
-      [--deck-id 1800000000201] [--max-files 20000] [--max-file-kb 2048]
+      [--deck-id 父牌组ID] [--max-files 20000] [--max-file-kb 2048]
   # 真实工程只解读自研模块时，先裁作用域，别让宿主框架/第三方包淹掉信号
   python3 code_scan.py --root <工作空间> --only epoint-bug-component,epoint-bug-vue,sql,scripts
 
@@ -1655,7 +1655,8 @@ def main():
     ap.add_argument("--root", required=True, help="代码工程根目录")
     ap.add_argument("--out", default=None, help="输出目录（默认 <root>/anki/<theme>/gen）")
     ap.add_argument("--theme", default=None, help="笔记/牌组主题名（默认根目录名）")
-    ap.add_argument("--deck-id", dest="deck_id", type=int, default=1800000000201)
+    ap.add_argument("--deck-id", dest="deck_id", type=int, default=None,
+                    help="建议父牌组 ID；不传则由 id_policy 只读扫描本地与 AnkiConnect 给出避让占用的建议值")
     ap.add_argument("--max-files", dest="max_files", type=int, default=20000)
     ap.add_argument("--max-file-kb", dest="max_kb", type=int, default=2048)
     ap.add_argument("--only", default=None,
@@ -1679,9 +1680,18 @@ def main():
     exclude = [out, os.path.join(root, "anki")]
     topic_dir = os.path.dirname(out) if os.path.basename(out) == "gen" else out
     exclude.append(topic_dir)
-    data = scan(root, theme, args.max_files, args.max_kb, args.deck_id,
+    deck_id_source = "explicit"
+    if args.deck_id is None:
+        import id_policy
+        _lu, _sc, _hint = id_policy.scan_local_ids([os.path.join(root, "anki")])
+        _used = id_policy.merge_anki_into_used(dict(_lu), id_policy.query_anki_ids(timeout=1.0))
+        deck_id, _child_start = id_policy.suggest_block(
+            _used, 0, id_policy.DEFAULT_PREFIX, start_hint=_hint)
+        deck_id_source = "suggested"
+    data = scan(root, theme, args.max_files, args.max_kb, deck_id,
                 exclude_abs=exclude, only=[x for x in (args.only or "").split(",") if x.strip()],
                 single_file=args.single_file)
+    data["deck_plan"]["deck_id_source"] = deck_id_source
     profile_json = profile_md_path = None
     project_type = None
     if not getattr(args, "no_profile", False):
