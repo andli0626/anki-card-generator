@@ -10,10 +10,14 @@ __pycache__/
 # 出卡回归样例（图片/apkg 体积大，不入库也不进发布包）
 回归样例-*/
 
-# 本机全局 ~/.gitignore_global 含裸 "tests" 与 "code" 规则，显式放行防新增测试漏提交
+# 本机全局 ~/.gitignore_global 含裸 "tests" / "code" / "docs" / ".github" 规则，显式放行防新增文件漏提交
 !tests
 !tests/
 !tests/code/
+!docs
+!docs/
+!.github
+!.github/
 tests/code_diagram/review/
 
 # 本地工作记忆/运行态（不入库）

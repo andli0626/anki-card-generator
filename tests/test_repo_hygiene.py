@@ -14,6 +14,8 @@ class GitignoreTests(unittest.TestCase):
         probes = [
             "tests/code/test_newly_added_case.py",
             "tests/test_newly_added_top_case.py",
+            "docs/upgrade-new-version.md",
+            ".github/workflows/ci.yml",
         ]
         for rel in probes:
             proc = subprocess.run(

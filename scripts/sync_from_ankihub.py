@@ -47,6 +47,12 @@ DEFAULT_RUNTIME = ("/Users/lilin/Library/Application Support/DoubaoWork/Default/
                    "agent_mode/workspace/.user_skills/anki-card-generator")
 BACKUP_ROOT = "/Volumes/SanDis1TB/Soft/autodev/backups/runtime"
 DEFAULT_ASSET = "paper-sheet-v2"
+MANIFEST_NAME = ".skill-managed-manifest.json"
+# 运行副本里永不覆盖/永不删除、也绝不跟随同步的本地产物与用户文件
+RUNTIME_PROTECTED_FILES = {"config.json", MANIFEST_NAME}
+RUNTIME_SKIP_DIRS = {".git", "__pycache__", ".task", ".code-review-graph", ".update-backup",
+                     ".sync-backup", ".workbuddy-ai", ".workbuddy", ".idea", ".vscode", "node_modules"}
+RUNTIME_SKIP_GLOBS = ("*.pyc", "*.apkg", ".DS_Store", "*.miora", "*.zip")
 
 MARK_START = "<!-- STYLE-SYNC:START -->"
 MARK_END = "<!-- STYLE-SYNC:END -->"
@@ -791,6 +797,7 @@ def is_allowed_release_file(path):
 def unexpected_changes(paths):
     return [p for p in paths
             if not is_allowed_release_file(p)
+            and p != MANIFEST_NAME
             and not p.startswith(".sync-backup/")
             and not p.startswith(".update-backup/")]
 
@@ -816,33 +823,174 @@ def runtime_dirs(args):
     return [Path(d).expanduser() for d in dirs if Path(d).expanduser().exists()]
 
 
-def sync_runtime(root, bundle, version, runtime_dir=None, dry_run=False):
+def _is_safe_rel(rel):
+    """只接受不含 .. / 反斜杠 / 绝对路径的普通相对路径。"""
+    if not isinstance(rel, str) or not rel or "\\" in rel or rel.startswith("/"):
+        return False
+    from pathlib import PurePosixPath
+    parts = PurePosixPath(rel).parts
+    return bool(parts) and all(p not in ("", ".", "..") for p in parts)
+
+
+def _is_syncable_rel(rel):
+    if not _is_safe_rel(rel):
+        return False
+    parts = Path(rel).parts
+    if any(p in RUNTIME_SKIP_DIRS for p in parts):
+        return False
+    if rel in RUNTIME_PROTECTED_FILES or parts[-1] == ".DS_Store":
+        return False
+    return not any(fnmatch.fnmatch(parts[-1], g) for g in RUNTIME_SKIP_GLOBS)
+
+
+def runtime_package_files(root):
+    """受控程序文件清单：git 仓库取 `git ls-files`（不混入本地产物），否则按白名单规则遍历。"""
+    root = Path(root)
+    files = None
+    if (root / ".git").exists() and shutil.which("git"):
+        p = run_cmd(["git", "-C", str(root), "ls-files", "-z", "--cached"], cwd=root, timeout=60)
+        if p.returncode == 0:
+            files = [x for x in (p.stdout or "").split("\x00") if x]
+    if files is None:
+        files = []
+        for dirpath, dirnames, filenames in os.walk(str(root)):
+            dirnames[:] = sorted(d for d in dirnames if d not in RUNTIME_SKIP_DIRS)
+            for fn in sorted(filenames):
+                rel = Path(dirpath, fn).relative_to(root).as_posix()
+                files.append(rel)
+    return sorted(rel for rel in files if _is_syncable_rel(rel))
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(str(path), "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_old_manifest_files(rt):
+    mp = Path(rt) / MANIFEST_NAME
+    if not mp.is_file() or mp.is_symlink():
+        return []
+    try:
+        data = json.loads(read_text(mp))
+    except (ValueError, OSError):
+        return []
+    raw = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return []
+    return [r for r in raw if _is_syncable_rel(r)]
+
+
+def _write_manifest(rt, files, version):
+    rt = Path(rt)
+    mp = rt / MANIFEST_NAME
+    payload = json.dumps({"version": version, "files": list(files)}, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(prefix=".skill-manifest-", dir=str(rt))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp, mp)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def sync_runtime(root, bundle, version, runtime_dir=None, dry_run=False, backup_root=None):
+    """按「受控清单」同步运行副本：只覆盖/新增包内文件，只删除「上次清单有、本次没有」的受控文件。
+
+    彻底取代旧的 `rsync -a --delete`：
+    - 从不删除 `.task/`、`.code-review-graph/`、用户自加脚本/笔记、`.git`、软链等任何非受控路径；
+    - 从不覆盖/删除 `config.json`；
+    - 首次同步（无旧清单）不删除任何已有文件，只写清单并认领包内文件；
+    - 备份只含本次会被覆盖/删除的文件原貌（小、快、不复制 `.task` 和 `.git`）。
+    """
     eff = bundle["effective"]
+    root = Path(root)
+    src_files = runtime_package_files(root)
+    src_set = set(src_files)
     out = []
     dirs = [Path(d).expanduser() for d in (runtime_dir or [DEFAULT_RUNTIME]) if Path(d).expanduser().exists()]
     for rt in dirs:
+        old_files = _load_old_manifest_files(rt)
+        added, updated, to_remove, skipped_symlinks = [], [], [], []
+        for rel in src_files:
+            dst = rt / rel
+            if dst.is_symlink():
+                skipped_symlinks.append(rel)
+                continue
+            sp = root / rel
+            if not dst.exists():
+                added.append(rel)
+            elif dst.is_file() and _file_sha256(sp) != _file_sha256(dst):
+                updated.append(rel)
+        old_set = set(old_files)
+        for rel in old_files:
+            if rel not in src_set and _is_syncable_rel(rel):
+                dst = rt / rel
+                if dst.is_symlink() or not dst.is_file():
+                    continue
+                to_remove.append(rel)
+
+        config_p = rt / "config.json"
+        cfg_before = _file_sha256(config_p) if config_p.is_file() else None
+
         if dry_run:
-            out.append({"dir": str(rt), "action": "would-rsync"})
+            out.append({"dir": str(rt), "action": "would-sync-managed", "added": len(added),
+                        "updated": len(updated), "removed": len(to_remove),
+                        "removed_files": to_remove, "config_preserved": True})
             continue
+
         ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = None
-        if Path(BACKUP_ROOT).exists():
-            backup = Path(BACKUP_ROOT) / f"runtime-before-v{version}-{ts}"
-            shutil.copytree(rt, backup)
-        cmd = ["rsync", "-a", "--delete", "--exclude", ".git", "--exclude", "__pycache__",
-               "--exclude", "*.apkg", "--exclude", "config.json", "--exclude", ".update-backup",
-               "--exclude", ".sync-backup", f"{root}/", f"{rt}/"]
-        p = run_cmd(cmd, timeout=180)
-        if p.returncode != 0:
-            out.append({"dir": str(rt), "ok": False, "error": (p.stderr or p.stdout).strip()[:300], "backup": str(backup) if backup else None})
-            continue
-        rt_ver = read_text(rt / VERSION).strip()
-        rt_css = read_text(rt / STYLE_CSS)
-        rt_md5 = md5_hex(rt_css)
-        rt_sha = get_paper_sha(read_text(rt / RESTYLE))
-        ok = rt_ver == version and rt_md5 == eff["md5"] and rt_sha == eff["sha1_8"]
-        out.append({"dir": str(rt), "ok": ok, "version": rt_ver, "md5": rt_md5, "sha": rt_sha,
-                    "backup": str(backup) if backup else None})
+        b_root = Path(backup_root) if backup_root is not None else Path(BACKUP_ROOT)
+        changed_paths = sorted(set(updated) | set(to_remove))
+        try:
+            if b_root.exists() and changed_paths:
+                backup = b_root / f"runtime-before-v{version}-{ts}"
+                suffix = 1
+                while backup.exists():
+                    suffix += 1
+                    backup = b_root / f"runtime-before-v{version}-{ts}-{suffix}"
+                for rel in changed_paths:
+                    dst = rt / rel
+                    if dst.is_file():
+                        bp = backup / rel
+                        bp.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(dst, bp)
+                write_text(backup / "_backup-meta.json", json.dumps(
+                    {"dir": str(rt), "version": version, "changed_files": changed_paths},
+                    ensure_ascii=False, indent=2) + "\n")
+
+            for rel in added + updated:
+                sp, dst = root / rel, rt / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(sp, dst)
+            for rel in to_remove:
+                dst = rt / rel
+                if dst.is_file() and not dst.is_symlink():
+                    dst.unlink()
+            _write_manifest(rt, src_files, version)
+
+            rt_ver = read_text(rt / VERSION).strip()
+            rt_css = read_text(rt / STYLE_CSS)
+            rt_md5 = md5_hex(rt_css)
+            rt_sha = get_paper_sha(read_text(rt / RESTYLE))
+            cfg_after = _file_sha256(config_p) if config_p.is_file() else None
+            cfg_ok = cfg_before == cfg_after
+            ok = (rt_ver == version and rt_md5 == eff["md5"] and rt_sha == eff["sha1_8"]
+                  and cfg_ok and not skipped_symlinks)
+            item = {"dir": str(rt), "ok": ok, "version": rt_ver, "md5": rt_md5, "sha": rt_sha,
+                    "added": len(added), "updated": len(updated), "removed": len(to_remove),
+                    "removed_files": to_remove, "config_preserved": cfg_ok,
+                    "backup": str(backup) if backup else None}
+            if skipped_symlinks:
+                item["skipped_symlinks"] = skipped_symlinks[:10]
+            out.append(item)
+        except OSError as exc:
+            out.append({"dir": str(rt), "ok": False, "error": str(exc)[:300],
+                        "backup": str(backup) if backup else None})
     return out
 
 

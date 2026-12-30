@@ -78,7 +78,7 @@ $PY scripts/sync_from_ankihub.py --push --yes --remotes github,origin
 2. **比对**：style.css 的 md5 / 覆盖层 `/* params: {...} */` 逐项 diff / `PAPER_SHA` / 同步状态；校验模板含 `class="sheet"` 与 `.divider`。
 3. **写入**（先备份 `styles/paper/style.css` 到 `.sync-backup/<时间戳>/`）：`style.css`、`PAPER_SHA` 行、`VERSION`、`style_matrix.py` 阈值（仅下调时）、升级说明、`docs/README.md` 索引、四份文档的状态标记块、`style_sync_state.json`。
 4. **门禁**：`py_compile scripts/*.py` → `unittest discover -s tests -p 'test_*.py'` → `tests/smoke/run_smoke.py`；可选 `style_matrix.py --themes paper`（仅当 `/tmp/pw-venv/bin/python` 存在；否则记录「未执行」）。任一必需门禁失败立即中止，不提交、不打标、不动运行副本。
-5. **本地发布**：`git status` 白名单校验（白名单外改动直接中止）→ `git add -f` 同步文件 → `git commit "release: vX.Y.Z 同步 AnkiHub 默认样式（asset version）"` → `git tag vX.Y.Z` → 备份并 `rsync` 运行副本（排除 `.git`、`__pycache__`、`*.apkg`、`config.json`、`.update-backup`、`.sync-backup`）→ 复核运行副本 `VERSION` / md5 / `PAPER_SHA`。
+5. **本地发布**：`git status` 白名单校验（白名单外改动直接中止）→ `git add -f` 同步文件 → `git commit "release: vX.Y.Z 同步 AnkiHub 默认样式（asset version）"` → `git tag vX.Y.Z` → 按「受控清单」同步运行副本（清单存于运行副本 `.skill-managed-manifest.json`：只覆盖/新增包内受控文件，只删除「上次清单有、本次没有」的受控文件；**永不删除** `.task/`、`.code-review-graph/`、用户自加文件、`.git` 与软链，**永不覆盖/删除** `config.json`；首次无清单同步不删除任何已有文件；仅把本次会被覆盖/删除的文件备份到 `BACKUP_ROOT`）→ 复核运行副本 `VERSION` / md5 / `PAPER_SHA` / `config.json` 未变。
 6. **发布后自检**：自动再跑一次 `--check`，必须返回 0（幂等）。
 7. **可视核对（可选）**：运行 `python3 scripts/style_gallery.py --open` 生成 `docs/样式总览.html`——头部显示默认样式与「已同步到位 / 未同步」实时判定（对比 skill `styles/paper/style.css` 与 AnkiHub 当前默认样式），下方逐套样式给出 4 种题型示例与指纹。
 
