@@ -324,3 +324,10 @@
 - 根因：一个「分类」词同时指代仓库/牌组归属（10-牌组 一级分类）与卡片细粒度知识标签（card.category），文档和参数说明未区分。
 - 规则：① 第 0 步定的叫**一级牌组归属**：只约束仓库落点 `10-牌组/<一级分类>/<牌组>/`、`--deck` 牌组归属和可选台账字段 `deck_category`；② atom/card 的 `category` 是**知识主题分类**（细粒度主题如「构建」「状态管理」「缓存」），按各卡内容写、不要求等于一级归属（除非用户明确要求）；`--category` 只作默认知识主题兜底（atom 自带优先），`--deck-category` 只写台账顶层不改卡片 `category`；③ `check_cards` 对空 `category`（`no_category`）与「未分类」（`uncategorized_category`）的硬门禁保持不变；卡字段、GUID、模型 ID 均不受影响。
 - 已固化为检查：`tests/cards/test_classification_rule.py`（`TestDeckCategoryVsTopicCategory`：SKILL/写卡规则不再混同、merge `--deck-category` 不覆盖 atom 细主题而 `--category` 只兜底缺省卡）。
+
+## 2026-12-30 · SKILL.md 膨胀到 30KB 挤占每次会话上下文，细节下沉按需参考并设 10KB 硬上限
+
+- 现象：`SKILL.md` 达 30,580 字节，第 2 步里 poster 风格包/manifest 字段、source_html SCSS/组件展开、工程图节点坑表等与 `references/topic-illustrations.md`、`references/code-interpretation.md`、`references/code-diagrams.md` 大段重复；Agent 每轮未读参考先背 30KB 主手册。
+- 根因：历次升级把新增细则直接叠加进 SKILL.md，缺少体积预算测试与单一存放点。
+- 规则：① `SKILL.md` 只保留场景路由、第 0–5 步主流程、不可绕过的硬门禁与精确 reference 指针，详细参数/manifest/坑表/映射表统一放对应 `references/*.md` 并在 SKILL 指明小节；② 保留 `STYLE-SYNC` 标记块、分类硬门禁与 `review-packet.json` 契约不变；③ `SKILL.md` 体积不得超过 10,240 字节（留同步标记浮动余量）。
+- 已固化为检查：`tests/cards/test_skill_budget.py`（体积 ≤10KB + STYLE-SYNC 标记 + `references/` 链接全部存在）；精简后 SKILL.md 约 9.8KB，相关 classification/token_budget/style_sync 测试全绿。
