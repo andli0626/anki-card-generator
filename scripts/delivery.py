@@ -201,6 +201,8 @@ def merge(args, root, stage, old, chunks):
     argv = ["merge", "--out", str(stage), "--chunks", str(chunks), "--deck", deck,
             "--notes", "none", "--atoms", *(batches or [str(root / "plan/atoms/*.json")]),
             "--subdeck", args.subdeck, "--category", args.category or old.get("category", "")]
+    if getattr(args, "deck_category", None):
+        argv.extend(["--deck-category", args.deck_category])
     for flag, value in [("--style", args.style or old.get("style")),
                         ("--deck-id", old.get("deck_id", args.deck_id)),
                         ("--model-id", old.get("model", {}).get("id", args.model_id)),
@@ -738,7 +740,7 @@ def main(argv=None):
     parser.add_argument("--copy", default="~/.codex/skills/anki-card-generator")
     parser.add_argument("--out", help="专题根目录")
     parser.add_argument("--atoms", nargs="+")
-    for key in ("deck", "style", "category", "chunks", "decisions", "baseline-apkg", "claims", "quote-source",
+    for key in ("deck", "style", "category", "deck-category", "chunks", "decisions", "baseline-apkg", "claims", "quote-source",
                 "code-root", "code-map", "web-media-root", "figure-map"):
         parser.add_argument("--" + key)
     for key in ("deck-id", "model-id", "cloze-model-id"):

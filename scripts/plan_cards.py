@@ -105,7 +105,7 @@ SHARED_RULES_TEMPLATE = """# 拆点写卡规则（全专题只读一次）
   - `judge`：陈述须有原文依据，`back` 写 `答案：正确/错误` + 错在哪条 + 正确表述。
   - `mcq`：`front` 题干下分行写 A–D 四项，`back` 写 `答案：X` + 各干扰项错因；凑不出 3 个真实干扰项就改 `qa`。
 - 代码卡：真实片段、`code_ref`（`file:start-end`）与简短 `code_notes`（2–5 条解释为什么），核实过才填 `code_result`；保留 5–15 行关键代码、单行 ≤72 字符。
-- 分类：每条 atom 的 `category` 必填（知识分类，如「部署流水线」「构建环境」）；用户已指定分类就按用户口径写，未指定按 SKILL.md「先定笔记分类」已确认的自定分类或用户答复写；不得留空、不得写「未分类」。
+- 分类：每条 atom 的 `category` 必填（细粒度**知识主题分类**，如「构建」「状态管理」「缓存」），与 SKILL.md「先定笔记分类」确定的**一级牌组归属**（`10-牌组` 目录归属）分开，不要求等于一级归属；用户明确给了知识分类口径按用户，未给时按卡片内容写具体知识主题，`--category` 仅作默认兜底；不得留空、不得写「未分类」。
 {profile_rules}
 ## 原子 JSON（写回各批指定的 `atoms/part-XX.json`）
 - 外层 `{{"atoms":[...]}}`；每条必填 `point_id`（稳定短横线 ID，改写题干时保留）、`chunk_id`（只能用本批列出的 ID；综合多节时另加 `chunks` 数组）、`category`、`type`。
@@ -172,7 +172,8 @@ def build_brief_md(chunks, data, args, total_chars, est, index, media_total):
         lines.append("")
 
     lines += ["## 分类规则",
-              "- 用户明确给出的分类优先；未说明时按 SKILL.md「先定笔记分类」自定并告知用户，或先询问用户，不得留空或写「未分类」。", "",
+              "- 一级牌组归属（仓库 `10-牌组` 归属）按 SKILL.md「先定笔记分类」定：用户明确给出的优先；未说明时自己定并告知用户，或让用户定，不得静默套用、不得写「未分类」。",
+              "- atom 的 `category` 是细粒度知识主题分类（如「构建」「状态管理」），写各卡真实主题，不必等于一级牌组归属；`--category` 仅作默认兜底。", "",
               "## 章节与子牌组建议",
               "- 建议按章拆子牌组：**%s**（一级章节 %d 个，实质章节 %d 个）" % (
                   "是" if chap["recommend_subdeck"] else "否",
@@ -1047,6 +1048,8 @@ def cmd_merge(args):
         "generated_at": gen_at,
         "cards": cards,
     }
+    if (getattr(args, "deck_category", None) or "").strip():
+        cfg["deck_category"] = args.deck_category.strip()
     if sub_decks:
         cfg["decks"] = sub_decks
     quality.validate_config(cfg)
@@ -1055,6 +1058,8 @@ def cmd_merge(args):
     deck_meta = {"deck": args.deck, "deck_id": args.deck_id, "model_id": args.model_id,
                  "cloze_model_id": args.cloze_model_id, "style": style,
                  "type_mix": args.type_mix, "category": top_cat, "generated_at": gen_at}
+    if (getattr(args, "deck_category", None) or "").strip():
+        deck_meta["deck_category"] = args.deck_category.strip()
     if sub_decks:
         deck_meta["subdecks"] = sub_decks
         deck_meta["cards_by_deck"] = deck_counts
@@ -1132,7 +1137,10 @@ def main(argv=None):
                     help="额外扫描已用 ID 的根目录（如各专题共同上级目录）")
     mg.add_argument("--no-anki-id-probe", dest="no_anki_id_probe", action="store_true",
                     help="分配 ID 时不连 AnkiConnect，只扫本地 JSON（离线/CI 用）")
-    mg.add_argument("--category", default="")
+    mg.add_argument("--category", default="",
+                    help="默认知识主题分类兜底（细粒度主题标签，非一级牌组目录名）；atom 自带 category 优先")
+    mg.add_argument("--deck-category", dest="deck_category", default=None,
+                    help="可选：一级牌组归属（如 05-全栈与后端），只记入台账顶层 deck_category，不改卡片 category")
     mg.add_argument("--style", default=None,
                     help="显示样式：classic/paper/cornell/code/dark；不传取本机全局 config.json（默认 paper）")
     mg.add_argument("--type-mix", dest="type_mix", default=DEFAULT_TYPE_MIX)

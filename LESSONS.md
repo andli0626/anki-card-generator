@@ -317,3 +317,10 @@
 - 根因：ID 策略散落在 `plan_cards` / `code_scan` / `id_alloc` / 死代码 `model_shared` 多处；把「模型 ID 占用」与「牌组 ID 占用」当两个独立空间；在共用库函数里输出诊断日志。
 - 规则：① 模型/牌组 ID 口径统一收敛到 `scripts/id_policy.py`：默认共用模型仍 `1800000000200` / `1800000000202` 不动；父 `deck_id` 按「显式 `--deck-id` > 本专题 `gen/deck.json` 台账（含台账 model_id/cloze_model_id）> 自动避让分配」解析；自动分配同时比对本地台账 JSON 与只读 AnkiConnect（仅 `deckNamesAndIds`/`modelNamesAndIds`，1s 超时、离线静默回退、`ANKI_ID_POLICY_OFFLINE=1` 可关），并永久避开历史保留号 `1800000000201`。② `plan_cards.cmd_merge` 成功路径绝不写 stderr，附加信息只放 stdout JSON（`deck_id`/`deck_id_source`）。③ 死代码 `model_shared.py` 已删除，`id_alloc.py` 只保留兼容导出并复用 `id_policy`。
 - 已固化为检查：`tests/cards/test_id_policy.py`（10 项：默认不取 201、台账复用与显式优先、兄弟专题避让、Anki 模型 ID 避让与只读动作白名单、离线回退、`id_alloc --base` 撞模型 ID 退出 1、`code_scan` 默认建议来源、死脚本移除）；`tests/code/test_token_budget.py` 单行 stderr 契约回归。
+
+## 2026-12-30 · 「一级牌组归属」与「卡面知识主题分类 category」混为一谈导致规则自相矛盾
+
+- 现象：`SKILL.md` 第 0 步要求定 `10-牌组` 一级分类并「三处口径保持一致」把卡面 `category` 也绑成一级分类，下一步又要求 `category` 是「构建」「状态管理」这类细主题却「与第 0 步分类一致」；`plan_cards` 写卡规则一边举例细主题、一边让按第 0 步自定分类填，Agent 照做就会把「05-全栈与后端」这种目录名填进每张卡的 `category`。
+- 根因：一个「分类」词同时指代仓库/牌组归属（10-牌组 一级分类）与卡片细粒度知识标签（card.category），文档和参数说明未区分。
+- 规则：① 第 0 步定的叫**一级牌组归属**：只约束仓库落点 `10-牌组/<一级分类>/<牌组>/`、`--deck` 牌组归属和可选台账字段 `deck_category`；② atom/card 的 `category` 是**知识主题分类**（细粒度主题如「构建」「状态管理」「缓存」），按各卡内容写、不要求等于一级归属（除非用户明确要求）；`--category` 只作默认知识主题兜底（atom 自带优先），`--deck-category` 只写台账顶层不改卡片 `category`；③ `check_cards` 对空 `category`（`no_category`）与「未分类」（`uncategorized_category`）的硬门禁保持不变；卡字段、GUID、模型 ID 均不受影响。
+- 已固化为检查：`tests/cards/test_classification_rule.py`（`TestDeckCategoryVsTopicCategory`：SKILL/写卡规则不再混同、merge `--deck-category` 不覆盖 atom 细主题而 `--category` 只兜底缺省卡）。
