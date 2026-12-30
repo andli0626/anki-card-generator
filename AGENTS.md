@@ -56,4 +56,4 @@ python scripts/<脚本>.py --help                        # 参数以 argparse �
 
 ## 6. 复盘
 
-每次踩坑或发现口径不一致，按 `LESSONS.md` 的条目格式追加（现象 / 根因 / 规则 / 已固化为检查）；能写成断言的就补到 `tests/` 里。
+每次踩坑或发现口径不一致，按 `LESSONS.md` 的条目格式追加（现象 / 根因 / 规则 / 已固化为检查）；能写成断言的就补到 `tests/` 里。`LESSONS.md` 只留现行有效规则：旧条目被后续口径取代时移入 `references/lessons-archive.md`（标注废止范围与现行替代）并在 `LESSONS.md` 归档索引登记。
