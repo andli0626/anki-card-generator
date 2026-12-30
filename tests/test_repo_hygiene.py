@@ -25,5 +25,17 @@ class GitignoreTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0, "%s should not be gitignored" % rel)
 
 
+    def test_personal_files_are_not_tracked(self):
+        if not os.path.isdir(os.path.join(ROOT, ".git")):
+            self.skipTest("not a git checkout")
+        proc = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "ls-files"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )
+        tracked = proc.stdout.splitlines()
+        bad = [p for p in tracked if p.endswith(".miora") or p.startswith(".workbuddy-ai/")]
+        self.assertEqual(bad, [], "personal local files must not be tracked in git: %s" % bad)
+
+
 if __name__ == "__main__":
     unittest.main()
