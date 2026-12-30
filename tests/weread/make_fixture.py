@@ -30,13 +30,20 @@ BLUE = (70, 110, 180)
 def _font(size):
     for p in ("/System/Library/Fonts/Hiragino Sans GB.ttc",
               "/System/Library/Fonts/Supplemental/Songti.ttc",
-              "/System/Library/Fonts/STHeiti Light.ttc"):
+              "/System/Library/Fonts/STHeiti Light.ttc",
+              # Linux CI（fonts-noto-cjk）：CJK 字形等宽全角，中缝定位跨平台一致
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+              "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"):
         if os.path.exists(p):
             try:
                 return ImageFont.truetype(p, size)
             except Exception:
                 pass
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def build(out_dir):

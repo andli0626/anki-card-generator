@@ -36,6 +36,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: 安装系统工具与中文字体（graphviz dot、Noto CJK）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq graphviz fonts-noto-cjk
+
       - name: 安装测试依赖（Playwright 驱动预装 Chrome，无需额外下载浏览器）
         run: |
           python -m pip install --upgrade pip
