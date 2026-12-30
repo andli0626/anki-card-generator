@@ -175,7 +175,7 @@
 
 - 现象：把 `topic --provider ai` 默认改为 `--ai-backend auto`（本机 ComfyUI 可用就直接生成）后，原有一批「`topic --provider ai` 走公网旧三步」的回归测试在本机会真去拉起 ComfyUI 出图（单张 3 分钟）；另 `test_topic_prompt_summarizes_whole_topic_without_answers` 断言的「专题总结图」「【…】」是旧纸张风 prompt 文案，默认改 GA成都风格模板后不匹配。
 - 根因：AI 后端默认值从「总是三步」改成「本机优先」属于行为变更；旧测试没有绑定后端（也没禁本机），默认风格模板替换了旧 prompt 结构。`check_cards` 只认 `ai/self` 会把本机专题图判成缺图；`delivery.review_brief_md` 与 `交付说明.md` 只统计公网 AI。
-- 规则：本机离线模型出图用独立 `image_origin=ai_local`（不计公网 AI 配额，但 `ai_policy=off` 一并禁用）；本机不可用才退回旧三步并写 `fallback=local_unavailable`/`ai_backend=online_pending`；单卡本机 AI 图注必须以「AI图：」开头，公网 AI 仍禁单卡。测试旧三步要显式 `--ai-backend online`，跑全量测试可设 `ANKI_LOCAL_IMAGE_DISABLE=1` 防止真机误触；本机后端 `local_image_backend.py` 与 `local-image-gen` 技能同源，改一处要同步另一处。
+- 规则：本机离线模型出图用独立 `image_origin=ai_local`（不计公网 AI 配额，但 `ai_policy=off` 一并禁用）；本机不可用才退回旧三步并写 `fallback=local_unavailable`/`ai_backend=online_pending`；单卡本机 AI 图注必须以「AI图：」开头，公网 AI 仍禁单卡。测试旧三步要显式 `--ai-backend online`，跑全量测试可设 `ANKI_LOCAL_IMAGE_DISABLE=1` 防止真机误触；本机后端 `local_image_backend.py` 自包含维护、独立演进（跨技能复用走 CLI 契约，不手工双写）。
 - 已固化为检查：`tests/code/test_local_image_backend.py`（probe 可用/缺模型/缺目录/缺 venv/禁用、generate 成功/超时中断/启动失败）、`tests/code/test_card_local_ai.py`（topic auto 直出 ai_local、auto 不可用退回三步、local 不可用退出 1、超时退出 2 不改卡、style/seed 透传、render ai-local、attach ai_local、check_cards `local_ai_images` 与 `ai_policy=off`、brief 行、merge 继承）；全量 280 项 + SMOKE OK。
 
 ## 2026-12-28 · 本机 AI 专题图：outline 只对非 AI 生效、英文标签截半、重跑另挑载体卡
@@ -189,7 +189,7 @@
 
 - 现象：多个专题会话同时用本机离线模型出专题图时，A 会话拉起的 ComfyUI 被 B 会话复用提交了第二个 prompt；A 完成后按「只停自己拉起的服务」直接 kill 掉服务，B 的 prompt 还没开始就静默消失，B 只能空等 `/history/<自己的 prompt_id>` 直到超时（900s）才报超时。
 - 根因：① `stop_server()` 停服务前不看 `/queue` 是否有别的 prompt 在跑/排队；② `generate()` 轮询只看自己 prompt 的 `/history`，服务重启/队列清空后 prompt 丢失与「还在排队」无法区分，只能等超时；③ 提交瞬间若正好撞上别人停服务会直接 `submit_failed` 不重试。
-- 规则：停服务前必须查 `/queue`（`queue_running`/`queue_pending` 非空或查不到都按「忙」跳过，保留服务与 state 文件）；`generate()` 收尾时无论服务是否自己拉起，只要队列空就调用 `stop_server()`（最后完成的会话关灯，队列忙则自动跳过）；轮询时若 prompt 既不在 `/history` 也不在 `/queue` 连续 2 次即判 `prompt_lost`，对 `prompt_lost`/`submit_failed`/`server_lost` 自动用同一 seed 重提一次（`retries=1`），不空等超时。`local-image-gen` 同源脚本（`comfy.py`/`genimage.py`）同步同一口径。
+- 规则：停服务前必须查 `/queue`（`queue_running`/`queue_pending` 非空或查不到都按「忙」跳过，保留服务与 state 文件）；`generate()` 收尾时无论服务是否自己拉起，只要队列空就调用 `stop_server()`（最后完成的会话关灯，队列忙则自动跳过）；轮询时若 prompt 既不在 `/history` 也不在 `/queue` 连续 2 次即判 `prompt_lost`，对 `prompt_lost`/`submit_failed`/`server_lost` 自动用同一 seed 重提一次（`retries=1`），不空等超时。该队列安全口径约束本仓库 `local_image_backend.py`（外部技能的生图脚本自行维护，不手工双写）。
 - 已固化为检查：`tests/code/test_local_image_backend.py` 新增 `test_stop_server_skips_when_queue_busy`、`test_stop_server_stops_when_queue_idle`、`test_queue_has_work_true_when_queue_unreachable`、`test_generate_prompt_lost_retries_once`、`test_generate_prompt_lost_without_retry_errors_fast`。
 
 ## 2026-12-28 · 前端页面截图可被「纯 HTML 0 候选 / 空清单 + reason / 缺清单」绕过
@@ -210,7 +210,7 @@
 
 - 现象：本机离线模型（Qwen-Image-2.1 Turbo）生图时主标题基本正确，但只要卡片关键词、说明小字、胶囊等多处中文同时出现，就出现错字/缺笔/乱码（批次 195 专题总结图、F10 海报都复现）；把标签缩短到 4 字也只是降低概率，无法根除。
 - 根因：扩散模型对中文小字的字形建模弱，文字越多、字号越小越不稳；这是模型能力边界，不是提示词能完全解决的。
-- 规则：带多处文字的专题总结图/信息图默认改为**排字合成**——文字、卡片、箭头、图标全部由 HTML/CSS/SVG 精确排版，再由无头 Chrome 2x 截图（`anki-card-generator/scripts/topic_poster.py`，`image_origin=poster`；`local-image-gen/scripts/poster.py` 同源）。AI 只负责“无文字底图”（`--bg ai`，prompt 明确不要任何文字/字母/数字/水印；失败/`ai_policy=off` 回退纯 CSS 背景并写 warnings）。纯模型路线保留为显式 `--provider ai`；单卡 `render --provider ai-local` 无法排字，提示词限字（除主标题外 ≤3 个 ≤4 字短词、不要小字说明/英文长句/编号圆圈），文字多的单卡优先 `diagram`/`drawio`。排字合成不算 AI 图：`image_origin=poster` 在 `ai_policy=off` 下仍允许，不计公网配额。
+- 规则：带多处文字的专题总结图/信息图默认改为**排字合成**——文字、卡片、箭头、图标全部由 HTML/CSS/SVG 精确排版，再由无头 Chrome 2x 截图（本仓库 `scripts/topic_poster.py`，`image_origin=poster`，本仓库自维护、独立演进）。AI 只负责“无文字底图”（`--bg ai`，prompt 明确不要任何文字/字母/数字/水印；失败/`ai_policy=off` 回退纯 CSS 背景并写 warnings）。纯模型路线保留为显式 `--provider ai`；单卡 `render --provider ai-local` 无法排字，提示词限字（除主标题外 ≤3 个 ≤4 字短词、不要小字说明/英文长句/编号圆圈），文字多的单卡优先 `diagram`/`drawio`。排字合成不算 AI 图：`image_origin=poster` 在 `ai_policy=off` 下仍允许，不计公网配额。
 - 已固化为检查：`tests/code/test_topic_poster.py`（规格映射、默认 auto 优先 poster 即使本机模型可用也不调用模型、旧 self 自动升级、keep、`--theme dark`、`--bg ai` 策略回退/无文字底图、无 Chrome `poster_unavailable`、防剧透过滤/拒绝、attach、单卡限字、`check_cards` poster 规则与 `typeset_images`、Chrome 真渲染）；旧降级链测试显式 mock `chrome_available=False`；全量 366 项 + `SMOKE OK`。
 
 ## 2026-12-28 · 小程序静态复刻严重失真（图丢属性/样式污染/fixed 越界）
@@ -352,3 +352,10 @@
 - 根因：缺少机器可校验的分组清单与依赖方向断言，文档分层与真实 import 图容易脱节。
 - 规则：① 新增 `scripts/*.py` 必须在 `scripts/module_groups.py` 显式登记到 primitive/core/code-reading/illustration/maintenance 之一；② `maintenance` 不被非维护脚本 import；`core` 不 import `illustration`/`maintenance`；`illustration` 不反向依赖 `code-reading`；`check_cards` 不 import 生图/实时探测模块；跨组窄入口只允许 `module_groups.ALLOWED_CORE_TO_CODE_READING` 白名单。③ 为兼容桌面启动器与既有文档，`anki_optimize.py` 等维护脚本保留原路径，用依赖隔离 + 默认 dry-run 隔离风险。
 - 已固化为检查：`tests/test_module_boundaries.py` 6 项（分组唯一且 100% 覆盖磁盘脚本、维护隔离、core/illustration 依赖方向、白名单与实际 import 精确一致、check_cards 零生图 import、叶子模块零本地依赖）。
+
+## 2026-12-30 · 「与 local-image-gen 同源、改一处同步另一处」不可执行且早已事实分叉，改走自包含 + CLI 契约
+
+- 现象：文档与复盘长期要求 `local_image_backend.py`、`topic_poster.py` 与外部 `local-image-gen` 技能「同源、改一处要同步另一处」。实际核查发现：① `local-image-gen` 只装在本机 DoubaoWork 隐藏 `.user_skills` 目录，无独立 git 仓库、无 CI、不随本仓库 GitHub Release 分发；② 代码早已分叉（`local_image_backend.py` 与 `comfy.py` 长行重合仅约 21%，`topic_poster.py` 1,688 行与 `poster.py` 968 行重合仅约 35%）；③ 外部脚本与接收 Anki 规格、环境变量（`ANKI_LOCAL_IMAGE_*`）、队列语义的口径各不相同。
+- 根因：把「同一台机器、同一个 ComfyUI 服务」误当成「两份代码必须逐行一致」；用人工记忆做跨目录代码同步，既不可验证又阻碍各自演化。
+- 规则：① 本仓库 `local_image_backend.py` 与 `topic_poster.py` 自包含、独立维护，**严禁** import 或硬编码外部 `local-image-gen` 路径，也不再承担向外部目录同步源码的义务；② 外部技能/脚本需要本机生图能力时，通过 `local_image_backend.py` 的子进程 CLI 契约复用（`doctor`/`status`/`stop` 退出码 0 + stdout JSON；`run` 退出码 0=success / 2=skipped_timeout / 1=error，stdout 末行 JSON）；③ 共享 ComfyUI 服务的并行安全靠共同的 HTTP `/queue` 协议约束，不靠复制代码。
+- 已固化为检查：`tests/code/test_image_backend_cli_contract.py`（doctor/status/stop/run 退出码与 JSON 字段、非法 size 不调 generate、子进程 `--help` 列出全部子命令、docstring/参考文档无旧双写口径、scripts/ 零外部 local-image-gen 路径）；原有 `test_local_image_backend.py` 继续覆盖 probe/generate/队列安全。

@@ -2,10 +2,18 @@
 # -*- coding: utf-8 -*-
 """local_image_backend.py —— anki-card-generator 的本机离线绘图后端（ComfyUI · Qwen-Image-2.1 Turbo）。
 
-只用 Python 标准库。逻辑与 local-image-gen 技能同源（改一处要同步另一处，见 LESSONS.md）：
+只用 Python 标准库，**自包含、独立维护**（随 anki-card-generator 独立分发，不依赖也不 import 任何外部技能目录）：
   probe()    探测本机是否可用（模型文件在盘 + 服务在线或可拉起），返回 {available, reasons, ...}
   generate() 提交工作流 → 看门狗轮询 /history → 超时 /interrupt 跳过 → 取图写到指定路径；
              收尾时仅当 /queue 已空才停服务（并行会话排队时保留服务，不打断别人；prompt 被重启/清空时自动重提一次）
+
+外部技能或脚本如需复用本后端，请通过下面的子进程 CLI 契约调用（不要复制本文件去双写）：
+- `doctor`：stdout JSON（含 `available: bool`、`reasons: list`、`timeout_s: int`），退出码恒 0（只读探测，不启动服务）。
+- `status`：stdout JSON `{url, server_up}`，退出码恒 0。
+- `stop`：stdout JSON（`stop_server` 结果；队列忙时跳过停止），退出码恒 0。
+- `run --prompt P --out PNG [--size WxH] [--seed N] [--timeout S] [--keep-server]`：
+  stdout 最后一行 JSON 结果（含 `status: "success"|"skipped_timeout"|"error"` 与 `out_path`/`error` 等）；
+  退出码 0=success，2=skipped_timeout，1=生成失败或参数错误。
 
 环境变量覆盖（默认值适配本机）：
   ANKI_LOCAL_IMAGE_ROOT / COMFY_ROOT      默认 /Volumes/SanDis1TB/MLX/ComfyUI
