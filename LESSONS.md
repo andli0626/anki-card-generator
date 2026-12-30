@@ -303,3 +303,10 @@
 - 根因：把「快照元数据落盘」放在「同步完成」之后，恢复依赖后置状态；异常类型未收敛导致 `BadZipFile` 等裸抛；备份与目标同目录天然有递归/生命周期耦合。
 - 规则：① 快照一律放 `dest` 外部兄弟目录 `.anki-card-generator-backups/`，并在写任何 `dest` 文件**之前**把 `planned_files - pre_files`（计划新增文件）原子写入 `meta.json`，保证任意时刻中断都能精确恢复与清理新增文件；② 包内 `VERSION` 严格等于 tag、sha256（有 GitHub digest 或 `--asset-sha256` 时）不符一律 `UpdateError` 硬中止；业务错误统一 `main` 捕获返回退出码 2；③ git 模式只拉 `https://github.com/<repo>.git` 并用 `ls-remote` peeled commit SHA 核对 `FETCH_HEAD` 和 `merge --ff-only` 结果。
 - 已固化为检查：`tests/test_update_skill.py`（17 项：sha256 不符零写入、VERSION/SKILL/语法/坏 zip 硬中止、同步中途崩溃自动清掉半截新文件、精确回滚删新增并兼容旧内部快照、prune 只碰托管清单、规范远端 SHA 校验等）。
+
+## 2026-12-30 · 发版 tag 与 Release 资产不可变，样式矩阵不能绑死 /tmp/pw-venv
+
+- 现象：旧 `sync_from_ankihub.release()` 在已存在同版本 tag 且指向 HEAD 时用 `git commit --amend` + `git tag -f` 移动已发布 tag；`release.yml` 对已有 Release 用 `gh release upload --clobber` 覆盖资产，且打包前只 AST 解析一个脚本、不跑单测和冒烟；样式矩阵门禁只在 `/tmp/pw-venv/bin/python` 存在时才跑（本机该路径不存在，导致矩阵被静默跳过）。本机全局 `~/.gitignore_global` 含 `.github` 与 `docs` 裸规则，新建 workflow/新文档会被 `git add` 漏掉。
+- 根因：把「同一版本号重复修正」当成覆盖发布，破坏内容寻址与已下载用户一致性；Playwright 环境探测写死单一虚拟环境路径。
+- 规则：① 已发布 tag 与 Release 永不覆盖——同版本 tag 存在但还有新改动/不指向 HEAD 时硬报错要求 `--bump`；`release.yml` 先跑 `py_compile` + 全量 `unittest` + `SMOKE OK` 冒烟，再用 `package_release.py` 白名单确定性打包（git 模式只取已跟踪文件），Release 已存在直接 exit 1；② 新增 `ci.yml` 在 main push / PR 跑同样门禁；③ Playwright 解释器按可 `import playwright.sync_api` 动态探测；④ `.gitignore` 显式 `!docs`、`!.github` 抵消全局 ignore。
+- 已固化为检查：`tests/cards/test_release_immutability.py`（白名单/确定性 zip、git 只打已跟踪文件、解释器探测、同 tag 拒绝改动且不调 amend/tag -f、YAML 与 workflow 命令断言）；`tests/test_repo_hygiene.py` 扩展 docs/.github 路径检查。

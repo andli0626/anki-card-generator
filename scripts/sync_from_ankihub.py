@@ -714,6 +714,22 @@ def apply_sync(bundle, root, bump="auto", dry_run=False, changed_files_out=None)
 
 
 # ------------------------------------------------------------------ 门禁
+def find_playwright_python(python=None):
+    """探测能 import playwright.sync_api 的解释器（优先当前门禁 python，不再只认 /tmp/pw-venv）。"""
+    candidates = [python, sys.executable, PY, "/tmp/pw-venv/bin/python"]
+    seen = []
+    for c in candidates:
+        if not c or c in seen:
+            continue
+        seen.append(c)
+        if not Path(c).exists() and shutil.which(str(c)) is None:
+            continue
+        p = run_cmd([str(c), "-c", "import playwright.sync_api"], timeout=20)
+        if p.returncode == 0:
+            return str(c)
+    return None
+
+
 def run_gates(root, python=PY, extra_files=None):
     root = Path(root)
     results = []
@@ -726,7 +742,7 @@ def run_gates(root, python=PY, extra_files=None):
         return results, False
     # 2) unittest
     p = run_cmd([python, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
-                cwd=root, timeout=600)
+                cwd=root, timeout=1200)
     combined = ((p.stderr or "") + "\n" + (p.stdout or "")).strip()
     ran = re.search(r"Ran (\d+) tests?", combined)
     lines = [x.strip() for x in combined.splitlines() if x.strip()]
@@ -744,10 +760,10 @@ def run_gates(root, python=PY, extra_files=None):
                     "SMOKE OK" if ok else "失败：" + ((p.stderr or p.stdout).strip().splitlines() or ["?"])[-1]))
     if not ok:
         return results, False
-    # 4) 可选 style_matrix（Playwright 环境）
-    pw = Path("/tmp/pw-venv/bin/python")
-    if pw.exists():
-        p = run_cmd([str(pw), str(root / "scripts/style_matrix.py"), "--themes", "paper"],
+    # 4) 可选 style_matrix（自动探测带 Playwright 的解释器，不再硬编码 /tmp/pw-venv）
+    pw_py = find_playwright_python(python)
+    if pw_py:
+        p = run_cmd([pw_py, str(root / "scripts/style_matrix.py"), "--themes", "paper"],
                     cwd=root, timeout=600)
         ok = p.returncode == 0
         detail = None
@@ -762,13 +778,13 @@ def run_gates(root, python=PY, extra_files=None):
         if detail is None:
             tail = [x for x in txt.strip().splitlines() if x.strip() and x.strip() not in ("{", "}")]
             detail = tail[-1] if tail else ((p.stderr or "?").strip().splitlines() or ["?"])[-1]
-        results.append(("样式矩阵（可选）", "/tmp/pw-venv/bin/python scripts/style_matrix.py --themes paper",
+        results.append(("样式矩阵（可选）", f"{pw_py} scripts/style_matrix.py --themes paper",
                         ("通过：" + detail) if ok else ("失败：" + detail)))
         if not ok:
             return results, False
     else:
         results.append(("样式矩阵（可选）", "scripts/style_matrix.py --themes paper",
-                        "未执行（/tmp/pw-venv 不存在）"))
+                        "未执行（未找到可 import playwright 的解释器）"))
     return results, True
 
 
@@ -1020,19 +1036,22 @@ def release(bundle, root, args):
     new_ver = sync["new_version"] if sync["changed"] else read_text(root / VERSION).strip()
     tag = f"v{new_ver}"
 
-    # 若之前已发布过同版本（幂等重复执行），不重复 commit / tag
+    # 已存在的 tag 一律不可变：不 amend、不 tag -f。若 tag 指向非当前 HEAD 或还有未提交改动，直接中止要求 bump 版本。
     already_tagged = run_cmd(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], cwd=root, timeout=30).returncode == 0
+    tag_commit = None
+    if already_tagged:
+        tag_commit = run_cmd(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], cwd=root, timeout=30).stdout.strip()
+        if entries or tag_commit != pre_commit:
+            raise SyncError(
+                f"tag {tag} 已存在（指向 {tag_commit[:8]}，当前 HEAD {pre_commit[:8]}，工作树未提交项 {len(entries)} 个）。"
+                "已发布版本不可 --amend 或 tag -f 移动；请用 --bump patch/minor 递增版本号后重新发布。")
+
     tooling = ["scripts/sync_from_ankihub.py", "tests/cards/test_style_sync.py",
                "docs/样式同步发布SOP.md", "docs/新手从0到1开发指南.md", "AGENTS.md"]
     extra_docs = {doc_rel} if doc_rel else set()
     files_to_add = sorted(set(entries) | set(sync["wrote"]) | {STATE} | extra_docs
                           | {p for p in tooling if (root / p).exists()})
-    # 发布过同一版本后再次 --release 修正：若 tag 仍指向当前 HEAD，则 amend 提交并移动 tag
-    tag_commit = None
-    if already_tagged:
-        tag_commit = run_cmd(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], cwd=root, timeout=30).stdout.strip()
-    amend_mode = already_tagged and tag_commit == pre_commit
-    if entries:
+    if entries and not already_tagged:
         ex = run_cmd(["git", "add", "-f", "--", *files_to_add], cwd=root, timeout=60)
         if ex.returncode != 0:
             raise SyncError("git add 失败：" + (ex.stderr or ex.stdout).strip())
@@ -1043,13 +1062,7 @@ def release(bundle, root, args):
         staged = run_cmd(["git", "diff", "--cached", "--name-only"], cwd=root, timeout=60).stdout.strip()
         if staged:
             msg = f"release: {tag} 同步 AnkiHub 默认样式（{bundle['assetId']} {bundle.get('asset', {}).get('version', '')}）"
-            if amend_mode:
-                cm = run_cmd(["git", "commit", "--amend", "--no-edit"], cwd=root, timeout=120)
-                if cm.returncode == 0:
-                    run_cmd(["git", "tag", "-f", tag], cwd=root, timeout=60)
-                    print(f"已在 {tag} 原提交上 amend（tag 仍指向最新提交）")
-            else:
-                cm = run_cmd(["git", "commit", "-m", msg], cwd=root, timeout=120)
+            cm = run_cmd(["git", "commit", "-m", msg], cwd=root, timeout=120)
             if cm.returncode != 0:
                 raise SyncError("git commit 失败：" + (cm.stderr or cm.stdout).strip())
     if not already_tagged:
@@ -1066,7 +1079,7 @@ def release(bundle, root, args):
         print("  （未发现运行副本目录，跳过）")
 
     print(f"\n本地发布完成：{tag}（发版前 HEAD {pre_commit[:8]}）")
-    print(f"回滚：git reset --hard {pre_commit} && git tag -d {tag}")
+    print(f"回滚（未推远端且工作树干净时）：git reset --keep {pre_commit} && git tag -d {tag}")
     if not rt_ok:
         raise SyncError("运行副本复核未通过，请查看上面的输出")
     return {"ok": True, "tag": tag, "pre_commit": pre_commit, "sync": sync, "gates": gates,

@@ -1,0 +1,50 @@
+name: ci
+
+# 日常门禁：main 分支 push 与 PR 都跑真实编译、全量单测与端到端冒烟，保证合入主干即可发版。
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      ANKI_LOCAL_IMAGE_DISABLE: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装测试依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install genanki pillow pypdf pyyaml numpy playwright
+
+      - name: 脚本语法编译
+        run: python -m py_compile scripts/*.py
+
+      - name: 全量单元测试
+        run: python -m unittest discover -s tests -p 'test_*.py'
+
+      - name: 端到端冒烟（必须 SMOKE OK）
+        shell: bash
+        run: |
+          set -o pipefail
+          python tests/smoke/run_smoke.py | tee smoke.log
+          grep -q "SMOKE OK" smoke.log
