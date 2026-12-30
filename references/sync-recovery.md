@@ -39,16 +39,17 @@ TOOL="$SKILL_DIR/scripts/anki_optimize.py"     # 运行副本里就是 ~/.agents
 /usr/bin/python3 "$TOOL" --json        # 需要结构化数据时
 /usr/bin/python3 "$TOOL" --report      # 人看的完整报告（体积/附件/笔记/类型/表占用）
 
-# 2) 超限或接近上限：压缩（会关 Anki、备份、抬 scm、VACUUM）
-/usr/bin/python3 "$TOOL" --compress --merge-models --purge-days 365 --yes
+# 2) 超限或接近上限：压缩（默认 dry-run 只在快照上估算、不关 Anki；加 --yes 才关 Anki、备份、抬 scm、VACUUM）
+/usr/bin/python3 "$TOOL" --compress --merge-models --purge-days 365          # dry-run 预览
+/usr/bin/python3 "$TOOL" --compress --merge-models --purge-days 365 --yes     # 真实执行
 #   只想折 WAL 不动数据：--compress --purge-days 0? 不支持；用菜单第 4 项或下面这条
 /usr/bin/python3 - "$HOME/Library/Application Support/Anki2/账户 1/collection.anki2" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); c.execute("pragma wal_checkpoint(TRUNCATE)"); c.close()
 PY
 
-# 3) 类型重复（同步上限够但想瘦身）
-/usr/bin/python3 "$TOOL" --dedupe-styles --dry-run    # 先看会并哪几组
+# 3) 类型重复（同步上限够但想瘦身；不加 --yes 一律只预览）
+/usr/bin/python3 "$TOOL" --dedupe-styles              # 默认预览会并哪几组（--dry-run 等价）
 /usr/bin/python3 "$TOOL" --dedupe-styles --yes
 
 # 4) 附件
@@ -70,7 +71,7 @@ PY
 
 ## 四、工具的保护与限制
 
-1. 改库前必须退出 Anki（先 `osascript quit`，卡住再 TERM/KILL）；退不掉就中止。
+1. **只有显式 `--yes` 才进入写库流程**：不加 `--yes`（或加 `--dry-run`）时 `--compress` / `--dedupe-*` 一律只在临时快照上预览/估算，绝不关 Anki、不 fold_wal、不改库。真实写入（`--yes`）前必须退出 Anki（先 `osascript quit`，卡住再 TERM/KILL）；退不掉就中止。
 2. 改前把 `collection.anki2` + `-wal` 复制到 `90-备份/collection快照/anki-backup-<时间戳>/`，大小不符直接中止。
 3. 改前改后各做一次 `pragma integrity_check`，失败就报错并给出备份路径。
 4. 改完抬 `col.scm`，让 Anki 判定本地较新、走全量上传；不做这步就会被旧副本覆盖（2026-12-13 实测发生过一次）。

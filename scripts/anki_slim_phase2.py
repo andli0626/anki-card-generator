@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -598,13 +599,13 @@ def run_apply(conn, plans, items_by_mid, now):
 
 # ---------------------------------------------------------------- 入口
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description="notes 表瘦身二期（结构搬模板+拆字段）")
     ap.add_argument("--collection", default=DB_PATH)
     ap.add_argument("--yes", action="store_true", help="真实执行（默认演练）")
     ap.add_argument("--no-reopen", action="store_true")
     ap.add_argument("--report-json", help="导出样例与统计（JSON）")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     db = args.collection
     real_db = os.path.abspath(db) == os.path.abspath(DB_PATH)
 
@@ -617,6 +618,7 @@ def main():
             fail(msg); sys.exit(1)
         ok("Anki 已退出（%s）" % msg)
 
+    workdir = None
     if not args.yes:
         workdir = tempfile.mkdtemp(prefix="ankip2_")
         db = make_snapshot(db if not real_db else DB_PATH, workdir)
@@ -664,7 +666,7 @@ def main():
         if not args.yes:
             print("演练结束（未改动任何数据）。确认无误后加 --yes 执行。")
             conn.close()
-            return
+            return 0
 
         if real_db:
             dest, bsize = backup_collection(db, pick_backup_root())
@@ -699,7 +701,9 @@ def main():
             conn.close()
         except Exception:
             pass
+        if workdir:
+            shutil.rmtree(workdir, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

@@ -366,3 +366,10 @@
 - 根因：事故应急修复脚本按「只跑这一次」写成硬编码脚本，事后没有补安全护栏就与 slim 系列一起留在 `scripts/`。
 - 规则：① 所有直接操作 Anki SQLite 的维护脚本必须支持 `main(argv=None)` 与 argparse，**默认 dry-run**（只在临时目录复制主库+WAL 快照上完整跑改写与 `integrity_check`），只有显式 `--yes` 才写真目标库；② dry-run 绝不调用 `close_anki` / `fold_wal`；读备份库用 `mode=ro` URI；③ `--yes` 写目标库前强制 `backup_collection` 全量备份；④ 只有目标路径等于默认真实库 `DB_PATH` 时才在 `--yes` 下关 Anki，修副本时绝不影响用户正在运行的 Anki。路径保持在 `scripts/anki_*.py` 不动以兼容既有引用。
 - 已固化为检查：`tests/test_repair_v1_safety.py` 3 项（目标等于真实 DB_PATH 时 dry-run 仍零字节改动且 close/fold_wal 一调就炸、--yes 对副本也强制写前备份并验证重放后模板/CSS 字节与 scm、缺备份/目标返回退出码 1）；`tests/test_module_boundaries.py` 保证 maintenance 组不被主流水线 import。
+
+## 2026-12-30 · anki_optimize 的 --dry-run 反而先要 --yes 才进得去，去确认即提示非交互失败
+
+- 现象：`anki_optimize.py --compress --dry-run` 不带 `--yes` 时，在 `--dry-run` 生效前就撞上 `if not args.yes:`：非 TTY 环境报「非交互环境，需加 --yes 才会执行」并返回 0，TTY 里弹交互确认，永远走不到 `compress(..., dry_run=True)`；压缩 dry-run 也只打印参数不估算可删规模。`anki_slim_notes` / `anki_slim_phase2` dry-run 虽不改库但临时快照目录用完不清理。
+- 根因：把「确认闸门」放在了「dry-run 分支」前面，把预览功能绑死在写入确认参数上；快照目录缺 `finally` 回收。
+- 规则：① 维护脚本的 CLI 写操作（`--compress` / `--dedupe-styles` / `--dedupe-media`）**未传 `--yes` 一律等价 dry-run/预览**，直接走演练分支并返回 0，绝不进确认交互、绝不 `close_anki()`；② `--dry-run` 单独或配合 `--yes` 使用都必须强制 dry-run；③ dry-run 临时快照目录在 `finally` 中 `rmtree` 清理；④ 交互菜单 `menu_loop` 只由无参 TTY 进入，保留人工逐项确认。
+- 已固化为检查：`tests/test_maintenance_dry_run.py` 6 项（`--compress` 无 `--yes` 与 `--yes --dry-run` 均不改库不关 Anki 且输出快照估算、副本 `--compress --yes` 走写入分支、`--dedupe-*` 无 `--yes` 只预览、slim 两期 dry-run 走临时快照且不关 Anki 且退出后快照目录已清理）；`tests/test_module_boundaries.py` 保证维护脚本不被核心流水线 import。

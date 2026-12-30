@@ -8,12 +8,16 @@ Anki 笔记体检 + 一键压缩（双击运行：一键体检压缩.command）
   2) 压缩必须先正常退出 Anki，改完自动备份、校验、抬 scm 强制全量上传，避免被 AnkiWeb 旧副本覆盖。
   3) 只做减法（折叠 WAL / 删旧复习记录 / 合并重复笔记类型 / VACUUM），不碰笔记正文。
 
+安全默认（2026-12-30 起）：命令行写操作（--compress / --dedupe-styles / --dedupe-media）
+不带 --yes 时一律只做 dry-run/预览，不关闭 Anki、不改库；显式 --yes 才执行真实写入。
+
 用法（命令行也能用）：
   anki_optimize.py                       # 交互菜单
   anki_optimize.py --report              # 只体检
-  anki_optimize.py --compress --yes      # 一键压缩（默认删 365 天前复习记录）
-  anki_optimize.py --compress --merge-models --purge-before 2025-01-01
-  anki_optimize.py --compress --collection /tmp/test.anki2 --no-reopen   # 拿副本演练
+  anki_optimize.py --compress            # 默认 dry-run：只输出压缩计划，不改动
+  anki_optimize.py --compress --yes      # 一键压缩（显式确认写入，先备份再改库）
+  anki_optimize.py --compress --merge-models --purge-before 2025-01-01 --yes
+  anki_optimize.py --compress --collection /tmp/test.anki2 --yes         # 对指定副本执行
 """
 
 import argparse
@@ -884,7 +888,25 @@ def compress(db, purge_before_ms=None, merge_models=False, dry_run=False,
     kv("合并重复笔记类型", "是" if merge_models else "否", 26)
     kv("备份位置", backup_root or pick_backup_root(), 26)
     if dry_run:
-        warn("演练模式（--dry-run）：不改动任何数据")
+        # 在临时快照上估算可清理规模（不碰原库、不 fold_wal）
+        try:
+            conn, workdir = snapshot_conn(db)
+            try:
+                if purge_before_ms is not None:
+                    result["purgeable_revlog"] = conn.execute(
+                        "select count(*) from revlog where id < ?", (purge_before_ms,)).fetchone()[0]
+                    kv("预计删除复习记录", "%s 条" % format(result["purgeable_revlog"], ","), 26)
+                if merge_models:
+                    result["duplicate_model_name_groups"] = conn.execute(
+                        "select count(*) from (select name from notetypes "
+                        "group by name having count(*) > 1)").fetchone()[0]
+                    kv("同名笔记类型组", "%d 组" % result["duplicate_model_name_groups"], 26)
+            finally:
+                conn.close()
+                shutil.rmtree(workdir, ignore_errors=True)
+        except Exception as exc:
+            warn("快照规模估算跳过（不影响 dry-run）：%s" % exc)
+        warn("演练模式（dry-run）：不改动任何数据")
         return result
 
     free = shutil.disk_usage(os.path.dirname(db) if os.path.dirname(db) else ".").free
@@ -1221,7 +1243,7 @@ def menu_loop(db_path):
 
 # ---------------------------------------------------------------- 入口
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Anki 笔记体检 + 一键压缩",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1236,19 +1258,19 @@ def main():
     ap.add_argument("--collection", default=DB_PATH, help="指定 collection.anki2（演练用）")
     ap.add_argument("--backup-root", default=None, help="备份根目录")
     ap.add_argument("--no-reopen", action="store_true", help="结束后不自动打开 Anki")
-    ap.add_argument("--dry-run", action="store_true", help="只打印计划")
+    ap.add_argument("--dry-run", action="store_true", help="只打印计划（不需要 --yes，绝不写库）")
     ap.add_argument("--md", metavar="PATH", help="把体检结果另存为 Markdown")
     ap.add_argument("--check", action="store_true",
                     help="体检并给出退出码：0 正常 / 10 接近上限 / 20 超过上限")
     ap.add_argument("--json", action="store_true", help="以 JSON 输出体检摘要")
     ap.add_argument("--dedupe-styles", action="store_true",
-                    help="按样式合并笔记类型（忽略缩放百分比差异）")
+                    help="按样式合并笔记类型（忽略缩放百分比差异；默认预览，--yes 才写入）")
     ap.add_argument("--media-report", action="store_true", help="只做附件体检")
-    ap.add_argument("--dedupe-media", action="store_true", help="合并重复附件的引用")
+    ap.add_argument("--dedupe-media", action="store_true", help="合并重复附件的引用（默认预览，--yes 才写入）")
     ap.add_argument("--csv", metavar="PATH", help="附件体检明细导出为 CSV")
-    ap.add_argument("--yes", action="store_true", help="跳过确认")
+    ap.add_argument("--yes", action="store_true", help="显式确认执行真实写库（不加则一律 dry-run/预览）")
     ap.add_argument("--no-color", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.no_color:
         C.on = False
@@ -1321,15 +1343,9 @@ def main():
             if not info["dup_groups"]:
                 ok("没有精确重复的附件")
                 return 0
-        if args.dry_run:
-            warn("演练模式：只预览，不改动")
-            return 0
         if not args.yes:
-            if not sys.stdin.isatty():
-                fail("非交互环境，需加 --yes 才会执行")
-                return 0
-            if not confirm("确认执行？会先备份"):
-                return 0
+            warn("默认演练模式：只预览不改动（也不关闭 Anki）；确认无误后加 --yes 真实执行。")
+            return 0
 
         was_running = bool(anki_pids()) if is_real else False
         if was_running:
@@ -1393,12 +1409,12 @@ def main():
 
     st = build_report(db)
     print_report(st, db)
-    if not args.yes:
-        if not sys.stdin.isatty():
-            fail("非交互环境，需加 --yes 才会执行")
-            return 0
-        if not confirm("确认开始压缩？"):
-            return 0
+    if not args.yes or args.dry_run:
+        compress(db, purge_before_ms=purge_before,
+                 merge_models=args.merge_models, dry_run=True,
+                 backup_root=args.backup_root)
+        warn("当前为 dry-run 演练（未关 Anki、未改任何数据）；确认后加 --yes 真实执行。")
+        return 0
 
     is_real = os.path.abspath(db) == os.path.abspath(DB_PATH)
     was_running = bool(anki_pids()) if is_real else False
