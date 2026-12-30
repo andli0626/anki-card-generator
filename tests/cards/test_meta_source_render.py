@@ -82,12 +82,10 @@ class TestPaperCssCompat(unittest.TestCase):
         self.assertIn(card_format.CODE_CSS_BANNER, loaded)
 
 
-# C 方案补丁只在临时副本应用；回归并入已有受版本控制的测试。
+# 当前 paper 样式直接验收（不拿 2026-12-25 历史 patch 往现代样式上打，也不调用外部 patch 命令）。
 import hashlib
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import tempfile
 from unittest.mock import patch
 
@@ -98,50 +96,48 @@ ROOT = Path(__file__).resolve().parents[2]
 PATCH = ROOT / "references/paper-reading-c.patch"
 
 
-class PaperReadingPatchTest(unittest.TestCase):
+def _last_rule_declarations(css, selector, prop):
+    """取去除注释后、指定选择器规则块里最后一次出现的某属性值（不含 @media 内块也不漏掉）。"""
+    clean = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    pattern = re.compile(re.escape(selector) + r"\s*\{([^}]*)\}")
+    values = []
+    for m in pattern.finditer(clean):
+        for decl in m.group(1).split(";"):
+            if ":" not in decl:
+                continue
+            k, v = decl.split(":", 1)
+            if k.strip() == prop:
+                values.append(v.strip())
+    return values
+
+
+class PaperReadingStyleTest(unittest.TestCase):
+    """验收当前 styles/paper/style.css 的真实叠加结果，而非历史补丁切片。"""
+
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory(prefix="paper-reading-test-")
-        cls.root = Path(cls.temp.name)
-        cls.original = (ROOT / "styles/paper/style.css").read_bytes()
-        cls.baseline = cls.original.decode().partition("\n/* paper-reading-c:")[0]
-        shutil.copytree(ROOT / "styles", cls.root / "styles")
-        (cls.root / "scripts").mkdir()
-        shutil.copy2(ROOT / "scripts/anki_restyle.py", cls.root / "scripts/anki_restyle.py")
-        if "paper-reading-c:" not in cls.original.decode():
-            subprocess.run(["patch", "--batch", "-p1", "-s", "-i", str(PATCH)],
-                           cwd=cls.root, check=True, capture_output=True)
-        cls.css = (cls.root / "styles/paper/style.css").read_text()
+        cls.css = (ROOT / "styles/paper/style.css").read_text(encoding="utf-8")
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
-
-    def test_original_protected_files_are_unchanged(self):
-        self.assertEqual((ROOT / "styles/paper/style.css").read_bytes(), self.original)
-        for name in ("qfmt.html", "afmt.html"):
-            self.assertEqual((ROOT / "styles/paper" / name).read_bytes(),
-                             (self.root / "styles/paper" / name).read_bytes())
-
-    def test_patch_is_additive_and_stays_self_contained(self):
-        self.assertTrue(self.css.startswith(self.baseline))
+    def test_current_paper_css_self_contained_and_fingerprint(self):
         self.assertTrue(card_format.is_self_contained(self.css))
         self.assertEqual(card_format.with_align_css(self.css), self.css)
-        self.assertEqual(self.css.count("paper-reading-c:"), 1)
+        import anki_restyle
+        self.assertEqual(hashlib.sha1(self.css.encode("utf-8")).hexdigest()[:8],
+                         anki_restyle.PAPER_SHA)
 
-    def test_patch_updates_canonical_fingerprint(self):
-        script = (self.root / "scripts/anki_restyle.py").read_text()
-        expected = re.search(r'PAPER_SHA = "([0-9a-f]{8})"', script).group(1)
-        self.assertEqual(hashlib.sha1(self.css.encode()).hexdigest()[:8], expected)
+    def test_final_serif_questions_and_readable_answer_size(self):
+        # 最终层（AnkiHub 微调层）覆盖掉中间 v2 的无衬线/19px：断言最后一条 font-family 生效值
+        q_fonts = _last_rule_declarations(self.css, ".q, .front, .question, .stem", "font-family")
+        self.assertTrue(q_fonts, "缺题干字体规则")
+        self.assertIn("Songti SC", q_fonts[-1])
+        a_sizes = _last_rule_declarations(self.css, ".a, .back, .answer", "font-size")
+        self.assertTrue(a_sizes, "缺答案字号规则")
+        px = float(a_sizes[-1].replace("px", "").strip())
+        self.assertGreaterEqual(px, 16.0, "最终答案字号不应被压到 16px 以下")
 
-    def test_serif_questions_and_readable_mobile_sizes(self):
-        addition = self.css[len(self.baseline):]
-        self.assertIn('font-family: "Songti SC", "STSong", "Noto Serif CJK SC"', addition)
-        self.assertIn("font-weight: 500", addition)
-        self.assertIn(".q, .front, .question, .stem { font-size: 18px; }", addition)
-        self.assertIn(".a, .back, .answer { font-size: 16px; }", addition)
-        self.assertNotIn("@import", addition)
-        self.assertNotIn("@font-face", addition)
+    def test_external_font_imports_absent(self):
+        self.assertNotIn("@import", self.css)
+        self.assertNotIn("@font-face", self.css)
 
     def test_code_geometry_sources_and_night_mode_are_preserved(self):
         self.assertIn("display: block; width: max-content; min-width: 100%", self.css)
@@ -153,6 +149,13 @@ class PaperReadingPatchTest(unittest.TestCase):
         self.assertIn(".meta .cat, .meta .date", self.css)
         self.assertIn("word-break: normal; overflow-wrap: anywhere", self.css)
         self.assertNotIn("line-clamp", self.css)
+
+    def test_historical_patch_kept_only_for_legacy_baseline(self):
+        patch_text = PATCH.read_text(encoding="utf-8")
+        self.assertIn("paper-reading-c:", patch_text)
+        self.assertIn("styles/paper/style.css", patch_text)
+        self.assertTrue(patch_text.startswith("--- ") or "\n--- " in patch_text[:400],
+                       "历史补丁应为标准 unified diff 文本，仅供旧基线人工追溯")
 
 
 class MatrixPatchArgumentsTest(unittest.TestCase):

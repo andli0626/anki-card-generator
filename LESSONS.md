@@ -338,3 +338,10 @@
 - 根因：`update_skill.py` 每个实例独立 `mkdtemp` + 写 `dest`，无跨进程互斥；退出时只清理自己的 `work` 目录，进程崩溃留下的 staging 永远没人收。
 - 规则：① 所有写操作（更新、`--rollback`，不含 `--dry-run`）必须先拿 `<dest.parent>/.anki-card-generator-update.lock`（`O_CREAT|O_EXCL` + 唯一 token，`finally` 校验 token 才删锁）；② **活进程持有的锁永不过期强抢**，只有锁内 PID 确认已退出、或无有效 PID 且 mtime 超过 1 小时才回收，软链锁一律拒绝；③ 孤儿 staging 只在持锁后清理，按目录树内最新 mtime 超 24 小时判定，软链、`dest` 本身与近期有写入的目录一律不动。
 - 已固化为检查：`tests/test_update_skill.py` 的 `UpdateLockAndStagingTests` 6 项（活 PID 锁拦截更新与回滚且不删对方锁、死 PID 锁回收与成败路径释放锁、空锁宽限期与软链拒绝、互斥与 token 防误删、孤儿目录只清超期真实目录且按内部最新 mtime 判断）。
+
+## 2026-12-30 · 样式测试把历史补丁往现代样式切片断言，测到已被覆盖的死规则且依赖外部 patch 命令
+
+- 现象：`test_meta_source_render.py` 的 `PaperReadingPatchTest` 用 `\n/* paper-reading-c:` 切当前 `styles/paper/style.css` 当 `baseline`：有标记就跳过打补丁（`startswith` 断言恒真），没标记就拿 2026-12-25 的旧 patch 硬打现代 CSS 并调外部 `patch` 二进制；且断言的「答案 16px」命中的是已被后续 v2（17px）与 AnkiHub 微调层（18px）覆盖的早期媒体查询块。
+- 根因：历史补丁验收测试没随样式多次叠加升级而改测「当前最终生效值」，而是继续围绕补丁文本切片做同义反复断言。
+- 规则：① 历史补丁（如 `references/paper-reading-c.patch`）只作旧基线存档与参数透传校验，测试绝不把旧 patch 应用到现代 `styles/` 上；② 样式效果断言针对当前 CSS 的最后一条同名选择器同名属性声明（或直接断言关键规则），不拿切片子串冒充生效样式；③ 单元测试不调用外部 `patch` 命令、不复制改动 `styles/` 保护目录。
+- 已固化为检查：`tests/cards/test_meta_source_render.py` 的 `PaperReadingStyleTest`（当前 CSS 自包含与 PAPER_SHA 指纹、最后一条题干字体声明含 Songti SC、最后一条答案字号 ≥16px、无外部字体导入、代码横滑/夜间模式/来源规则保留、历史 patch 仅静态校验 unified diff 头）。
