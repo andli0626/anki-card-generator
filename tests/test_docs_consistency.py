@@ -76,6 +76,12 @@ class DocsConsistencyTest(unittest.TestCase):
         for rel in set(re.findall(r"scripts/([A-Za-z0-9_]+\.py)", skill)):
             self.assertTrue((ROOT / "scripts" / rel).is_file(), "SKILL.md 提到不存在的脚本: " + rel)
 
+    def test_code_reading_split_evaluation_has_clear_conclusion(self):
+        doc = (ROOT / "docs/伴随技能拆分评估-anki-code-reading.md").read_text(encoding="utf-8")
+        self.assertIn("结论：暂不拆分", doc)
+        self.assertIn("module_groups.py", doc)
+        self.assertIn("build_codewalk", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -373,3 +373,10 @@
 - 根因：把「确认闸门」放在了「dry-run 分支」前面，把预览功能绑死在写入确认参数上；快照目录缺 `finally` 回收。
 - 规则：① 维护脚本的 CLI 写操作（`--compress` / `--dedupe-styles` / `--dedupe-media`）**未传 `--yes` 一律等价 dry-run/预览**，直接走演练分支并返回 0，绝不进确认交互、绝不 `close_anki()`；② `--dry-run` 单独或配合 `--yes` 使用都必须强制 dry-run；③ dry-run 临时快照目录在 `finally` 中 `rmtree` 清理；④ 交互菜单 `menu_loop` 只由无参 TTY 进入，保留人工逐项确认。
 - 已固化为检查：`tests/test_maintenance_dry_run.py` 6 项（`--compress` 无 `--yes` 与 `--yes --dry-run` 均不改库不关 Anki 且输出快照估算、副本 `--compress --yes` 走写入分支、`--dedupe-*` 无 `--yes` 只预览、slim 两期 dry-run 走临时快照且不关 Anki 且退出后快照目录已清理）；`tests/test_module_boundaries.py` 保证维护脚本不被核心流水线 import。
+
+## 2026-12-30 · 模块解耦不等于拆独立技能：code-reading 与红线区双向耦合，先包内收敛再谈拆包
+
+- 现象：评审 P2 提出评估拆分伴随技能 `anki-code-reading`；单看「17 个代码模块、13.6K 行」似乎体量够大，但实测它既被 `check_cards`/`delivery` 直接 import 做门禁，又反向 import `build_apkg`/`card_format`/`card_quality`/`id_policy`。
+- 根因：把「文件数量多」当成「低耦合可独立」；忽略拆包后 GUID/字段/模型 ID 三条红线与出包/卡检门禁要跨包同步版本，重蹈 local-image-gen 双写漂移。
+- 规则：① 模块解耦优先在单包内用分组清单 + AST 依赖门禁收敛，不为架构洁癖盲拆 skill；② 未来若要拆 `anki-code-reading`，必须先满足 `docs/伴随技能拆分评估-anki-code-reading.md` 的三个前置条件（去掉内部 API 直调改 CLI/契约、证明独立使用价值、契约测试跨包 CI 可跑），且优先做薄 prompt 包装调用主技能 CLI，绝不复制核心渲染/出包代码。
+- 已固化为检查：`tests/test_docs_consistency.py` 增加拆分评估结论锚点测试（防文档缺失结论或索引遗漏），`tests/test_module_boundaries.py` 持续限制 `core → code-reading` 白名单不扩张。
