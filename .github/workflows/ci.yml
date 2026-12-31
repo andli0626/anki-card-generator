@@ -45,7 +45,10 @@ jobs:
         run: python -m py_compile scripts/*.py
 
       - name: 全量单元测试
-        run: python -m unittest discover -s tests -p 'test_*.py'
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p 'test_*.py' > unittest.log 2>&1 || { cat unittest.log; python3 -c 'import re; s=open("unittest.log").read(); items=re.findall(r"((?:FAIL|ERROR): [^\n]+)\nTraceback(.*?)(?=\n(?:FAIL|ERROR):|\n-{5,}|\Z)", s, re.S); [print("::error title=Unittest failure::" + f.replace("%","%25") + " | " + t.replace("%","%25").replace("\n"," ")[-380:]) for f,t in items[:20]]'; exit 1; }
+          cat unittest.log
 
       - name: 端到端冒烟（必须 SMOKE OK）
         shell: bash
