@@ -1894,6 +1894,22 @@ def _local_log(msg):
     print("[local-ai %s] %s" % (time.strftime("%H:%M:%S"), msg), file=sys.stderr, flush=True)
 
 
+def _no_local_ai(args):
+    """用户明确要求「不用本地 AI 生成图片」：本次全程禁用本机离线模型（image_origin=ai_local）。"""
+    return bool(getattr(args, "no_local_ai", False))
+
+
+def _local_ai_forbidden(what):
+    """--no-local-ai 下撞到任何本机模型路径都硬失败，绝不静默降级或改走 ai_local。"""
+    print(json.dumps({
+        "ok": False, "error": "local_ai_forbidden",
+        "message": "用户已明确不用本地 AI 生成图片（--no-local-ai），拒绝执行：%s" % what,
+        "hint": "专题图用 --provider poster（排字合成）/ drawio / pillow；单卡用 render --provider pillow|drawio|auto；"
+                "确需 AI 图请先取得用户同意，再显式加 --ai-backend online（公网，消耗积分）",
+    }, ensure_ascii=False), file=sys.stderr)
+    sys.exit(1)
+
+
 def cmd_topic(args):
     return _cmd_topic(args, poster_disabled=False)
 
@@ -1912,6 +1928,9 @@ def _cmd_topic(args, poster_disabled=False):
     ai_backend = str(getattr(args, "ai_backend", None) or "auto").strip().lower()
     if ai_backend not in ("auto", "local", "online"):
         ai_backend = "auto"
+    no_local_ai = _no_local_ai(args)
+    if no_local_ai and provider == "ai" and ai_backend != "online":
+        _local_ai_forbidden("topic --provider ai（--ai-backend %s）" % ai_backend)
     style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
     local_info = None
     # 排字合成（poster）：本机 Chrome/Chromium 可用即可（秒出、文字 100% 正确、0 积分）；
@@ -1930,7 +1949,7 @@ def _cmd_topic(args, poster_disabled=False):
             provider = "ai"
         elif poster_ok:
             provider = "poster"
-        elif ai_allowed:
+        elif ai_allowed and not no_local_ai:
             local_info = local_ai.probe()
             if (local_info or {}).get("available"):
                 provider = "ai"
@@ -2122,6 +2141,9 @@ def _cmd_topic(args, poster_disabled=False):
         if bg_mode == "ai" and policy["ai_policy"] == "off":
             poster_warnings.append("ai_policy=off：--bg ai 已回退为纯 CSS 矢量背景")
             bg_mode = "css"
+        if bg_mode == "ai" and no_local_ai:
+            poster_warnings.append("--no-local-ai：--bg ai 已回退为纯 CSS 矢量背景")
+            bg_mode = "css"
         try:
             spoiler_terms = dr.spoiler_fragments([e["record"] for e in all_entries])
             overview = build_topic_overview(profile, outline=outline, spoiler_terms=spoiler_terms)
@@ -2150,7 +2172,7 @@ def _cmd_topic(args, poster_disabled=False):
                 except OSError:
                     pass
             fb_args = argparse.Namespace(**dict(vars(args)))
-            if ai_allowed:
+            if ai_allowed and not no_local_ai:
                 try:
                     fb_local = local_ai.probe()
                 except Exception:
@@ -2518,6 +2540,8 @@ def cmd_spec(args):
 
 def cmd_render(args):
     provider = getattr(args, "provider", "pillow") or "pillow"
+    if provider == "ai-local" and _no_local_ai(args):
+        _local_ai_forbidden("render --provider ai-local")
     style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
     if provider == "ai-local":
         probe_info = local_ai.probe()
@@ -2684,6 +2708,9 @@ def infer_attach_target(args):
 
 
 def cmd_attach(args):
+    no_local_ai = _no_local_ai(args)
+    if no_local_ai and str(getattr(args, "origin", "self") or "self") == "ai_local":
+        _local_ai_forbidden("attach --origin ai_local")
     infer_attach_target(args)
     ctx = build_context(args)
     spec_path = args.spec or str(resolve_out_dir(args, ctx) / "spec.json")
@@ -2764,6 +2791,8 @@ def cmd_attach(args):
                 caption = "自绘：" + caption
             if origin == "ai_local" and not caption.startswith("AI图"):
                 caption = "AI图：" + caption
+        if no_local_ai and origin == "ai_local":
+            _local_ai_forbidden("attach 写回 image_origin=ai_local（scope=%s）" % scope)
         rec["image"] = make_image_ref(out, ctx)
         rec["image_caption"] = caption
         rec["image_origin"] = origin
@@ -2884,8 +2913,15 @@ def main(argv=None):
         p.add_argument("--kid", dest="kids", nargs="+", default=None, metavar="KID",
                        help="只处理指定 kid 的卡片（可多个）")
 
+    def add_no_local_ai(p):
+        p.add_argument("--no-local-ai", dest="no_local_ai", action="store_true",
+                       help="用户明确要求「不用本地 AI 生成图片」时加：本机离线模型（image_origin=ai_local）本次全程禁用——"
+                            "topic 只走 poster→draw.io→Pillow 且 --bg ai 回退纯 CSS；render 拒绝 --provider ai-local；"
+                            "attach 拒绝写回 ai_local；与 --provider ai --ai-backend local/auto 冲突时直接报错，不静默改走公网")
+
     tp = sub.add_parser("topic", help="生成专题总结图（整套笔记的总览图；默认 auto：本机 Chrome 可用就排字合成 poster（文字 100%% 正确、秒出、0 积分）；无 Chrome 才本机模型 ai_local；都不可用降级 draw.io/Pillow；显式 --provider poster 强制排字合成，--provider ai 走纯模型 AI 路线，--ai-backend online 走公网 AI）")
     add_target(tp)
+    add_no_local_ai(tp)
     tp.add_argument("--topic", default=None, help="专题名（默认取 cards 的 deck 或 plan/part 的 topic）")
     tp.add_argument("--provider", choices=["auto", "poster", "drawio", "pillow", "ai"], default=None,
                     help="绘图后端：不传取 config.json illustration.topic_provider（默认 auto）；"
@@ -2928,6 +2964,7 @@ def main(argv=None):
 
     rp = sub.add_parser("render", help="单卡主题图并写回：本地非 AI（Pillow/draw.io）或本机离线模型（--provider ai-local）")
     add_target(rp)
+    add_no_local_ai(rp)
     rp.add_argument("--provider", choices=["pillow", "drawio", "auto", "ai-local"], default="pillow",
                     help="单卡绘图后端：pillow(默认，最快) / drawio(纸感卡片图，保留 .drawio 源文件) / "
                          "auto(drawio 优先，失败降级 pillow) / ai-local(本机离线模型 Qwen-Image-2.1 Turbo，"
@@ -2960,6 +2997,7 @@ def main(argv=None):
 
     at = sub.add_parser("attach", help="把已生成的专题总结图（scope=topic，AI 或自绘）写回 cards.json / atoms；单卡 AI 图会被拒绝")
     add_target(at, required=False)
+    add_no_local_ai(at)
     at.add_argument("--spec", default=None,
                     help="spec.json 路径；未传 --cards/--atoms 时必填，用于推断写回目标")
     at.add_argument("--origin", choices=["ai", "self", "ai_local"], default="self",

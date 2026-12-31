@@ -1,7 +1,7 @@
 # anki-card-generator
 
 <!-- STYLE-SYNC:START -->
-> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.33.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.2.0）＋39 项微调覆盖层 · 29,871 字符 / 31,382 字节 / 669 行 · md5 `ca2df975…`、sha1[:8] `378f8ccc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-30 14:13:40
+> 样式同步：v1.33.1 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `806fb699`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
 <!-- STYLE-SYNC:END -->
 
 > 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
@@ -211,7 +211,8 @@ python3 scripts/code_diagram.py --spec figs/seq.json --out $OUT/figs/时序.png 
 ```bash
 # 有可运行界面：spec 逐页设角色/前置状态，走页面自己的 go() 后截图，压 JPEG 并出对照缩略图
 python3 scripts/page_shots.py --html <入口.html> --spec $OUT/plan/pages.json \
-  --out $OUT/figs/pages --attach $OUT/gen/cards.json --cards K-0061
+  --out $OUT/figs/pages --attach $OUT/gen/cards.json
+# 挂哪些卡由 spec 的 shots[].cards（1-based 卡号数组）决定；page_shots.py 没有 --cards 命令行参数
 ```
 
 ## 各轨道详解
@@ -382,7 +383,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 - **`references/`**：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**前端页面静态解剖（page-analysis.md）**、**代码截图规范（code-shots.md）**、**代码解读提示词库（code-prompts.md）**、**代码解读质量清单（code-reading-checklist.md）**、**语法卡规范（code-syntax-cards.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**。
 - **`tests/`**：`tests/weread/`（合成书页回归：gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）；`tests/code_diagram/specs/`（六类代码图合成 spec，可直接改写复用）；`tests/code-figure/specs/`（`code_figure.py` 四方言样例：drawio 设计图 / drawio IR / archify 泳道 / graphviz flow，测试 `tests/code-figure/test_code_figure.py`）。
 
-## 近期版本（v1.26.0 → v1.32.0）
+## 近期版本（v1.26.0 → v1.33.1）
 
 | 版本 | 主题 | 要点 |
 | --- | --- | --- |
@@ -394,7 +395,13 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 | [v1.30.1](docs/技能升级说明-2026-12-29-v1.30.1-回归问题修复.md) | 真实工程回归问题修复 | `delivery.review()` 按 kid/整数下标/页面名映射 problem 并 fail-closed 阻断；`code_audit` code 维张数范围随总量缩放、`extract_refs` 兼容 `path`+`line_start/line_end`；修复 `.json` 被截成 `.js` 的 `code_source_missing` 误报；新增 `html_unescaped_lt` 告警 |
 | [v1.31.0](docs/技能升级说明-2026-12-29-v1.31.0-默认题型配比90-10.md) | 默认题型配比调整为 90/10 | 默认配比由 问答 80% / 填空 12% / 判断 4% / 选择 4% 调整为 **问答 90% / 填空 6% / 判断 2% / 选择 2%**（`plan_cards.DEFAULT_TYPE_MIX` 统一引用） |
 | [v1.32.0](docs/技能升级说明-2026-12-29-v1.32.0-专题排字动态风格.md) | 专题排字合成按主题动态选风格 | 风格包新增 `poster` 渲染契约（皮肤/版式/装饰/底图 prompt）；新增 `gov`/`tech`/`humanities`/`safety`/`minimal` 5 个异质领域风格包；`topic_poster.py` 升级为 11 装饰 × 8 版式渲染器并按结构信号选版式；`card_illustration.py` 的 `topic` 命令 poster 与 ai 共用 `resolve_style`（不再固定 cankao/ga-chengdu），词表加权修正 |
+| [v1.33.0](docs/技能升级说明-2026-12-30-v1.33.0-同步AnkiHub默认样式.md) | 同步 AnkiHub 默认样式 | 默认 `paper` 样式同步 AnkiHub 资产 `paper-sheet-v2`（全端阅读优化 v2）与已保存微调覆盖层（39 项），`styles/paper/style.css` 与 `PAPER_SHA` 由样式同步命令统一更新 |
+| [v1.33.1](docs/技能升级说明-2026-12-30-v1.33.1-同步AnkiHub默认样式.md) | AnkiHub 微调更新（40 项） | `paper-sheet-v2` v2.2.0 基础样式 + 微调覆盖层更新至 40 项；同步状态块与 `scripts/style_sync_state.json` 记录最新 md5/PAPER_SHA |
 
 ## 依赖
 
-Python 3.8+；`genanki` 由 `ensure_genanki.py` 自动装到缓存目录；PDF 需 `pypdf`；macOS 的 doc/docx 走 `textutil`。
+**权威清单是根目录 `requirements.txt`**（与 `.github/workflows/ci.yml` 安装范围一致）：换机/新环境 `pip install -r requirements.txt` 后全量回归与冒烟应全绿。Python 3.8+；`genanki` 也可由 `ensure_genanki.py` 自动装到缓存目录；playwright 需另跑 `python -m playwright install chromium`。
+
+外部二进制：`graphviz dot`（工程图）、`cwebp`（图转 WebP）、Google Chrome（专题 poster 与页面截图）、macOS `textutil`（doc/docx 解析）；可选 `draw.io`、`node`、`swiftc`（weread OCR 编译）。macOS 截图/OCR 需 `pyobjc`（可选包）。
+
+一键体检：`python3 scripts/dep_doctor.py`（只读探测，报告缺项与安装命令；`--json` 机读）。

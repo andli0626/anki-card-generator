@@ -94,6 +94,30 @@ python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
 - 配额与写回：公网 AI 每专题只允许 1 张专题总结图；载体卡已有 `poster`/`ai`/`ai_local` 专题图且未 `--force`，`topic` 返回 `status=keep`；若是 `self` 旧自绘图且排字合成或本机模型可用，默认自动升级（`upgrade_from=self`、`replaces_image` 记录旧图）；`config.json` 设 `ai_policy=off` 或 `ai_max_per_topic=0` 时：显式 `--provider ai` 或 `--ai-backend online` 直接报错退出，`--bg ai` 自动回退 CSS 背景，默认 `auto` 仍可走排字合成（排字合成本身不算 AI 图，`poster` 在 `ai_policy=off` 下仍允许）。`manifest.json` 写回各路线各自的 `provider`/`style`/`theme`/`background`/`render_s`/`seed`/`elapsed_s`/`generator`/`prompt` 等字段；`topic-spec.json` 记录对应路线依据。本机纯模型超时：stderr JSON `local_ai_timeout` + 退出码 2，卡片不改；其他失败退出 1。
 - `attach` 对 `scope=topic` 按 item 的 `origin`（`ai` / `ai_local` / `poster` / `self`）写回；`self` 自绘专题图缺「自绘」会自动补「（自绘）」，`poster`/`ai`/`ai_local` 不许带「自绘」；单卡（非 `scope=topic`）`origin=ai`（公网）会被拒绝，`origin=ai_local` 允许且图注自动补「AI图：」前缀。历史交付账本 `poster`/`self`/`ai`/`ai_local` 专题图沿用。
 
+### 用户明确「不用本地 AI 生成图片」时（`--no-local-ai`：全程硬禁用 `ai_local`）
+
+用户明确要求不用本地 AI 出图时，**不要靠"记得别用"，而是全程加 `--no-local-ai`**——它在生成侧与卡检侧同时封死本机离线模型（`image_origin=ai_local`）：撞到任何本机模型路径直接报错（stderr JSON `local_ai_forbidden`，退出 1），绝不静默降级、也不改走公网。
+
+```bash
+# 专题总结图：只走 poster → draw.io → Pillow（无 Chrome 也不探本机模型）；--bg ai 自动回退纯 CSS 背景
+python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json --no-local-ai [--force]
+
+# 单卡图：--provider ai-local 直接报错，改用 pillow / drawio / auto（均为非 AI）
+python3 scripts/card_illustration.py render --cards "$OUT/gen/cards.json" --point-id <id> --provider auto --no-local-ai
+
+# 写回：--origin ai_local 或 spec 里 origin=ai_local 一律拒绝
+python3 scripts/card_illustration.py attach --spec "$OUT/figs/illustrations/topic-spec.json" --no-local-ai
+
+# 卡检 / 交付：同名参数按「零 ai_local」拦截（硬问题 local_ai_image_forbidden，不受 --allow-legacy-ai 影响）
+python3 scripts/check_cards.py --cards "$OUT/gen/cards.json" --no-local-ai
+python3 scripts/delivery.py prepare --out "$OUT" --deck "$DECK" --no-local-ai   # publish 同样要加
+```
+
+- **与显式 AI 路线冲突即报错**：`--no-local-ai` 叠加 `--provider ai --ai-backend local|auto` → 直接 `local_ai_forbidden` 退出 1。本机被禁后唯一 AI 路径是公网，必须先取得用户明确同意再显式 `--ai-backend online`。
+- **机器级一刀切**：`ANKI_LOCAL_IMAGE_DISABLE=1` 让本机后端一律视为不可用（CI/测试默认开）。`--no-local-ai` 是「本次用户要求」的显式开关，两者可叠加。
+- **卡检只加严不放宽**：`--no-local-ai` 不改变专题图证据门禁——`topic_illustration_local_required` 仍按落盘 `manifest.json` / `topic_provider` 判定，不因为禁了本机模型就放行来历不明的 `self` 图。
+- **历史卡**：已有 `image_origin=ai_local` 的旧卡在 `--no-local-ai` 下会被判硬问题；确需保留旧图时先与用户确认是"本次不新生成"还是"整副牌都不能有本地 AI 图"，后者才按硬问题重画。
+
 ## 三、单卡按需配图（默认 0 积分本地/原文图；本机离线模型可用时可单卡出图，公网 AI 禁止单卡）
 
 1. **原文图优先**：`part-XX.md` 的「本批可用配图」、书中裁图、网页原文媒体、工程截图，能解释主题就挂上（`book` / `web` / `code`），直接在 atoms 写 `image` / `image_caption` / `image_origin`。

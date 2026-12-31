@@ -1,0 +1,13 @@
+# 依赖权威清单：换机/新环境安装的唯一依据，与 .github/workflows/ci.yml「安装测试依赖」保持一致。
+# 版本不锁定（跟随上游）；全量回归与冒烟在此清单装齐后必须全绿。
+genanki
+pillow
+pypdf
+pyyaml
+numpy
+playwright
+
+# 以下不在 CI 安装范围、按需手动安装：
+# - pyobjc（macOS 专有：Quartz/AppKit，weread_capture 截图等用）: pip install pyobjc-framework-Cocoa pyobjc-framework-Quartz
+# - playwright 浏览器内核: python -m playwright install chromium
+# - 外部二进制见 README「依赖」小节（graphviz dot、cwebp、draw.io、Chrome、textutil 等）

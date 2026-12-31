@@ -14,7 +14,7 @@ GROUPS = {
     "core": [
         "anki_import", "anki_profile", "append_chapter", "article_init", "article_ocr",
         "browser_shot", "build_apkg", "build_preview", "card_format", "card_quality",
-        "card_render", "check_cards", "deck_align", "delivery", "ensure_genanki",
+        "card_render", "check_cards", "deck_align", "delivery", "dep_doctor", "ensure_genanki",
         "fetch_docsite", "fetch_web", "id_alloc", "id_policy", "ingest_source",
         "inline_code", "media_util", "media_webp", "mobile_check", "module_groups",
         "package_release", "plan_cards", "publish_files", "skill_scan", "style_gallery",
@@ -22,6 +22,9 @@ GROUPS = {
         "weread_capture", "weread_cover", "weread_figures", "weread_intro", "weread_map",
         "weread_notes", "weread_ocr", "weread_pipeline",
     ],
+    # 注意：build_codewalk / validate_codewalk 属于轨道 B（历史五字段代码精讲，见 references/track-legacy.md、
+    # references/repo-mode.md），不是轨道 D（references/code-interpretation.md）的一环；这里按「代码相关工具」
+    # 归组只为依赖方向可控，轨道 D 的文档与流程不要引用它们。
     "code-reading": [
         "build_codewalk", "code_audit", "code_diagram", "code_figure", "code_pack",
         "code_profile", "code_scan", "code_shots", "interpret_init", "page_analysis",

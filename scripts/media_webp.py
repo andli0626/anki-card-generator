@@ -30,10 +30,13 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 HOME = os.path.expanduser("~")
 DEFAULT_BASE = os.path.join(HOME, "Library", "Application Support", "Anki2", "账户 1")
-BACKUP_ROOTS = [
+DEFAULT_BACKUP_ROOTS = [
     "/Volumes/SanDis1TB/anki笔记/90-备份/collection快照",
     os.path.join(HOME, "anki-备份"),
 ]
+# 换机覆盖：环境变量（os.pathsep 分隔）优先，其次 CLI --backup-root；见 main()。
+BACKUP_ROOTS = ([x for x in os.environ.get("ANKI_WEBP_BACKUP_ROOTS", "").split(os.pathsep) if x]
+                or list(DEFAULT_BACKUP_ROOTS))
 SRC_RE = re.compile(r'(?:src|data)="([^"]+?\.(?:jpe?g|png))"', re.I)
 CWEBP = "/opt/homebrew/bin/cwebp" if os.path.exists("/opt/homebrew/bin/cwebp") else shutil.which("cwebp")
 
@@ -147,8 +150,11 @@ def backup_dir(tag):
             return d
         except Exception:
             continue
+    print("WARNING: 备份根均不可写（--backup-root / ANKI_WEBP_BACKUP_ROOTS 可覆盖），回退主目录",
+          file=sys.stderr)
     d = os.path.join(HOME, f"anki-webp-{tag}-{time.strftime('%Y%m%d-%H%M%S')}")
     os.makedirs(d, exist_ok=True)
+    return d
     return d
 
 
@@ -164,11 +170,20 @@ def main():
     ap.add_argument("--limit-files", type=int, default=0, help="每轮最多处理多少个文件（分批续跑用）")
     ap.add_argument("--only", choices=["jpeg", "png"], help="只处理某一种格式")
     ap.add_argument("--no-backup", action="store_true", help="分批续跑时跳过集合备份（首轮已备份）")
+    ap.add_argument("--backup-root", action="append", default=None,
+                    help="集合备份根目录（可多次传；覆盖 ANKI_WEBP_BACKUP_ROOTS 环境变量与内置默认）")
     ap.add_argument("--verify", choices=["all", "sample", "none"], default="sample")
     ap.add_argument("--delete-originals", action="store_true")
     ap.add_argument("--yes", action="store_true")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+
+    if args.backup_root:
+        BACKUP_ROOTS[:] = args.backup_root
+    missing_roots = [r for r in BACKUP_ROOTS if not os.path.isdir(r)]
+    if missing_roots and not args.no_backup:
+        print("WARNING: 备份根不存在（将尝试创建，持续失败请用 --backup-root 覆盖）: %s"
+              % ", ".join(missing_roots), file=sys.stderr)
 
     base = args.base
     db = os.path.join(base, "collection.anki2")

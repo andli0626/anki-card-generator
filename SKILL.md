@@ -5,14 +5,14 @@ agent_created: true
 ---
 
 <!-- STYLE-SYNC:START -->
-> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）：v1.33.0 · `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2，v2.2.0）＋39 项微调覆盖层 · 29,871 字符 / 31,382 字节 / 669 行 · md5 `ca2df975…`、sha1[:8] `378f8ccc`（PAPER_SHA）· AnkiHub 微调更新于 2026-12-30 14:13:40
+> 样式同步：v1.33.1 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `806fb699`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
 <!-- STYLE-SYNC:END -->
 
 # Anki 制卡
 
 技能根 = 本文件所在目录（命令中 `scripts/...` 均相对技能根）；每专题独立一个 `$OUT`。保留原文、原卡与已交付包；优先交付有证据且审核过的卡，问题卡写明缺口，修好后重发累计完整包。默认只生成文件。
 
-**省 Token**：每个场景只读命中的主参考；大文件先 Grep `^#` 定位小节再按段 Read。参数查 `--help` 不通读源码；出包/审核只读简报与审核包，不并列打开多份大 JSON。
+**省 Token**：每场景只读命中的主参考；大文件先 Grep `^#` 定位小节再按段 Read。参数查 `--help` 不通读源码；出包/审核只读简报与审核包，不并开多份大 JSON。
 
 ## 选择输入（只读命中的主参考）
 
@@ -26,6 +26,8 @@ agent_created: true
 | 续写、累计交付、迁移、样式验收 | [交付说明](references/delivery.md) | 普通续写不读 `repo-mode.md` |
 | 历史五字段代码精讲 | `track-legacy.md` + `repo-mode.md` | 仅限原有五字段工程 |
 | 涉密词缩写 / 脱敏 | [涉密缩写规则](references/desensitization-abbreviations.md) | 仅用户明确要求时，见第 5 步 |
+| 拆点/问法扩展 | [笔记方法](references/note-methods.md) | 七类问法、康奈尔 |
+| 维护与故障 | [维护手册](references/track-maintenance.md) | 导入异常、重导、迁移 |
 
 代码最短链路：`code_scan.py --root <repo> --out "$OUT/gen"` → `code_pack.py --root <repo> --out "$OUT/plan/context-pack" --theme <主题>` → `code_audit.py --out "$OUT" --code-root <repo>`（`delivery.py --code-root` 自动跑审计）。
 
@@ -54,7 +56,7 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 ### 配图硬门禁（做对应配图前读对应参考的指定小节，不必整读）
 
 - **专题总结图（新专题必做，`prepare` 前完成）**：1 条已有笔记带 `image_scope=topic`、`image_origin=poster`（默认）/`ai_local`/`self`/`ai` 与「专题图：」开头图注（`self` 还须「（自绘）」），不新建总览卡；缺图报 `topic_illustration_required`。命令：`python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`。
-  - 默认 `auto`：有 Chrome 走 `poster`（0 积分），仅策略与 CLI 均 auto 时运行失败才降级本机 `ai_local` → draw.io → Pillow；显式 `--provider poster` 失败硬报错。卡检不实时探测服务：非 `poster`/`ai_local` 专题图须匹配标准命令 `manifest.json` 降级记录（或 `topic_provider` 显式设 `drawio`/`pillow`），否则报 `topic_illustration_local_required`；仅用户明确要非 AI 绘制才加 `--allow-local-ai-fallback`。
+  - 默认 `auto`：有 Chrome 走 `poster`（0 积分），仅策略与 CLI 均 auto 时运行失败才降级本机 `ai_local` → draw.io → Pillow；显式 `--provider poster` 失败硬报错。卡检不实时探测服务：非 `poster`/`ai_local` 专题图须匹配标准命令 `manifest.json` 降级记录（或 `topic_provider` 显式设 `drawio`/`pillow`），否则报 `topic_illustration_local_required`；仅用户明确要非 AI 绘制才加 `--allow-local-ai-fallback`。用户禁用本地AI→全程加 `--no-local-ai`（细则读专题配图）。
   - 剧透词报 `illustration_spoiler_risk` 不绕过；公网 AI 每专题≤1 张且**仅限专题图**，单卡公网 AI 禁（`ai_image_non_topic`）。风格包/`--provider ai`/`--outline` 等读 [专题配图](references/topic-illustrations.md)。历史专题图自动沿用，旧多 AI 图续写加 `--allow-legacy-ai`。
 - **其余配图按需**（详见 [专题配图](references/topic-illustrations.md) 第三节）：原文图写 atom `image`/`image_caption`/`image_origin`；结构/流程图 `card_illustration.py diagram --point-id <id>`；纸感图 `render --provider drawio`；本机模型可用可 `render --provider ai-local`。一图≤3 卡不剧透；仅用户要求每卡有图才加 `--require-all-images`。
 - **前端页面图（代码涉前端必含，不能拿结构图代替；细节读 [代码解读](references/code-interpretation.md) D2.2）**：`page_replica.py plan` 出 `plan/pages.json` 并补 `sources`/`sample_texts` → 能运行 `page_shots.py` 实拍（`page_live`、图注「页面实拍：」），跑不起来 `page_replica.py render` 静态模拟（`page_mock`、图注「页面复刻（静态）：」，禁冒充「实拍/真机」）→ 开 `_contact-sheet.jpg` 核对。缺清单报 `page_plan_missing`、有候选但 `selected` 空报 `page_plan_empty_despite_frontend`；确无前端写空 `pages=[]` 加 `reason`。

@@ -45,7 +45,8 @@ PY = sys.executable or "/opt/homebrew/bin/python3.14"
 DEFAULT_ANKIHUB = "/Volumes/SanDis1TB/WK/WK-Tools/tools-anki-help/anki-deck-manager"
 DEFAULT_RUNTIME = ("/Users/lilin/Library/Application Support/DoubaoWork/Default/.doubaowork/"
                    "agent_mode/workspace/.user_skills/anki-card-generator")
-BACKUP_ROOT = "/Volumes/SanDis1TB/Soft/autodev/backups/runtime"
+BACKUP_ROOT = os.environ.get("ANKI_SYNC_BACKUP_ROOT",
+                             "/Volumes/SanDis1TB/Soft/autodev/backups/runtime")
 DEFAULT_ASSET = "paper-sheet-v2"
 MANIFEST_NAME = ".skill-managed-manifest.json"
 # 运行副本里永不覆盖/永不删除、也绝不跟随同步的本地产物与用户文件
@@ -433,13 +434,11 @@ def marker_body(bundle, version, params):
     eff = bundle["effective"]
     a = bundle.get("asset", {})
     count = len(params)
-    tweak = f"{count} 项微调覆盖层" if count else "无微调（纯基础 CSS）"
-    updated = bundle.get("tweakUpdatedAt") or "—"
-    return ("> 样式同步状态（`scripts/sync_from_ankihub.py` 自动维护，请勿手改）："
-            f"v{version} · `{bundle['assetId']}`（{a.get('name', '')}，v{a.get('version', '')}）"
-            f"＋{tweak} · {eff['chars']:,} 字符 / {eff['bytes']:,} 字节 / {eff['lines']} 行 · "
-            f"md5 `{eff['md5'][:8]}…`、sha1[:8] `{eff['sha1_8']}`（PAPER_SHA）· "
-            f"AnkiHub 微调更新于 {updated}")
+    tweak = f"{count} 项微调" if count else "无微调"
+    # 保持单行短格式（SKILL.md 有 10KB 预算门禁）；字符数/行数/更新时间等细节在 scripts/style_sync_state.json。
+    return ("> 样式同步：v{v} · `{a}` v{av}＋{tw} · md5 `{md}`（PAPER_SHA）"
+            " · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json").format(
+                v=version, a=bundle['assetId'], av=a.get('version', ''), tw=tweak, md=eff['md5'][:8])
 
 
 def upsert_marker(text, body):
@@ -1070,7 +1069,8 @@ def release(bundle, root, args):
         if tg.returncode != 0:
             raise SyncError("git tag 失败：" + (tg.stderr or tg.stdout).strip())
 
-    rt_results = sync_runtime(root, bundle, new_ver, runtime_dir=args.runtime_dir)
+    rt_results = sync_runtime(root, bundle, new_ver, runtime_dir=args.runtime_dir,
+                              backup_root=args.backup_root)
     print("\n运行副本同步：")
     for r in rt_results:
         print("  -", r)
@@ -1143,6 +1143,8 @@ def build_parser():
     ap.add_argument("--remotes", default="github,origin",
                     help="--push 使用的远端，逗号分隔（默认 github,origin；可传 local,github 等）")
     ap.add_argument("--runtime-dir", action="append", default=None, help="运行副本目录，可重复传")
+    ap.add_argument("--backup-root", default=None,
+                    help="运行副本升级前的备份根目录（默认 ANKI_SYNC_BACKUP_ROOT 环境变量或内置默认）")
     ap.add_argument("--python", default=PY, help="跑门禁用的 python（默认当前解释器）")
     return ap
 

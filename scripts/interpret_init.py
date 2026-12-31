@@ -816,14 +816,15 @@ def usage_md(theme, root, mode, d):
 ## 常用命令
 
 ```bash
-SK=~/.agents/skills/anki-card-generator
+SK=<技能根>   # SKILL.md 所在目录；下面命令里的 scripts/... 都相对它
 TOP=<本目录>   # {root}/anki/{theme}
 # 1) 侦察与骨架（已生成可跳过；重跑加 --force，使用说明不会被覆盖）
 python3 $SK/scripts/code_scan.py --root "{root}" --theme "{theme}"{scan_flag}
 python3 $SK/scripts/interpret_init.py --root "{root}" --theme "{theme}" --mode {mode} \
   --code-map "$TOP/gen/code-map.json"
-# 2) 把解读笔记作为 chunks 来源（--out 传本目录，生成 ingest/chunks.json）
-python3 $SK/scripts/ingest_source.py --in "$TOP/解读笔记" --out "$TOP"
+# 2) 把解读笔记作为 chunks 来源（--out 传 ingest 子目录：ingest_source 直接写 <out>/chunks.json，
+#    不会自动再拼一层 ingest；传 $TOP 会落在 $TOP/chunks.json，与下面 --chunks 路径对不上）
+python3 $SK/scripts/ingest_source.py --in "$TOP/解读笔记" --out "$TOP/ingest"
 # 3) 在 plan/atoms/*.json 写卡后合并（--out 同样传本目录，生成 gen/cards.json）
 python3 $SK/scripts/plan_cards.py merge --chunks "$TOP/ingest/chunks.json" \
   --atoms "$TOP"/plan/atoms/*.json --out "$TOP" --deck "{theme}" --style paper

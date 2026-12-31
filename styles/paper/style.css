@@ -596,9 +596,10 @@ li:has(> b > .verdict:only-child),
 li:has(> strong.verdict:only-child) { list-style: none; }
 
 /* ===== AnkiHub 样式微调层（自动生成，请勿手改） · asset: paper-sheet-v2 ===== */
-/* params: {"qFontPx":18.0,"codeFontPx":11.0,"metaFontPx":10.0,"qLineHeight":1.4,"aLineHeight":1.5,"codeLineHeight":1.4,"cardRadius":0.0,"cardPadding":12.0,"qCardBg":"#e0edd4","fontBody":"kai","fontQuestion":"serif","fontCode":"mono","cardGapPx":0.0,"pagePaddingPx":0.0,"cardPaddingY":6.0,"cardPaddingX":8.0,"contentGapScale":0.6,"paragraphBeforePx":0.0,"paragraphAfterPx":0.0,"listItemBeforePx":2.0,"listItemAfterPx":2.0,"choiceBeforePx":2.0,"choiceAfterPx":2.0,"sectionBeforePx":0.0,"sectionAfterPx":0.0,"headingBeforePx":0.0,"headingAfterPx":0.0,"codeBeforePx":0.0,"codeAfterPx":0.0,"tableBeforePx":2.0,"tableAfterPx":2.0,"figureBeforePx":2.0,"figureAfterPx":2.0,"metaBeforePx":0.0,"metaAfterPx":0.0,"deleteButtonStyle":"ghost","deleteButtonFontPx":11.0,"deleteButtonRadius":0.0,"deleteButtonPaddingX":6.0} */
+/* params: {"qFontPx":18.0,"aFontPx":18.0,"codeFontPx":11.0,"metaFontPx":10.0,"qLineHeight":1.4,"aLineHeight":1.5,"codeLineHeight":1.4,"cardRadius":0.0,"cardPadding":12.0,"qCardBg":"#e0edd4","fontBody":"kai","fontQuestion":"serif","fontCode":"mono","cardGapPx":0.0,"pagePaddingPx":0.0,"cardPaddingY":6.0,"cardPaddingX":8.0,"contentGapScale":0.6,"paragraphBeforePx":0.0,"paragraphAfterPx":0.0,"listItemBeforePx":2.0,"listItemAfterPx":2.0,"choiceBeforePx":2.0,"choiceAfterPx":2.0,"sectionBeforePx":0.0,"sectionAfterPx":0.0,"headingBeforePx":0.0,"headingAfterPx":0.0,"codeBeforePx":0.0,"codeAfterPx":0.0,"tableBeforePx":2.0,"tableAfterPx":2.0,"figureBeforePx":2.0,"figureAfterPx":2.0,"metaBeforePx":0.0,"metaAfterPx":0.0,"deleteButtonStyle":"ghost","deleteButtonFontPx":11.0,"deleteButtonRadius":0.0,"deleteButtonPaddingX":6.0} */
 .q, .front, .question, .stem { font-size: 18px; }
 .q, .front, .question, .stem { line-height: 1.4; }
+.a, .back, .answer { font-size: 18px; }
 .a, .back, .answer { line-height: 1.5; }
 pre.code { font-size: 11px; }
 pre.code { line-height: 1.4; }
@@ -667,3 +668,34 @@ pre.code:last-child, .codeblock:last-child { margin-bottom: 0; }
 .footer, .meta, .b, .src, .source, .foot, .dsh-meta { margin-top: 0px; margin-bottom: 0px; }
 .footer:first-child, .meta:first-child, .b:first-child, .src:first-child, .source:first-child, .foot:first-child, .dsh-meta:first-child { margin-top: 0; }
 .footer:last-child, .meta:last-child, .b:last-child, .src:last-child, .source:last-child, .foot:last-child, .dsh-meta:last-child { margin-bottom: 0; }
+
+/* ===== AnkiHub 题型微调层 · kind: qa · asset: paper-sheet-v2 ===== */
+/* params: {"sectionBeforePx":7.0,"sectionAfterPx":7.0} */
+body.card:has(.type-qa) .extra, body.card:has(.type-qa) .note, body.card:has(.type-qa) .tip, body.card:has(.type-qa) .summary, body.card:has(.type-qa) .expl, body.card:has(.type-qa) .exp, body.card:has(.type-qa) .analysis, body.card:has(.type-qa) .explanation, body.card:has(.type-qa) .keybox, body.card:has(.type-qa) .key, body.card:has(.type-qa) .sit { margin-top: 7px; margin-bottom: 7px; }
+body.card:has(.type-qa) .extra:first-child, body.card:has(.type-qa) .note:first-child, body.card:has(.type-qa) .tip:first-child, body.card:has(.type-qa) .summary:first-child, body.card:has(.type-qa) .expl:first-child, body.card:has(.type-qa) .exp:first-child, body.card:has(.type-qa) .analysis:first-child, body.card:has(.type-qa) .explanation:first-child, body.card:has(.type-qa) .keybox:first-child, body.card:has(.type-qa) .key:first-child, body.card:has(.type-qa) .sit:first-child { margin-top: 0; }
+body.card:has(.type-qa) .extra:last-child, body.card:has(.type-qa) .note:last-child, body.card:has(.type-qa) .tip:last-child, body.card:has(.type-qa) .summary:last-child, body.card:has(.type-qa) .expl:last-child, body.card:has(.type-qa) .exp:last-child, body.card:has(.type-qa) .analysis:last-child, body.card:has(.type-qa) .explanation:last-child, body.card:has(.type-qa) .keybox:last-child, body.card:has(.type-qa) .key:last-child, body.card:has(.type-qa) .sit:last-child { margin-bottom: 0; }
+
+/* ===== AnkiHub 题型微调层 · kind: code · asset: paper-sheet-v2 ===== */
+/* params: {"codeFontPx":13.0,"qLineHeight":1.5,"codeLineHeight":1.58,"cardRadius":11.0,"qCardBg":"#fdf6e7","aCardBg":"#ffffff","pageBg":"#f7f2e8","accent":"#b45309","cardPaddingY":12.0,"cardPaddingX":12.0,"tintTag":true} */
+body.card:has(.type-code) .q, body.card:has(.type-code) .front, body.card:has(.type-code) .question, body.card:has(.type-code) .stem { line-height: 1.5; }
+body.card:has(.type-code) pre.code { font-size: 13px; }
+body.card:has(.type-code) pre.code { line-height: 1.58; }
+body.card:has(.type-code) .sheet, body.card:has(.type-code) .sheet:first-of-type, body.card:has(.type-code) .sheet ~ .sheet { border-radius: 11px; }
+body.card:not(.nightMode):not(.night_mode):has(.type-code) .sheet:first-of-type { background: #fdf6e7; }
+body.card:not(.nightMode):not(.night_mode):has(.type-code) .sheet ~ .sheet { background: #ffffff; }
+body.card:not(.nightMode):not(.night_mode):has(.type-code) { background: #f7f2e8; }
+body.card:has(.type-code) .sheet:first-of-type { border-left-color: #b45309; }
+body.card:has(.type-code) .sheet ~ .sheet::before { background: #b45309; color: #ffffff; }
+body.card:has(.type-code) .sheet, body.card:has(.type-code) .sheet:first-of-type, body.card:has(.type-code) .sheet ~ .sheet { padding-top: 12px; padding-bottom: 12px; }
+body.card:has(.type-code) .sheet, body.card:has(.type-code) .sheet:first-of-type, body.card:has(.type-code) .sheet ~ .sheet { padding-left: 12px; padding-right: 12px; }
+body.card:not(.nightMode):not(.night_mode):has(.type-code) .typetag, body.card:not(.nightMode):not(.night_mode):has(.type-code) .typetag, body.card:not(.nightMode):not(.night_mode):has(.type-code) .t { background: color-mix(in srgb, #b45309 13%, transparent); color: #b45309; }
+body.card:not(.nightMode):not(.night_mode):has(.type-code) .verdict, body.card:not(.nightMode):not(.night_mode):has(.type-code) .verdict, body.card:not(.nightMode):not(.night_mode):has(.type-code) .cloze { background: color-mix(in srgb, #b45309 14%, transparent); color: #b45309; }
+body.card:not(.nightMode):not(.night_mode):has(.type-code) .enum-mark, body.card:not(.nightMode):not(.night_mode):has(.type-code) .ans { color: #b45309; }
+body.card.nightMode:has(.type-code) .typetag, body.card.nightMode:has(.type-code) .typetag, body.card.nightMode:has(.type-code) .t, body.card.nightMode:has(.type-code) .verdict, body.card.nightMode:has(.type-code) .verdict, body.card.nightMode:has(.type-code) .cloze, body.card.night_mode:has(.type-code) .typetag, body.card.night_mode:has(.type-code) .typetag, body.card.night_mode:has(.type-code) .t, body.card.night_mode:has(.type-code) .verdict, body.card.night_mode:has(.type-code) .verdict, body.card.night_mode:has(.type-code) .cloze { background: color-mix(in srgb, #b45309 24%, transparent); color: color-mix(in srgb, #b45309 45%, #ffffff); }
+body.card.nightMode:has(.type-code) .enum-mark, body.card.nightMode:has(.type-code) .ans, body.card.night_mode:has(.type-code) .enum-mark, body.card.night_mode:has(.type-code) .ans { color: color-mix(in srgb, #b45309 45%, #ffffff); }
+
+/* ===== AnkiHub 题型微调层 · kind: rich · asset: paper-sheet-v2 ===== */
+/* params: {"sectionBeforePx":5.0,"sectionAfterPx":5.0} */
+body.card:has(.type-rich) .extra, body.card:has(.type-rich) .note, body.card:has(.type-rich) .tip, body.card:has(.type-rich) .summary, body.card:has(.type-rich) .expl, body.card:has(.type-rich) .exp, body.card:has(.type-rich) .analysis, body.card:has(.type-rich) .explanation, body.card:has(.type-rich) .keybox, body.card:has(.type-rich) .key, body.card:has(.type-rich) .sit { margin-top: 5px; margin-bottom: 5px; }
+body.card:has(.type-rich) .extra:first-child, body.card:has(.type-rich) .note:first-child, body.card:has(.type-rich) .tip:first-child, body.card:has(.type-rich) .summary:first-child, body.card:has(.type-rich) .expl:first-child, body.card:has(.type-rich) .exp:first-child, body.card:has(.type-rich) .analysis:first-child, body.card:has(.type-rich) .explanation:first-child, body.card:has(.type-rich) .keybox:first-child, body.card:has(.type-rich) .key:first-child, body.card:has(.type-rich) .sit:first-child { margin-top: 0; }
+body.card:has(.type-rich) .extra:last-child, body.card:has(.type-rich) .note:last-child, body.card:has(.type-rich) .tip:last-child, body.card:has(.type-rich) .summary:last-child, body.card:has(.type-rich) .expl:last-child, body.card:has(.type-rich) .exp:last-child, body.card:has(.type-rich) .analysis:last-child, body.card:has(.type-rich) .explanation:last-child, body.card:has(.type-rich) .keybox:last-child, body.card:has(.type-rich) .key:last-child, body.card:has(.type-rich) .sit:last-child { margin-bottom: 0; }

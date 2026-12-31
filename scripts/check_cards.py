@@ -1004,6 +1004,10 @@ def check(argv=None, media_base=None):
     ap.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
                     help="显式允许无标准 manifest 证据的非 poster/ai_local 专题图（默认按 config 策略与落盘 manifest 判定，不实时探测服务）；"
                          "仅在用户明确要求非 AI 绘制或保留历史自绘图时开启")
+    ap.add_argument("--no-local-ai", dest="no_local_ai", action="store_true",
+                    help="用户明确要求「不用本地 AI 生成图片」时加：任何 image_origin=ai_local 的卡都算硬问题 "
+                         "local_ai_image_forbidden（专题图与单卡都拦，不受 --allow-legacy-ai 影响）；"
+                         "不放松专题图证据门禁")
     ap.add_argument("--pages-plan", dest="pages_plan", default=None,
                     help="plan/pages.json：校验页面配图（page_live/page_mock）与清单、报告一致；"
                          "缺省自动在 cards 的 gen/plan 或专题根 plan/ 下查找，存在即校验")
@@ -1671,6 +1675,15 @@ def check(argv=None, media_base=None):
     local_ai_card_cards = [c.get("id") for c in cards if _has_image(c)
                            and c.get("image_origin") == "ai_local" and c.get("image_scope") != "topic"]
     local_ai_total = len(local_ai_topic_cards) + len(local_ai_card_cards)
+
+    if getattr(args, "no_local_ai", False) and local_ai_total:
+        # 用户明确要求不用本地 AI：零容忍硬问题（不随 --allow-legacy-ai 降级），生成侧另有 --no-local-ai 拦截
+        bad("local_ai_image_forbidden", "%d 张" % local_ai_total,
+            "用户已明确不用本地 AI 生成图片（--no-local-ai），但发现 %d 张 image_origin=ai_local 配图"
+            "（专题 %d / 单卡 %d）：请改用排字合成 poster、draw.io/Pillow 自绘或原文图后重跑；"
+            "专题图用 `python3 scripts/card_illustration.py topic --atoms \"OUT\"/plan/atoms/part-*.json --no-local-ai --force` 重画，"
+            "单卡用 `render --provider pillow|drawio|auto`。"
+            % (local_ai_total, len(local_ai_topic_cards), len(local_ai_card_cards)))
 
     def _ai_problem(code, card, msg):
         if args.allow_legacy_ai:

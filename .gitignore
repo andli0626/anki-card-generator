@@ -25,3 +25,6 @@ tests/code_diagram/review/
 .workbuddy-ai/
 *.miora
 .sync-backup/
+
+# 本地代码图谱索引（大产物，只依赖本机全局 ignore 会换机漂移）
+.code-review-graph/

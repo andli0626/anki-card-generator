@@ -252,7 +252,8 @@ atoms 写法：
 
 ```bash
 python3 "$SKILL_DIR/scripts/page_shots.py" --html "<单文件或入口 URL>" \
-  --spec plan/pages.json --out figs/pages --attach gen/cards.json --cards K-0061
+  --spec plan/pages.json --out figs/pages --attach gen/cards.json
+# 挂哪些卡由 spec 的 shots[].cards（1-based 卡号数组）决定；page_shots.py 没有 --cards 命令行参数
 ```
 
 spec 是一个 JSON，`shots[]` 每项 = 一页截图：

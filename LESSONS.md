@@ -15,6 +15,23 @@
 
 ---
 
+## 现行规则速查表（改前速扫；括号内日期=正文）
+
+- **制卡**：`ingest_source --out` 直写 `<dir>/chunks.json`（`{"chunks":[…]}`）；写卡规则放 `writing-rules.md` 不按批内嵌（12-16/17/25）
+- **分类**：未说明时自定并告知或询问，禁默认/留空/「未分类」；一级归属 ≠ 卡面 `category`（12-29/30）
+- **卡面**：代码块保持单行内横滑防裁字；行号滑走会露填空答案；可选空字段落盘、填空 Extra 空要卡检；空 `<details>` 出空箭头（12-14/18/25）
+- **配图**：poster 默认 Chrome；公网 AI 仅专题 ≤1 张、单卡禁；本地生图带文字必乱码走排字；`--no-local-ai` 硬禁本机模型（12-25/28/30/31）
+- **页面卡**：跑不起来走 `page_mock` 复刻，退结构图被拦；布尔/绑定属性与 JSX 三失真；循环引用/无样式背景图要证据链闭环（12-26/28/29）
+- **审核交付**：review 关联硬问题、禁批量 pass；重出包受台账/freeze 约束；atoms 备份 glob 不并入卡（12-18/25/28/29）
+- **导入**：导入成功 ≠ 服务端收到，核对 `usn=-1`（12-21）
+- **发版**：`VERSION` 与 tag 一致；tag/Release 不可变；打包只取 git 已跟踪文件，索引与文档同提交（12-17/30）
+- **运行副本**：仓库改完走 `update_skill.py` 升级；快照「无消息」提交会覆盖口径（12-15）
+- **ID**：父牌组 ID 由 `id_policy.py` 分配，禁硬编码 `1800000000201`；merge 成功路径不写 stderr（12-30）
+- **门禁**：SKILL.md ≤10KB；卡检不实时 probe 服务（认 manifest/策略证据）；文档索引/断链/命令参数自动检查（12-30/31）
+- **架构**：五组边界 + AST 门禁防反向依赖；分组 ≠ 流程归属；解耦不等于拆技能（12-30）
+- **脚本**：写真库必须 argparse + `--dry-run` 且不藏 `--yes` 后；排版测试区分 CSS 注释与生效规则（12-18/25/30）
+- **环境**：Chrome GPU 沙箱失败阻塞回归；并行共用 ComfyUI 会互杀任务（12-26/28）
+
 ## 现行有效条目（正文）
 
 ## 2026-12-14 · 代码块横滑被 `pre-wrap` 裁字
@@ -239,7 +256,7 @@
 - 现象：① `card_illustration topic --atoms "$OUT"/plan/atoms/part-*.json` 写回后，re-merge 卡片数 63→62，专题图那卡消失，`check_cards` 报 `topic_illustration_required`；② 新专题先手工 `plan_cards.py merge` 产出 `gen/cards.json`，再跑 `delivery.py prepare` 报「已有 gen/cards.json，首次迁移须提供 --baseline-apkg」；③ 带 `--code-root/--code-map` 跑 `prepare` 时，即使加了 `--allow-missing-page-shots`，缺 `plan/pages.json` 仍被 `elif is_code: raise` 拦住。
 - 根因：① 备份文件命名 `part-01.json.before-illustration.json` 仍匹配 `part-*.json` 通配，与正式原子 `point_id` 重复，merge 去重静默丢一张且专题图卡丢失；② `delivery.baseline` 只把既有 `gen/cards.json` 当历史迁移身份输入；SKILL 第 57 行建议的 `--cards` 在 `delivery.py` argparse 中并未定义（文档与实现不一致）；③ `allow_missing_page_shots` 只作用于 `plan/pages.json` 已存在的分支，缺失分支未放行。
 - 规则：atoms 备份放 `plan/atoms-backup/`（不放 `plan/atoms/` 且不以 `.json` 结尾）；新专题首次交付前不要手工 merge 到 `gen/`，把 `gen/code-map.{json,md}` 放好、写好 `plan/pages.json`（架构图类专题可 `pages=[]` + `reason`），直接让 `delivery.py prepare` 合并 atoms；`prepare/publish` 同带 `--allow-missing-page-shots`。已在 `宁企通·工程架构图` 专题实测通过（63 卡、6 图、5 子牌组）。
-- 待固化：`delivery.py` 补 `--cards` 兼容参数或移除 SKILL 该指引；缺失 `plan/pages.json` 分支支持 `--allow-missing-page-shots` 降级；补对应回归测试。
+- 已固化为检查（2026-12-31 收口）：`SKILL.md` 现已无 `delivery.py --cards` 指引（`delivery.py` 仍不提供 `--cards`，首次交付走 `--atoms`）；缺失 `plan/pages.json` 的分支已认 `--allow-missing-page-shots` 降级；回归测试见 `tests/code/test_code_track_fixes.py`（带旗标放行 / 不带旗标报错成对断言）。
 
 ## 2026-12-28 · 前端页面解读只有截图不够：要静态解剖组件/交互/生命周期/缺口
 
@@ -380,3 +397,10 @@
 - 根因：把「文件数量多」当成「低耦合可独立」；忽略拆包后 GUID/字段/模型 ID 三条红线与出包/卡检门禁要跨包同步版本，重蹈 local-image-gen 双写漂移。
 - 规则：① 模块解耦优先在单包内用分组清单 + AST 依赖门禁收敛，不为架构洁癖盲拆 skill；② 未来若要拆 `anki-code-reading`，必须先满足 `docs/伴随技能拆分评估-anki-code-reading.md` 的三个前置条件（去掉内部 API 直调改 CLI/契约、证明独立使用价值、契约测试跨包 CI 可跑），且优先做薄 prompt 包装调用主技能 CLI，绝不复制核心渲染/出包代码。
 - 已固化为检查：`tests/test_docs_consistency.py` 增加拆分评估结论锚点测试（防文档缺失结论或索引遗漏），`tests/test_module_boundaries.py` 持续限制 `core → code-reading` 白名单不扩张。
+
+## 2026-12-31 · 生成的《使用说明》自相矛盾 + 文档教了不存在的参数（代码解读轨道）
+
+- 现象：① `references/code-interpretation.md` 与 `README.md` 教 `page_shots.py ... --cards K-0061`，而 `page_shots.py` 只有 `--attach`，照抄退出码 2；② `interpret_init.py` 生成的《使用说明》里 ingest 写 `--out "$TOP"`，后续命令却读 `--chunks "$TOP/ingest/chunks.json"`，同处还写死了本机技能路径；③ `delivery.py` 缺 `plan/pages.json` 的分支无视 `--allow-missing-page-shots`。
+- 根因：① 挂卡口径早已改成 spec 的 `shots[].cards`（1-based 卡号），文档没跟着改；② 生成物里的路径是手写示例，没和 `ingest_source.py --out <dir>` 直接写 `<dir>/chunks.json` 的真实落点对齐——正是本文件 2026-12-16「`--out` 不会自动补 `ingest` 子层」那条坑在生成物里的复刻；③ 豁免旗标只加在"清单已存在"分支。共同点是**文档与生成物没有机器校验**，靠人读不出错。
+- 规则：① 权威文档（`SKILL.md` / `README.md` / `references/*.md`）里出现的每个脚本命令行参数，必须真实存在于 `scripts/X.py [子命令] --help`；`docs/技能升级说明-*` 记录当时状态，不参与；② 脚本生成的示例命令必须与被调脚本的真实落点自洽（ingest 的 `--out` 落点 == 后续 `--chunks` 路径），且不写死本机路径；③ 门禁豁免旗标要在所有相关分支同时生效，不能只覆盖"资源已存在"这一支；④ 文档/生成物类门禁必须带负向自证（把历史真实缺陷喂回去必须被抓到），否则"全绿"可能只是解析器什么都没抓到。
+- 已固化为检查：`tests/test_docs_command_flags.py`（权威文档 228 条命令逐条核对 `--help`；`ALLOW` 白名单默认为空并断言无过期条目；附负向自证用例）；`tests/code/test_code_track_fixes.py`（`usage_md` 的 `--out`/`--chunks` 自洽与无写死路径、`delivery` 缺清单分支带旗标放行 / 不带旗标报错）；全量 570 项 + `SMOKE OK`。

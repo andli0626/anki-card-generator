@@ -246,7 +246,7 @@ def merge(args, root, stage, old, chunks):
                         "前端代码工程的笔记必须包含前端页面截图——选核心页面后能运行就 page_shots.py 实拍，"
                         "跑不起来就用 page_replica.py 的 source_html 源码直出（或 blocks）静态模拟并挂卡"
                         % (len(cands), check_cards._cand_examples(cands)))
-    elif is_code:
+    elif is_code and not getattr(args, "allow_missing_page_shots", False):
         raise ValueError(
             "代码解读交付缺少 plan/pages.json：先跑 `page_replica.py plan --root <工程> --out plan/pages.json` 侦察页面，"
             "选核心页面后能运行就 page_shots.py 实拍、不能运行就 page_replica.py render 静态复刻并挂卡；"
@@ -267,6 +267,8 @@ def merge(args, root, stage, old, chunks):
         argv.append("--allow-legacy-ai")
     if getattr(args, "allow_local_ai_fallback", False):
         argv.append("--allow-local-ai-fallback")
+    if getattr(args, "no_local_ai", False):
+        argv.append("--no-local-ai")
     old_cards = old.get("cards", [])
     # 累计交付/重导：历史账本里已有专题总结图（排字合成 poster/本机模型/公网 AI/本地自绘）时，本批只新增其它卡不重报缺专题图
     inherited_topic = any(c.get("image") and c.get("image_origin") in ("ai", "ai_local", "self", "poster")
@@ -711,8 +713,39 @@ def run(args, root, stage):
     return result
 
 
+DEFAULT_COPY_CANDIDATES = (
+    "~/.codex/skills/anki-card-generator",
+    "~/Library/Application Support/DoubaoWork/Default/.doubaowork/agent_mode/workspace/.user_skills/anki-card-generator",
+    "~/.claude/skills/anki-card-generator",
+    "~/.agents/skills/anki-card-generator",
+)
+
+
+def discover_runtime_copy():
+    """按候选顺序自动发现运行副本，返回真实（解软链）路径；找不到返回 None。"""
+    home = Path.home()
+    for cand in DEFAULT_COPY_CANDIDATES:
+        p = Path(cand).expanduser()
+        if (p / "VERSION").is_file():
+            return p.resolve()
+    # 兜底：本机已知实体目录通配（DoubaoWork workspace 内）
+    for p in home.glob("Library/Application Support/DoubaoWork/*/.doubaowork/agent_mode/workspace/.user_skills/anki-card-generator"):
+        if (p / "VERSION").is_file():
+            return p.resolve()
+    return None
+
+
 def doctor(copy):
     root = Path(__file__).resolve().parents[1]
+    discovered = False
+    if copy is None:
+        copy = discover_runtime_copy()
+        discovered = True
+        if copy is None:
+            return {"same": False, "source": str(root), "copy": None, "differences": [],
+                    "config_same": True, "config_overrides": [],
+                    "discovered": False,
+                    "error": "未找到运行副本；请用 --copy 显式指定（候选: %s）" % ", ".join(DEFAULT_COPY_CANDIDATES)}
     other = Path(copy).expanduser().resolve()
     def manifest(base):
         paths = [base / name for name in ("SKILL.md", "config.json", "VERSION")]
@@ -726,7 +759,8 @@ def doctor(copy):
     diff = sorted(k for k in left.keys() | right.keys()
                   if k != "config.json" and left.get(k) != right.get(k))
     return {"same": not diff, "source": str(root), "copy": str(other), "differences": diff,
-            "config_same": cfg_same, "config_overrides": ([] if cfg_same else ["config.json"])}
+            "config_same": cfg_same, "config_overrides": ([] if cfg_same else ["config.json"]),
+            "discovered": discovered}
 
 
 def main(argv=None):
@@ -737,7 +771,8 @@ def main(argv=None):
     parser.add_argument("--max-cards", type=int, default=0)
     parser.add_argument("--budget-chars", type=int, default=4000)
     parser.add_argument("--by-page", action="store_true")
-    parser.add_argument("--copy", default="~/.codex/skills/anki-card-generator")
+    parser.add_argument("--copy", default=None,
+                        help="运行副本目录（doctor 用；默认自动发现：软链入口→实体目录，取第一个含 VERSION 的候选）")
     parser.add_argument("--out", help="专题根目录")
     parser.add_argument("--atoms", nargs="+")
     for key in ("deck", "style", "category", "deck-category", "chunks", "decisions", "baseline-apkg", "claims", "quote-source",
@@ -764,6 +799,9 @@ def main(argv=None):
     parser.add_argument("--allow-local-ai-fallback", dest="allow_local_ai_fallback", action="store_true",
                         help="显式允许缺标准 manifest 证据的 self/ai 专题图（卡检默认按落盘 manifest 与静态策略判定，不实时探测本机服务）；"
                              "仅在用户明确要求非 AI 绘制时开启")
+    parser.add_argument("--no-local-ai", dest="no_local_ai", action="store_true",
+                        help="用户明确要求「不用本地 AI 生成图片」时加：透传 check_cards --no-local-ai，"
+                             "任何 image_origin=ai_local 的卡都算硬问题；出图侧同步给 card_illustration 加同名参数")
     parser.add_argument("--allow-missing-page-shots", dest="allow_missing_page_shots", action="store_true",
                         help="旧专题兼容：存在 plan/pages.json 但缺页面图/缺报告/图没被引用时降为告警；"
                              "把静态复刻标成实拍等来源冒充仍拦")
