@@ -404,3 +404,10 @@
 - 根因：① 挂卡口径早已改成 spec 的 `shots[].cards`（1-based 卡号），文档没跟着改；② 生成物里的路径是手写示例，没和 `ingest_source.py --out <dir>` 直接写 `<dir>/chunks.json` 的真实落点对齐——正是本文件 2026-12-16「`--out` 不会自动补 `ingest` 子层」那条坑在生成物里的复刻；③ 豁免旗标只加在"清单已存在"分支。共同点是**文档与生成物没有机器校验**，靠人读不出错。
 - 规则：① 权威文档（`SKILL.md` / `README.md` / `references/*.md`）里出现的每个脚本命令行参数，必须真实存在于 `scripts/X.py [子命令] --help`；`docs/技能升级说明-*` 记录当时状态，不参与；② 脚本生成的示例命令必须与被调脚本的真实落点自洽（ingest 的 `--out` 落点 == 后续 `--chunks` 路径），且不写死本机路径；③ 门禁豁免旗标要在所有相关分支同时生效，不能只覆盖"资源已存在"这一支；④ 文档/生成物类门禁必须带负向自证（把历史真实缺陷喂回去必须被抓到），否则"全绿"可能只是解析器什么都没抓到。
 - 已固化为检查：`tests/test_docs_command_flags.py`（权威文档 228 条命令逐条核对 `--help`；`ALLOW` 白名单默认为空并断言无过期条目；附负向自证用例）；`tests/code/test_code_track_fixes.py`（`usage_md` 的 `--out`/`--chunks` 自洽与无写死路径、`delivery` 缺清单分支带旗标放行 / 不带旗标报错）；全量 570 项 + `SMOKE OK`。
+
+## 2026-12-31 · 发版只改 VERSION 与 docs 索引，漏根 README「近期版本」表被门禁拦下
+
+- 现象：v1.34.0 发版时递增 `VERSION`、新增 `docs/技能升级说明-*` 并补 `docs/README.md` 索引，release 门禁失败于 `test_docs_consistency.test_readme_version_table_matches_version_file`（README 版本表最大 v1.33.3 ≠ VERSION 1.34.0），tag 已推送不可重打，被迫递增 v1.34.1 重发。
+- 根因：发版 checklist 把「根 README 版本表」当成手工记忆项而非固定步骤；版本表一致性断言此前从未在发版路径上被触发过（上一版 v1.33.3 发版时同步过表）。
+- 规则：递增 `VERSION` 发版的固定四件套缺一不可——① `VERSION`；② `docs/技能升级说明-*`；③ `docs/README.md` 索引；④ **根 `README.md`「近期版本」表（新版本条目 + 表头范围「vA → vB」）**。发版前先本地跑 `python -m unittest tests.test_docs_consistency` 再推 tag。
+- 已固化为检查：`tests/test_docs_consistency.py::test_readme_version_table_matches_version_file`（既有断言，本次实际拦截生效）。
