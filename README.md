@@ -383,7 +383,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 - **`references/`**：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**前端页面静态解剖（page-analysis.md）**、**代码截图规范（code-shots.md）**、**代码解读提示词库（code-prompts.md）**、**代码解读质量清单（code-reading-checklist.md）**、**语法卡规范（code-syntax-cards.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**。
 - **`tests/`**：`tests/weread/`（合成书页回归：gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）；`tests/code_diagram/specs/`（六类代码图合成 spec，可直接改写复用）；`tests/code-figure/specs/`（`code_figure.py` 四方言样例：drawio 设计图 / drawio IR / archify 泳道 / graphviz flow，测试 `tests/code-figure/test_code_figure.py`）。
 
-## 近期版本（v1.26.0 → v1.33.3）
+## 近期版本（v1.26.0 → v1.34.1）
 
 | 版本 | 主题 | 要点 |
 | --- | --- | --- |
@@ -399,6 +399,8 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 | [v1.33.1](docs/技能升级说明-2026-12-30-v1.33.1-同步AnkiHub默认样式.md) | AnkiHub 微调更新（40 项） | `paper-sheet-v2` v2.2.0 基础样式 + 微调覆盖层更新至 40 项；同步状态块与 `scripts/style_sync_state.json` 记录最新 md5/PAPER_SHA |
 | [v1.33.2](docs/技能升级说明-2026-12-31-v1.33.2-Linux图像尺寸读取修复.md) | 跨平台图像尺寸读取修复（热修 CI） | `tree_diagram.image_size` 改为 PNG IHDR / Pillow / sips 多级回退，修复 Linux 下返回 `None` 导致图宽缩放失效与 v1.33.1 发版门禁失败的问题；v1.33.1 未生成 Release，直接升级本版 |
 | [v1.33.3](docs/技能升级说明-2026-12-31-v1.33.3-发版门禁诊断与发布.md) | 发版门禁诊断与正式发布 | 继承 v1.33.2 跨平台尺寸修复；CI/release 单测门禁在失败时输出 `::error` 注解便于定位间歇性失败；样式与 `PAPER_SHA` 保持 v1.33.1 状态（`90e2a16d`） |
+| [v1.34.0](docs/技能升级说明-2026-12-31-v1.34.0-专题图视觉优化与动态皮肤.md) | 专题图视觉优化与内容驱动动态皮肤 | `topic_poster.py` 渲染层 7 项视觉修复（卡片封顶 0.44H/主色条/徽章光环收敛/装饰避让/箭头加粗/胶囊统一/grid 色条）；新增 7 套视觉家族 `POSTER_SKIN_FAMILIES`，cankao 系 auto 命中与动态设计按内容指纹确定性换肤（同专题稳定、跨专题分散）；命名风格包与显式 `--style` 语义不变。该 tag 门禁失败未产生 Release（README 版本表未同步） |
+| [v1.34.1](docs/技能升级说明-2026-12-31-v1.34.1-README版本表一致性发版修复.md) | README 版本表一致性发版修复 | 完整继承 v1.34.0 全部内容；补根 `README.md` 近期版本表 v1.34.0/v1.34.1 条目与表头范围，修复 `test_docs_consistency` 版本表一致性门禁 |
 
 ## 依赖
 
