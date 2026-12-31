@@ -84,3 +84,4 @@
 - [技能升级说明-2026-12-13-技能工程解读轨道](技能升级说明-2026-12-13-技能工程解读轨道.md)：新增轨道 E 技能工程解读（`SKILL.md` + commands/agents/rules/scripts 一体仓库结构）。
 - [技能升级说明-2026-12-30-v1.33.0-同步AnkiHub默认样式](技能升级说明-2026-12-30-v1.33.0-同步AnkiHub默认样式.md)：v1.33.0 默认 paper 样式同步 AnkiHub 资产 `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2 v2.2.0，md5 `ca2df975`）与已保存微调覆盖层（39 项）。
 - [技能升级说明-2026-12-30-v1.33.1-同步AnkiHub默认样式](技能升级说明-2026-12-30-v1.33.1-同步AnkiHub默认样式.md)：v1.33.1 默认 paper 样式同步 AnkiHub 资产 `paper-sheet-v2`（paper-sheet · 全端阅读优化 v2 v2.2.0，md5 `806fb699`）与已保存微调覆盖层（40 项）。
+- [技能升级说明-2026-12-31-v1.33.2-Linux图像尺寸读取修复](技能升级说明-2026-12-31-v1.33.2-Linux图像尺寸读取修复.md)：v1.33.2 热修——`tree_diagram.image_size` 跨平台三级回退（PNG IHDR/Pillow/sips），修复 Linux 尺寸为 None 与图宽缩放失效，解决 v1.33.1 Ubuntu 发版门禁失败。

@@ -383,7 +383,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 - **`references/`**：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**前端页面静态解剖（page-analysis.md）**、**代码截图规范（code-shots.md）**、**代码解读提示词库（code-prompts.md）**、**代码解读质量清单（code-reading-checklist.md）**、**语法卡规范（code-syntax-cards.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**。
 - **`tests/`**：`tests/weread/`（合成书页回归：gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）；`tests/code_diagram/specs/`（六类代码图合成 spec，可直接改写复用）；`tests/code-figure/specs/`（`code_figure.py` 四方言样例：drawio 设计图 / drawio IR / archify 泳道 / graphviz flow，测试 `tests/code-figure/test_code_figure.py`）。
 
-## 近期版本（v1.26.0 → v1.33.1）
+## 近期版本（v1.26.0 → v1.33.2）
 
 | 版本 | 主题 | 要点 |
 | --- | --- | --- |
@@ -397,6 +397,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 | [v1.32.0](docs/技能升级说明-2026-12-29-v1.32.0-专题排字动态风格.md) | 专题排字合成按主题动态选风格 | 风格包新增 `poster` 渲染契约（皮肤/版式/装饰/底图 prompt）；新增 `gov`/`tech`/`humanities`/`safety`/`minimal` 5 个异质领域风格包；`topic_poster.py` 升级为 11 装饰 × 8 版式渲染器并按结构信号选版式；`card_illustration.py` 的 `topic` 命令 poster 与 ai 共用 `resolve_style`（不再固定 cankao/ga-chengdu），词表加权修正 |
 | [v1.33.0](docs/技能升级说明-2026-12-30-v1.33.0-同步AnkiHub默认样式.md) | 同步 AnkiHub 默认样式 | 默认 `paper` 样式同步 AnkiHub 资产 `paper-sheet-v2`（全端阅读优化 v2）与已保存微调覆盖层（39 项），`styles/paper/style.css` 与 `PAPER_SHA` 由样式同步命令统一更新 |
 | [v1.33.1](docs/技能升级说明-2026-12-30-v1.33.1-同步AnkiHub默认样式.md) | AnkiHub 微调更新（40 项） | `paper-sheet-v2` v2.2.0 基础样式 + 微调覆盖层更新至 40 项；同步状态块与 `scripts/style_sync_state.json` 记录最新 md5/PAPER_SHA |
+| [v1.33.2](docs/技能升级说明-2026-12-31-v1.33.2-Linux图像尺寸读取修复.md) | 跨平台图像尺寸读取修复（热修 CI） | `tree_diagram.image_size` 改为 PNG IHDR / Pillow / sips 多级回退，修复 Linux 下返回 `None` 导致图宽缩放失效与 v1.33.1 发版门禁失败的问题；v1.33.1 未生成 Release，直接升级本版 |
 
 ## 依赖
 

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +75,20 @@ class RenderContractTest(unittest.TestCase):
             meta = json.loads(p.stdout.strip().splitlines()[-1])
             self.assertEqual(meta["type"], "flow")
             self.assertGreater(meta["size"]["w"], 0)
+
+    def test_image_size_works_without_sips(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            from PIL import Image
+            from tree_diagram import image_size
+            with tempfile.TemporaryDirectory() as td:
+                png = Path(td) / "dim.png"
+                Image.new("RGB", (320, 180), "white").save(png)
+                with mock.patch.dict("os.environ", {"PATH": ""}):
+                    self.assertEqual(image_size(str(png)), (320, 180))
+        finally:
+            if str(ROOT / "scripts") in sys.path:
+                sys.path.remove(str(ROOT / "scripts"))
 
     def test_build_preview_missing_cards_file_fails_clean(self):
         with tempfile.TemporaryDirectory() as td:

@@ -252,6 +252,25 @@ def render(dot_src, out_png, dpi=200):
 
 
 def image_size(path):
+    """读取 PNG 像素尺寸（跨平台）：PNG IHDR 直读 → Pillow → macOS sips。
+
+    此前只调 macOS 的 sips，在 Linux/Windows 上恒返回 None，
+    导致 code_diagram / concept_diagram / tree_diagram 的超宽缩放与尺寸元数据失效。
+    """
+    try:
+        import struct
+        with open(path, "rb") as f:
+            head = f.read(24)
+        if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+            return struct.unpack(">II", head[16:24])
+    except Exception:
+        pass
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return int(im.size[0]), int(im.size[1])
+    except Exception:
+        pass
     try:
         out = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path],
                              capture_output=True, text=True).stdout
