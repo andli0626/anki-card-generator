@@ -227,7 +227,8 @@ class ThemePackSkinTests(unittest.TestCase):
             self.assertEqual(spec3["template"], "custom")
             self.assertEqual(spec3["layout"], "hub")
             doc = tp.build_html(spec3, {"kind": "css"})
-            self.assertIn('class="poster skin ttl-sans"', doc)
+            ttl = "ttl-%s" % ("sans" if str(poster.get("title_font") or "sans") == "sans" else "serif")
+            self.assertIn('class="poster skin %s"' % ttl, doc)
             self.assertIn('class="hub"', doc)
             self.assertNotIn("skyline", doc)
             self.assertNotIn("@@", doc.replace("var LINKS", ""))
@@ -251,6 +252,36 @@ class ThemePackSkinTests(unittest.TestCase):
         self.assertIn("政务", seen["prompt"])
         self.assertIn("回纹", seen["prompt"])
         self.assertIn("不要出现任何文字", seen["prompt"])
+
+    def test_cankao_contract_rotates_skin_family_by_content(self):
+        """cankao 系通用命中：皮肤随内容指纹轮换视觉家族；版式策略保留；命名风格包不受影响。"""
+        cankao = _pack_poster("cankao")
+        p1 = {"topic": "每周复盘笔记方法", "categories": ["方法"], "concepts": ["模板"],
+              "sections": ["记录", "整理", "归档", "回顾"]}
+        p2 = {"topic": "城市通勤路线规划", "categories": ["生活"], "concepts": ["换乘"],
+              "sections": ["地铁", "公交", "骑行"]}
+        out1 = ci.adapt_poster_contract({"style": "cankao:relations", "source": "variant"}, p1, cankao)
+        out2 = ci.adapt_poster_contract({"style": "cankao:relations", "source": "variant"}, p2, cankao)
+        out1b = ci.adapt_poster_contract({"style": "cankao:relations", "source": "variant"}, p1, cankao)
+        for out in (out1, out2, out1b):
+            self.assertTrue(out["template"].startswith("skin-"), out["template"])
+            self.assertNotEqual(out["accent"], "#FF6A1F")
+            self.assertNotEqual(out["decor"], ["skyline"])
+            self.assertTrue(out.get("bg_prompt"))
+            self.assertTrue(out.get("palette"))
+        self.assertEqual(out1, out1b)  # 同一内容 → 同一皮肤（确定性，keep 语义不被破坏）
+        for k in ("layout", "layout_policy"):
+            self.assertEqual(out1[k], cankao[k])
+        # 命名风格包与显式来源保持原样（identity 语义）
+        tech = _pack_poster("tech")
+        self.assertIs(ci.adapt_poster_contract({"style": "tech", "source": "builtin"}, p1, tech), tech)
+        gov = _pack_poster("gov")
+        self.assertIs(ci.adapt_poster_contract({"style": "gov", "source": "explicit"}, p1, gov), gov)
+        # 家族选族对领域有亲和：institution 领域候选只含带 institution 的家族
+        fid, fam = ci.pick_skin_family({"topic": "公文写作与归档制度", "categories": ["制度"],
+                                        "concepts": ["归档"], "sections": ["拟稿", "审核", "用印"]})
+        self.assertIn(fam["theme"], ("light", "dark"))
+        self.assertTrue(fid)
 
 
 class TopicPosterCommandTests(unittest.TestCase):

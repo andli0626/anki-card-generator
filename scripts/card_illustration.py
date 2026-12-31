@@ -497,6 +497,114 @@ DOMAIN_POSTER_PRESETS = {
 }
 
 
+def _poster_family_contract(theme, title_font, accent, bg, ink, sub, muted, palette,
+                            decor, bg_prompt, card_bg, card_border, card_shadow,
+                            pill_bg, pill_border, pill_color, radius=14):
+    """构造一套 poster 视觉家族契约（皮肤 + 卡片 + 徽章 + 胶囊 + 底图 prompt）。"""
+    return {
+        "theme": theme, "title_font": title_font, "accent": accent, "bg": bg,
+        "ink": ink, "sub": sub, "muted": muted, "palette": list(palette),
+        "decor": list(decor), "bg_prompt": bg_prompt,
+        "card": {"bg": card_bg, "border": card_border, "radius": radius, "shadow": card_shadow},
+        "badge": {"radius": "12px", "bg": "linear-gradient(135deg,var(--l) 0%,var(--c) 100%)",
+                  "shadow": "0 8px 16px -8px var(--sh)"},
+        "pill": {"bg": pill_bg, "border": pill_border, "color": pill_color,
+                 "shadow": "0 4px 12px -8px rgba(20,40,80,.30)"},
+        "mini_bg": "#FFFFFF" if theme == "light" else "rgba(255,255,255,.10)",
+    }
+
+
+# 视觉家族库：cankao 系通用命中与动态设计风格按内容指纹在其中轮换（确定性，同专题稳定、不同专题不同脸）。
+# 只收录浅色家族：深色统一由 --theme dark / DARK_GENERIC 兜底，命名风格包（gov/tech/safety…）不走家族轮换。
+POSTER_SKIN_FAMILIES = [
+    {"id": "bay", "domains": ["tech", "data", "general"], "contract": _poster_family_contract(
+        "light", "sans", "#1F7AE0", "linear-gradient(180deg,#F5FAFF 0%,#E4F0FC 55%,#D8E9FA 100%)",
+        "#12263F", "#4F6788", "#64748B",
+        ["#1F7AE0", "#12A5B8", "#3B82F6", "#0E9F6E", "#5B5FEF", "#F08C2E"],
+        ["grid"],
+        "扁平化知识海报纯背景，横版，冷白到浅海湾蓝的柔和渐变；淡蓝色细网格与右上角柔和光斑，左下角淡蓝波浪色带，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FFFFFF", "#C9DDF3", "0 10px 22px -14px rgba(19,60,120,.35)",
+        "#FFFFFF", "#C9DDF3", "#1F5FBF")},
+    {"id": "jade", "domains": ["general", "humanities", "data"], "contract": _poster_family_contract(
+        "light", "sans", "#0E9F6E", "linear-gradient(180deg,#F4FBF7 0%,#E6F4EE 55%,#DDEFE7 100%)",
+        "#14322A", "#4F6B60", "#6B7F74",
+        ["#0E9F6E", "#12A5B8", "#3E8E7E", "#6B7F4E", "#C08A2E", "#3B5B8C"],
+        ["dots"],
+        "扁平化知识海报纯背景，横版，浅青白到青瓷绿的柔和渐变；淡绿色圆点阵与左上角淡青叶片色块，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FFFFFF", "#BFE3D2", "0 10px 22px -14px rgba(20,90,60,.32)",
+        "#FFFFFF", "#BFE3D2", "#0B7A52")},
+    {"id": "amber", "domains": ["institution", "humanities", "general"], "contract": _poster_family_contract(
+        "light", "serif", "#B98125", "linear-gradient(180deg,#FFFBF2 0%,#F8EEDB 55%,#F2E4C8 100%)",
+        "#3F2D14", "#8A6A4F", "#8B7A66",
+        ["#B98125", "#B3261E", "#2B4A6F", "#3F7A5A", "#A65E2E", "#3B5B8C"],
+        ["paper", "meander"],
+        "扁平化知识海报纯背景，横版，米白到暖金的宣纸感柔和渐变；淡金细边框与左上右下淡墨回纹角饰，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FFFDF8", "rgba(185,129,37,.28)", "0 8px 18px -12px rgba(90,50,20,.28)",
+        "#FFFDF8", "rgba(185,129,37,.38)", "#8A5A12", radius=12)},
+    {"id": "violet", "domains": ["tech", "data", "general"], "contract": _poster_family_contract(
+        "light", "sans", "#6D5BE0", "linear-gradient(180deg,#F8F7FF 0%,#ECE9FC 55%,#E2DEFA 100%)",
+        "#241C4D", "#5E5488", "#6E6790",
+        ["#6D5BE0", "#8B6CF6", "#3B82F6", "#0E9F6E", "#E8483F", "#12A5B8"],
+        ["circuit"],
+        "扁平化知识海报纯背景，横版，冷白到淡紫的柔和渐变；淡紫色电路走线与节点圆点分布在左下与右上角，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FFFFFF", "#D4CFF5", "0 10px 22px -14px rgba(80,60,160,.35)",
+        "#FFFFFF", "#D4CFF5", "#4A3FBF")},
+    {"id": "coral", "domains": ["humanities", "general", "institution"], "contract": _poster_family_contract(
+        "light", "serif", "#C65560", "linear-gradient(180deg,#FFF6F4 0%,#FCE9E4 55%,#F8DCD4 100%)",
+        "#46201E", "#8A5A54", "#8F7268",
+        ["#C65560", "#E07B2E", "#8C3B32", "#4A5A7A", "#3E8E7E", "#C08A2E"],
+        ["ink", "seal"],
+        "扁平化知识海报纯背景，横版，暖白到珊瑚粉的柔和渐变；淡墨水墨笔触与右上角一枚朱红小印章，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FFFBF6", "rgba(198,85,96,.26)", "0 8px 18px -14px rgba(120,40,40,.30)",
+        "#FFFBF6", "rgba(198,85,96,.35)", "#A03A44", radius=12)},
+    {"id": "slate", "domains": ["data", "institution", "tech", "general"], "contract": _poster_family_contract(
+        "light", "sans", "#2F6F8F", "linear-gradient(180deg,#F7FAFB 0%,#EAF1F4 55%,#E1EBF0 100%)",
+        "#1C2A33", "#5B6B76", "#6B7B85",
+        ["#2F6F8F", "#12A5B8", "#5B5FEF", "#0E9F6E", "#3D5A80", "#E07B2E"],
+        ["minimal"],
+        "扁平化知识海报纯背景，横版，冷白到浅石墨蓝灰的柔和渐变；极简细线分隔与少量淡灰几何色块，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FFFFFF", "#C3D4DD", "0 10px 22px -14px rgba(30,60,80,.30)",
+        "#FFFFFF", "#C3D4DD", "#255871")},
+    {"id": "moss", "domains": ["humanities", "general"], "contract": _poster_family_contract(
+        "light", "serif", "#2F5D50", "linear-gradient(180deg,#F5F8F2 0%,#E9F0E2 55%,#DFEAD6 100%)",
+        "#1F3328", "#5E6E56", "#6E7B64",
+        ["#2F5D50", "#6B7F4E", "#C08A2E", "#8C3B32", "#4A5A7A", "#0E9F6E"],
+        ["dots", "seal"],
+        "扁平化知识海报纯背景，横版，浅灰绿到松林绿的柔和渐变；淡绿色圆点纹理与右上角一枚墨绿小印章，中部大面积留白。留白充足，无水印，无品牌标志。",
+        "#FCFDF8", "rgba(47,93,80,.26)", "0 8px 18px -14px rgba(30,60,45,.32)",
+        "#FCFDF8", "rgba(47,93,80,.35)", "#24473D", radius=12)},
+]
+
+
+def pick_skin_family(profile, evaluation=None):
+    """按内容指纹 + 领域从视觉家族库确定性选族：同专题稳定复现，不同专题自然分散。"""
+    ev = evaluation or collect_style_signals(profile or {})
+    domain = ev.get("domain") or "general"
+    cands = [f for f in POSTER_SKIN_FAMILIES if domain in f["domains"]] or list(POSTER_SKIN_FAMILIES)
+    key = hashlib.sha1((_profile_text(profile or {}) + "|" + domain).encode("utf-8")).hexdigest()
+    fam = cands[int(key[:8], 16) % len(cands)]
+    return fam["id"], json.loads(json.dumps(fam["contract"]))
+
+
+def adapt_poster_contract(style_sel, profile, contract):
+    """皮肤动态化：通用 cankao 系命中（GA成都固定皮肤）按内容指纹换视觉家族；
+    命名风格包（gov/tech/humanities/safety/minimal/paper）、显式 --style / style_file 保持原样。
+    版式/深浅策略（layout、layout_policy、theme、alt）沿用原契约，只替换视觉层。"""
+    sel = style_sel or {}
+    sid = str(sel.get("style") or "")
+    source = str(sel.get("source") or "")
+    base_id = sid.split(":")[0]
+    if source in ("builtin", "variant") and base_id == "cankao" and isinstance(contract, dict):
+        fid, fam = pick_skin_family(profile)
+        out = fam
+        for k in ("layout", "layout_policy", "theme", "alt"):
+            if contract.get(k) is not None:
+                out[k] = contract[k]
+        out["template"] = "skin-" + fid
+        return out
+    return contract
+
+
 def _profile_text(profile):
     parts = []
     for key in ("topic", "type_mix"):
@@ -633,6 +741,8 @@ def design_custom_style(profile, evaluation=None, root_style=None):
     domain_label = preset["label"]
     name = "%s · %s" % (domain_label, layout_name)
     best = (ev.get("candidates") or [{}])[0]
+    # 动态设计的 poster 皮肤改从视觉家族库按内容指纹选族（原来每领域只有一套固定预设，同领域反复出图雷同）
+    fid, family = pick_skin_family(profile, ev)
     design_basis = {
         "domain": domain,
         "domain_label": domain_label,
@@ -646,12 +756,14 @@ def design_custom_style(profile, evaluation=None, root_style=None):
         "palette": preset["palette"],
         "background": preset["background"],
         "motifs": preset["motifs"],
+        "poster_family": fid,
+        "poster_palette": family.get("palette"),
         "subject": topic,
         "why": "内置参考风格最高得分 %s 低于阈值 %s，主题领域与版式信号不匹配固定模板，因此重新设计专题专属风格" % (
             best.get("score", 0), AUTO_STYLE_THRESHOLD),
     }
-    poster_preset = dict(DOMAIN_POSTER_PRESETS.get(domain) or DOMAIN_POSTER_PRESETS["general"])
-    poster = dict(poster_preset)
+    # poster 皮肤：视觉家族库按内容指纹选族，版式随结构信号
+    poster = json.loads(json.dumps(family))
     poster.update({
         "template": "custom",
         "layout_policy": "fixed",
@@ -2027,6 +2139,8 @@ def _cmd_topic(args, poster_disabled=False):
     if provider == "poster":
         poster_contract = style_obj.get("poster") if isinstance(style_obj.get("poster"), dict) else None
         poster_layout = choose_poster_layout(style_obj, profile)
+        # 皮肤动态化：cankao 系通用命中不再固定 GA成都皮肤，按内容指纹轮换视觉家族
+        poster_contract = adapt_poster_contract(style_sel, profile, poster_contract)
         th = str(getattr(args, "theme", None) or "").strip().lower()
         if th not in ("light", "dark"):
             th = str((poster_contract or {}).get("theme") or "light").strip().lower()

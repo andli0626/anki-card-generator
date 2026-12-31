@@ -46,14 +46,14 @@ def log(msg):
 
 # ------------------------------------------------------------------ 色板（GA成都 / 图文卡·马卡龙色，按序循环）
 PALETTE = {
-    "blue":   {"c": "#2E86FF", "l": "#8DC0FF", "bg": "rgba(46,134,255,.13)",  "bd": "rgba(46,134,255,.36)",  "txt": "#1B5FC4", "sh": "rgba(46,134,255,.45)",  "ring": "rgba(255,255,255,.9)"},
-    "cyan":   {"c": "#12B5D6", "l": "#86E0EE", "bg": "rgba(18,181,214,.13)",  "bd": "rgba(18,181,214,.36)",  "txt": "#0B7F97", "sh": "rgba(18,181,214,.45)",  "ring": "rgba(255,255,255,.9)"},
-    "green":  {"c": "#2FBF71", "l": "#93E3B6", "bg": "rgba(47,191,113,.13)",  "bd": "rgba(47,191,113,.36)",  "txt": "#1B8A4E", "sh": "rgba(47,191,113,.45)",  "ring": "rgba(255,255,255,.9)"},
-    "orange": {"c": "#FF8A3D", "l": "#FFC693", "bg": "rgba(255,138,61,.13)",  "bd": "rgba(255,138,61,.36)",  "txt": "#C55B12", "sh": "rgba(255,138,61,.45)",  "ring": "rgba(255,255,255,.9)"},
-    "purple": {"c": "#8B6CF6", "l": "#C7B7FC", "bg": "rgba(139,108,246,.13)", "bd": "rgba(139,108,246,.36)", "txt": "#5B3FD0", "sh": "rgba(139,108,246,.45)", "ring": "rgba(255,255,255,.9)"},
-    "pink":   {"c": "#FF6FA5", "l": "#FFB4CE", "bg": "rgba(255,111,165,.13)", "bd": "rgba(255,111,165,.36)", "txt": "#C43A72", "sh": "rgba(255,111,165,.45)", "ring": "rgba(255,255,255,.9)"},
-    "indigo": {"c": "#4F6BFF", "l": "#9CAEFF", "bg": "rgba(79,107,255,.13)",  "bd": "rgba(79,107,255,.36)",  "txt": "#2A41C9", "sh": "rgba(79,107,255,.45)",  "ring": "rgba(255,255,255,.9)"},
-    "red":    {"c": "#E8483F", "l": "#FF9E97", "bg": "rgba(232,72,63,.12)",   "bd": "rgba(232,72,63,.34)",   "txt": "#B02A23", "sh": "rgba(232,72,63,.45)",   "ring": "rgba(255,255,255,.9)"},
+    "blue":   {"c": "#2E86FF", "l": "#8DC0FF", "bg": "rgba(46,134,255,.16)",  "bd": "rgba(46,134,255,.38)",  "txt": "#1B5FC4", "sh": "rgba(46,134,255,.45)",  "ring": "rgba(255,255,255,.62)"},
+    "cyan":   {"c": "#12B5D6", "l": "#86E0EE", "bg": "rgba(18,181,214,.16)",  "bd": "rgba(18,181,214,.38)",  "txt": "#0B7F97", "sh": "rgba(18,181,214,.45)",  "ring": "rgba(255,255,255,.62)"},
+    "green":  {"c": "#2FBF71", "l": "#93E3B6", "bg": "rgba(47,191,113,.16)",  "bd": "rgba(47,191,113,.38)",  "txt": "#1B8A4E", "sh": "rgba(47,191,113,.45)",  "ring": "rgba(255,255,255,.62)"},
+    "orange": {"c": "#FF8A3D", "l": "#FFC693", "bg": "rgba(255,138,61,.16)",  "bd": "rgba(255,138,61,.38)",  "txt": "#C55B12", "sh": "rgba(255,138,61,.45)",  "ring": "rgba(255,255,255,.62)"},
+    "purple": {"c": "#8B6CF6", "l": "#C7B7FC", "bg": "rgba(139,108,246,.16)", "bd": "rgba(139,108,246,.38)", "txt": "#5B3FD0", "sh": "rgba(139,108,246,.45)", "ring": "rgba(255,255,255,.62)"},
+    "pink":   {"c": "#FF6FA5", "l": "#FFB4CE", "bg": "rgba(255,111,165,.15)", "bd": "rgba(255,111,165,.38)", "txt": "#C43A72", "sh": "rgba(255,111,165,.45)", "ring": "rgba(255,255,255,.62)"},
+    "indigo": {"c": "#4F6BFF", "l": "#9CAEFF", "bg": "rgba(79,107,255,.16)",  "bd": "rgba(79,107,255,.38)",  "txt": "#2A41C9", "sh": "rgba(79,107,255,.45)",  "ring": "rgba(255,255,255,.62)"},
+    "red":    {"c": "#E8483F", "l": "#FF9E97", "bg": "rgba(232,72,63,.15)",   "bd": "rgba(232,72,63,.36)",   "txt": "#B02A23", "sh": "rgba(232,72,63,.45)",   "ring": "rgba(255,255,255,.62)"},
 }
 ORDER = ["blue", "cyan", "green", "orange", "purple", "indigo"]   # 红/粉留给避坑警示，不参与自动循环
 
@@ -91,7 +91,7 @@ def derive_color(hexcol):
     if not (h.startswith("#") and len(h) in (4, 7)):
         h = "#2E86FF"
     return {
-        "c": h, "l": mix_color(h, "#FFFFFF", 0.44), "bg": rgba_color(h, 0.13),
+        "c": h, "l": mix_color(h, "#FFFFFF", 0.44), "bg": rgba_color(h, 0.16),
         "bd": rgba_color(h, 0.38), "txt": mix_color(h, "#000000", 0.30),
         "sh": rgba_color(h, 0.42), "ring": "rgba(255,255,255,.55)",
     }
@@ -326,7 +326,7 @@ def _skyline(W, H, theme, seed=11):
             rects.append('<path d="M%.1f %.1f h2.6 v56 h-2.6z"/>' % (cx - 1.3, base - bh - 58))
             rects.append('<rect x="%.1f" y="%.1f" width="15" height="10" rx="3.5"/>' % (cx - 7.5, base - bh - 66))
         x += bw + rnd.choice([1, 3, 6])
-    return '<g opacity="%s" fill="url(#skg)">%s</g>' % (".9" if theme == "light" else ".8", "".join(rects))
+    return '<g opacity="%s" fill="url(#skg)">%s</g>' % (".72" if theme == "light" else ".62", "".join(rects))
 
 
 def _waves(W, H):
@@ -345,7 +345,7 @@ def _leaf_branch(tx, ty, scale=1.0, rot=0, flip=False, theme="light"):
     else:
         c1, c2, stem = "#2F8C7A", "#14524A", "#2A7365"
     sx = -scale if flip else scale
-    s = ['<g transform="translate(%s,%s) rotate(%s) scale(%s,%s)" opacity=".82">' % (tx, ty, rot, sx, scale)]
+    s = ['<g transform="translate(%s,%s) rotate(%s) scale(%s,%s)" opacity=".68">' % (tx, ty, rot, sx, scale)]
     s.append('<path d="M0 0 C 16 -46, 44 -92, 94 -130" fill="none" stroke="%s" stroke-width="5" stroke-linecap="round" opacity=".8"/>' % stem)
     for (px, py, r, sc) in [(14, -34, -62, .8), (40, -70, -54, .95), (66, -100, -46, 1.0),
                             (36, -100, 34, .85), (62, -128, 42, .9), (8, -20, 122, .72)]:
@@ -600,8 +600,8 @@ def _decor_skyline_legacy(W, H, theme="light"):
         _waves(W, H),
         _cloud(W * 0.075, H * 0.115, 0.95, .9, theme),
         _cloud(W * 0.155, H * 0.075, 0.62, .8, theme),
-        _leaf_branch(-6, H * 0.50, 1.05, 0, False, theme),
-        _leaf_branch(W + 8, H * 0.985, 0.92, 180, False, theme),
+        _leaf_branch(-6, H + 8, 0.82, -8, False, theme),
+        _leaf_branch(W + 8, H * 0.985, 0.82, 180, False, theme),
         _bird(W * 0.905, H * 0.058, 0.86, birdc),
         _bird(W * 0.943, H * 0.092, 0.62, birdc),
     ]
@@ -636,7 +636,7 @@ svg.conn{position:absolute;left:0;top:0;z-index:1;pointer-events:none;overflow:v
 
 .ic{flex:none;display:flex;align-items:center;justify-content:center;color:#fff;position:relative;
   background:radial-gradient(circle at 34% 26%,var(--l) 0%,var(--c) 68%);
-  box-shadow:0 10px 20px -6px var(--sh), 0 0 0 6px var(--ring);border-radius:50%}
+  box-shadow:0 8px 18px -6px var(--sh), 0 0 0 4px var(--ring);border-radius:50%}
 .ic svg{width:52%;height:52%;display:block}
 .poster.dark .ic{box-shadow:0 10px 22px -4px var(--sh), 0 0 0 5px rgba(255,255,255,.08)}
 
@@ -644,19 +644,21 @@ svg.conn{position:absolute;left:0;top:0;z-index:1;pointer-events:none;overflow:v
 .row{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@ROWTOP@@px;bottom:@@ROWBOT@@px;z-index:2;display:grid;grid-template-columns:repeat(@@N@@,1fr);gap:@@GAP@@px}
 .cell{min-width:0;display:flex;flex-direction:column;align-items:center;min-height:0}
 .cell .ic{width:@@IC@@px;height:@@IC@@px;margin-bottom:calc(@@IC@@px / -2);z-index:2}
-.card{width:100%;flex:1;min-height:0;overflow:hidden;border-radius:20px;padding:calc(@@IC@@px / 2 + 20px) 12px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;
-  background:linear-gradient(180deg,rgba(255,255,255,.96) 0%,var(--bg) 100%);border:1.5px solid var(--bd);
+.card{width:100%;flex:1;min-height:0;overflow:hidden;position:relative;border-radius:20px;padding:calc(@@IC@@px / 2 + 20px) 12px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;
+  background:linear-gradient(180deg,#FFFFFF 0%,var(--bg) 100%);border:1.5px solid var(--bd);
   box-shadow:0 10px 24px -12px rgba(22,37,63,.28), inset 0 1px 0 rgba(255,255,255,.8)}
-.poster.dark .card{background:linear-gradient(180deg,rgba(255,255,255,.13) 0%,rgba(255,255,255,.04) 100%);box-shadow:0 10px 24px -12px rgba(0,0,0,.55)}
+.card::before{content:"";position:absolute;left:0;top:0;right:0;height:4px;
+  background:linear-gradient(90deg,var(--c) 0%,var(--l) 100%)}
+.poster.dark .card{background:linear-gradient(180deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,.05) 100%);box-shadow:0 10px 24px -12px rgba(0,0,0,.55)}
 .ct{font-size:@@CT@@px;font-weight:800;color:#16253F;line-height:1.28;width:100%;text-wrap:balance}
 .poster.dark .ct{color:#F2F7FF}
-.cd{font-size:@@CD@@px;color:#7D8CA1;line-height:1.38;width:100%;font-weight:400;text-wrap:balance}
+.cd{font-size:@@CD@@px;color:#66788E;line-height:1.42;width:100%;font-weight:400;text-wrap:balance}
 .poster.dark .cd{color:#A9C0E4}
 
 /* grid 布局（避坑/多条目） */
 .grid{position:absolute;left:@@MX@@px;right:@@MX@@px;top:@@ROWTOP@@px;bottom:@@ROWBOT@@px;z-index:2;display:grid;grid-template-columns:repeat(@@GC@@,1fr);grid-template-rows:repeat(@@GR@@,1fr);gap:@@GG@@px}
 .gcard{min-width:0;min-height:0;overflow:hidden;border-radius:18px;padding:12px 16px;display:flex;align-items:center;gap:14px;text-align:left;
-  background:linear-gradient(135deg,rgba(255,255,255,.96),var(--bg));border:1.5px solid var(--bd);box-shadow:0 8px 20px -12px rgba(22,37,63,.26)}
+  background:linear-gradient(135deg,#FFFFFF 55%,var(--bg));border:1.5px solid var(--bd);border-left:5px solid var(--c);box-shadow:0 8px 20px -12px rgba(22,37,63,.26)}
 .poster.dark .gcard{background:linear-gradient(135deg,rgba(255,255,255,.13),rgba(255,255,255,.04));box-shadow:0 8px 20px -12px rgba(0,0,0,.55)}
 .gcard .ic{width:@@GIC@@px;height:@@GIC@@px;box-shadow:0 8px 16px -6px var(--sh), 0 0 0 4px var(--ring)}
 .gcard .gt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
@@ -675,7 +677,7 @@ svg.conn{position:absolute;left:0;top:0;z-index:1;pointer-events:none;overflow:v
 .core{position:absolute;left:@@CX@@px;width:@@COREW@@px;top:@@CORETOP@@px;height:@@COREH@@px;z-index:2;overflow:hidden;border-radius:22px;padding:14px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;
   background:linear-gradient(165deg,#FFFFFF 0%,#EAF3FF 100%);border:2px solid #BCD6F7;box-shadow:0 16px 36px -16px rgba(22,53,95,.42), inset 0 1px 0 #fff}
 .poster.dark .core{background:linear-gradient(165deg,rgba(255,255,255,.16),rgba(120,170,255,.08));border-color:rgba(130,190,255,.45);box-shadow:0 16px 36px -16px rgba(0,0,0,.6)}
-.core .ic{width:@@CIC@@px;height:@@CIC@@px;box-shadow:0 10px 20px -6px var(--sh), 0 0 0 6px var(--ring)}
+.core .ic{width:@@CIC@@px;height:@@CIC@@px;box-shadow:0 8px 18px -6px var(--sh), 0 0 0 4px var(--ring)}
 .core .kt{font-size:@@CKT@@px;font-weight:800;color:#16253F;letter-spacing:.02em;line-height:1.2}
 .poster.dark .core .kt{color:#F4F8FF}
 .core .cl{font-size:@@CCL@@px;color:#334155;background:rgba(46,134,255,.08);border:1px solid rgba(46,134,255,.18);border-radius:10px;padding:4px 12px;line-height:1.4;max-width:100%;text-wrap:balance}
@@ -743,7 +745,7 @@ JS_FIT = r"""
       var defs = document.createElementNS(NS,'defs');
       var mk = document.createElementNS(NS,'marker');
       mk.setAttribute('id','ah'); mk.setAttribute('viewBox','0 0 10 10'); mk.setAttribute('refX','7.2');
-      mk.setAttribute('refY','5'); mk.setAttribute('markerWidth','6'); mk.setAttribute('markerHeight','6');
+      mk.setAttribute('refY','5'); mk.setAttribute('markerWidth','7.5'); mk.setAttribute('markerHeight','7.5');
       mk.setAttribute('orient','auto-start-reverse');
       var mp = document.createElementNS(NS,'path'); mp.setAttribute('d','M0 0L10 5L0 10z'); mp.setAttribute('fill', attr);
       mk.appendChild(mp); defs.appendChild(mk); svg.appendChild(defs);
@@ -764,7 +766,7 @@ JS_FIT = r"""
         }
         var p = document.createElementNS(NS,'path');
         p.setAttribute('d', d); p.setAttribute('fill','none'); p.setAttribute('stroke', attr);
-        p.setAttribute('stroke-width', kind==='h' ? '2.6' : '2.4'); p.setAttribute('stroke-linecap','round');
+        p.setAttribute('stroke-width', kind==='h' ? '3.2' : '2.8'); p.setAttribute('stroke-linecap','round');
         p.setAttribute('marker-end','url(#ah)');
         svg.appendChild(p);
       }
@@ -850,9 +852,9 @@ def build_ga_chengdu(spec):
         ic = 90 if n <= 5 else (78 if n == 6 else 68)
         ct = 25 if n <= 5 else (22 if n == 6 else 19)
         cd = 16 if n <= 5 else (14.5 if n == 6 else 13.5)
-        rowtop = round(H * 0.30)
-        # 卡片高度封顶 0.50H，避免 3:2 / 4:3 等更高画幅里卡片被拉得过长
-        rowbot = max(round(H * 0.135) + (0 if pills else round(H * 0.03)), H - rowtop - round(H * 0.50))
+        rowtop = round(H * 0.275)
+        # 卡片高度封顶 0.44H：内容少时不至于上下大片留白，3:2 / 4:3 等更高画幅也不会被拉得过长
+        rowbot = max(round(H * 0.135) + (0 if pills else round(H * 0.03)), H - rowtop - round(H * 0.44))
         cells = []
         for i, c in enumerate(cards):
             st = pick_color(c, i, palette)
@@ -870,7 +872,6 @@ def build_ga_chengdu(spec):
         for i in range(n):
             body = body.replace('<div class="card" data-box data-tag="card%d">' % (i + 1),
                                 '<div class="card" data-box data-tag="card%d" id="c%d">' % (i + 1, i), 1)
-        rowtop = round(H * 0.30)
         layout_css = fill_tpl(""".row{top:@@TOP@@px;bottom:@@BOT@@px;left:@@MX@@px;right:@@MX@@px;gap:@@GAP@@px}
 .cell .ic{width:@@IC@@px;height:@@IC@@px;margin-bottom:calc(@@IC@@px / -2)}
 .card{padding:calc(@@IC@@px / 2 + 16px) 12px 16px}
@@ -898,21 +899,8 @@ def build_ga_chengdu(spec):
 .gcard .ic{width:@@GIC@@px;height:@@GIC@@px}""", MX=mx, TOP=rowtop, BOT=rowbot, GC=gc, GR=gr, GIC=gic)
         icons_links = "[]"
 
-    # 底部胶囊
-    pills_html = ""
-    if pills:
-        ph = round(H * 0.072)
-        pf = round(W * 0.0172)
-        pg = 20
-        items = []
-        for i, p in enumerate(pills):
-            st = pick_color({}, i + 2, palette)
-            items.append('<div class="pill" data-box data-tag="pill%d" style="%s"><span class="fit" data-minfs="13">%s</span></div>'
-                         % (i + 1, css_vars(st), esc(p)))
-        pills_html = '<div class="pills">%s</div>' % "".join(items)
-        layout_css += fill_tpl("""
-.pills{bottom:@@PB@@px;gap:@@PG@@px}
-.pill{height:@@PH@@px;font-size:@@PF@@px;max-width:%dpx}""" % tw, PB=round(H * 0.032), PG=pg, PH=ph, PF=pf)
+    # 底部胶囊（统一样式，避免彩虹杂色）
+    pills_html, layout_css = _pills_block(spec, layout_css)
     return head, body, pills_html, layout_css, icons_links
 
 
@@ -976,19 +964,34 @@ def _head_block(spec):
     )
 
 
+def _pill_style(spec):
+    """胶囊统一样式：由皮肤墨色（ink）派生一套克制的灰蓝 tint，避免每枚胶囊颜色循环造成的彩虹杂色。"""
+    sk = spec.get("skin") if isinstance(spec.get("skin"), dict) else {}
+    ink = sk.get("ink") or ("#F4F8FF" if str(sk.get("theme") or spec.get("theme")) == "dark" else "#16253F")
+    r, g, b = _hex_rgb(ink)
+    dark_text = (r * 299 + g * 587 + b * 114) / 1000 < 140
+    if dark_text:  # 浅色主题：墨色深 → 白底 + 墨色字
+        return {"c": ink, "l": mix_color(ink, "#FFFFFF", 0.72),
+                "bg": "rgba(%d,%d,%d,.07)" % (r, g, b), "bd": "rgba(%d,%d,%d,.22)" % (r, g, b),
+                "txt": mix_color(ink, "#000000", 0.10), "sh": "rgba(%d,%d,%d,.25)" % (r, g, b),
+                "ring": "rgba(255,255,255,.9)"}
+    # 深色主题：墨色近白 → 半透明白胶囊 + 浅色字
+    return {"c": ink, "l": ink, "bg": "rgba(255,255,255,.12)", "bd": "rgba(255,255,255,.26)",
+            "txt": ink, "sh": "rgba(0,0,0,.45)", "ring": "rgba(255,255,255,.08)"}
+
+
 def _pills_block(spec, layout_css):
     W, H = spec["size"]
     tw = round(W * 0.885)
     pills = spec.get("pills") or []
     if not pills:
         return "", layout_css
-    palette = _spec_palette(spec)
     ph = round(H * 0.072)
     pf = round(W * 0.0172)
     pg = 20
+    st = _pill_style(spec)
     items = []
     for i, p in enumerate(pills):
-        st = pick_color({}, i + 2, palette)
         items.append('<div class="pill" data-box data-tag="pill%d" style="%s"><span class="fit" data-minfs="13">%s</span></div>'
                      % (i + 1, css_vars(st), esc(p)))
     html = '<div class="pills">%s</div>' % "".join(items)
@@ -1022,6 +1025,8 @@ def build_steps(spec):
     head = _head_block(spec)
     mx = round(W * 0.036)
     top, bot = _body_top_bot(spec)
+    # 步骤卡内容少（标题 + 一行说明），主体高度同样封顶 0.44H，避免卡片上下大片留白
+    bot = max(bot, H - top - round(H * 0.44))
     gap = 30 if n <= 5 else 22
     ic = 82 if n <= 5 else (70 if n == 6 else 62)
     ct = 23 if n <= 5 else (20 if n == 6 else 18)
@@ -1434,7 +1439,7 @@ def build_html(spec, bg_ctx):
     else:
         decor = decor_svg(W, H, theme, skin)
     if (skin or {}).get("builtin"):
-        arrow_color = "#6E9BD4" if theme == "light" else "#5FC8FF"
+        arrow_color = "#4C7CBE" if theme == "light" else "#6FD1FF"
     else:
         arrow_color = skin.get("arrow") or skin.get("sub") or "#6E9BD4"
     p_cls = ["poster"]
