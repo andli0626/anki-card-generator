@@ -267,5 +267,120 @@ class StyleCommandTests(unittest.TestCase):
                         all(r["style_source"] != "designed" for r in rows))
 
 
+class ContentDrivenFormatTests(unittest.TestCase):
+    """AI 出图不固定图片形式/模板：默认由 AI 按内容判断，显式锁定与 --format-brief/--aspect 可控。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "out"
+        (self.root / "plan" / "atoms").mkdir(parents=True)
+        self.atoms = self.root / "plan" / "atoms" / "part-01.json"
+        self.atoms.write_text(json.dumps({"atoms": [
+            {"point_id": "p1", "chunk_id": "DOC-0001", "type": "qa", "category": "热液喷口",
+             "concept": "管虫共生", "front": "管虫如何获得能量？", "back": "SECRET_化能合成细菌"},
+            {"point_id": "p2", "chunk_id": "DOC-0002", "type": "qa", "category": "生态系统",
+             "concept": "盲虾分布", "front": "盲虾分布在哪里？", "back": "SECRET_热液喷口旁"},
+        ]}, ensure_ascii=False), encoding="utf-8")
+
+    def _run(self, *argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            ci.main(list(argv))
+        return out.getvalue()
+
+    def test_default_auto_prompt_is_open_form_and_spoiler_free(self):
+        prompt = ci.build_topic_prompt(PROFILES["steps"], 1200, 900, style=None)
+        self.assertIn("【图片形式由你判断】", prompt)
+        self.assertIn("【构图与风格由你判断】", prompt)
+        self.assertIn("由你根据所选图片形式", prompt)
+        for fixed in ("顶部居中是大号", "底部居中并排", "扁平化商务信息图海报，横版"):
+            self.assertNotIn(fixed, prompt)
+        # 单卡默认自由形式且不剧透
+        card = {"type": "qa", "category": "热液喷口", "concept": "管虫共生",
+                "front": "管虫如何获得能量？", "back": "SECRET_化能合成细菌"}
+        view = ci.card_view(card)
+        cp = ci.build_card_prompt(view, [{"value": "共生", "tag": ""}], 1200, 900, style="auto")
+        self.assertIn("【图片形式由你判断】", cp)
+        self.assertIn("显示在正面", cp)
+        self.assertNotIn("SECRET_化能合成细菌", cp)
+
+    def test_explicit_style_locks_template_and_format_policy_ai_overrides(self):
+        st_explicit, _ = ci.resolve_style("cankao:steps", PROFILES["steps"])
+        p_tpl = ci.build_topic_prompt(PROFILES["steps"], 1200, 900, style=st_explicit)
+        self.assertIn("顶部居中是大号", p_tpl)
+        # 显式风格包但加 format_policy=ai：风格只作软参考，版式交给 AI
+        p_ai = ci.build_topic_prompt(PROFILES["steps"], 1200, 900, style=st_explicit, format_policy="ai")
+        self.assertIn("【图片形式由你判断】", p_ai)
+        self.assertNotIn("顶部居中是大号", p_ai)
+
+    def test_online_spec_defaults_to_ai_format_policy(self):
+        res = json.loads(self._run(
+            "topic", "--atoms", str(self.atoms), "--provider", "ai", "--ai-backend", "online"))
+        spec = json.loads(Path(res["spec"]).read_text(encoding="utf-8"))
+        self.assertEqual(spec["format_policy"], "ai")
+        self.assertIn("【图片形式由你判断】", spec["items"][0]["prompt"])
+        for secret in ("SECRET_", "化能合成细菌", "热液喷口旁"):
+            self.assertNotIn(secret, spec["items"][0]["prompt"])
+
+    def test_format_brief_drives_direction_and_aspect_size(self):
+        captured = {}
+
+        def fake_generate(prompt, out_path, w, h, **kw):
+            from PIL import Image
+            Image.new("RGB", (w, h), (240, 235, 220)).save(out_path, "PNG")
+            captured["w"], captured["h"], captured["prompt"] = w, h, prompt
+            return {"status": "success", "generator": "fake-local", "seed": 1,
+                    "elapsed_s": 0.1, "model": "fake-model"}
+
+        brief = {"form": "纵剖面场景示意图", "composition": "自下而上分层展示海水到地壳热液通道",
+                 "palette": "深海蓝与岩浆橙对比", "aspect": "3:4", "extra": "不出现人物"}
+        bf_path = self.tmp / "brief.json"
+        bf_path.write_text(json.dumps(brief, ensure_ascii=False), encoding="utf-8")
+        with mock.patch.object(ci.local_ai, "probe", return_value={"available": True, "reasons": []}), \
+                mock.patch.object(ci.local_ai, "generate", side_effect=fake_generate):
+            res = json.loads(self._run(
+                "topic", "--atoms", str(self.atoms), "--provider", "ai", "--ai-backend", "local",
+                "--format-brief", str(bf_path), "--force"))
+        self.assertEqual((captured["w"], captured["h"]), (960, 1280))
+        prompt = captured["prompt"]
+        self.assertIn("纵剖面场景示意图", prompt)
+        self.assertIn("自下而上分层展示海水到地壳热液通道", prompt)
+        self.assertIn("深海蓝与岩浆橙对比", prompt)
+        self.assertIn("3:4", prompt)
+        self.assertNotIn("【图片形式由你判断】", prompt)
+        self.assertEqual(res["width"], 960)
+        self.assertEqual(res["height"], 1280)
+        spec = json.loads(Path(res["spec"]).read_text(encoding="utf-8"))
+        self.assertEqual(spec["size"], {"width": 960, "height": 1280})
+        self.assertEqual(spec["format_brief"]["aspect"], "3:4")
+
+    def test_aspect_option_sets_card_render_size_and_square_ratio(self):
+        captured = []
+
+        def fake_generate(prompt, out_path, w, h, **kw):
+            from PIL import Image
+            Image.new("RGB", (40, 40), (240, 235, 220)).save(out_path, "PNG")
+            captured.append((w, h, prompt))
+            return {"status": "success", "generator": "fake-local", "seed": 2,
+                    "elapsed_s": 0.1, "model": "fake-model"}
+
+        with mock.patch.object(ci.local_ai, "probe", return_value={"available": True, "reasons": []}), \
+                mock.patch.object(ci.local_ai, "generate", side_effect=fake_generate):
+            self._run("render", "--atoms", str(self.atoms), "--provider", "ai-local", "--aspect", "1:1")
+        self.assertEqual(len(captured), 2)
+        for w, h, prompt in captured:
+            self.assertEqual((w, h), (1024, 1024))
+            self.assertIn("1:1", prompt)
+            self.assertIn("【图片形式由你判断】", prompt)
+
+    def test_invalid_aspect_and_brief_rejected(self):
+        with self.assertRaises(SystemExit):
+            ci.load_format_brief("{not-json")
+        with self.assertRaises(SystemExit):
+            ci.normalize_aspect("wide")
+
+
 if __name__ == "__main__":
     unittest.main()

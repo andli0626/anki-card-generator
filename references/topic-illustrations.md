@@ -94,6 +94,18 @@ python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json
 - 配额与写回：公网 AI 每专题只允许 1 张专题总结图；载体卡已有 `poster`/`ai`/`ai_local` 专题图且未 `--force`，`topic` 返回 `status=keep`；若是 `self` 旧自绘图且排字合成或本机模型可用，默认自动升级（`upgrade_from=self`、`replaces_image` 记录旧图）；`config.json` 设 `ai_policy=off` 或 `ai_max_per_topic=0` 时：显式 `--provider ai` 或 `--ai-backend online` 直接报错退出，`--bg ai` 自动回退 CSS 背景，默认 `auto` 仍可走排字合成（排字合成本身不算 AI 图，`poster` 在 `ai_policy=off` 下仍允许）。`manifest.json` 写回各路线各自的 `provider`/`style`/`theme`/`background`/`render_s`/`seed`/`elapsed_s`/`generator`/`prompt` 等字段；`topic-spec.json` 记录对应路线依据。本机纯模型超时：stderr JSON `local_ai_timeout` + 退出码 2，卡片不改；其他失败退出 1。
 - `attach` 对 `scope=topic` 按 item 的 `origin`（`ai` / `ai_local` / `poster` / `self`）写回；`self` 自绘专题图缺「自绘」会自动补「（自绘）」，`poster`/`ai`/`ai_local` 不许带「自绘」；单卡（非 `scope=topic`）`origin=ai`（公网）会被拒绝，`origin=ai_local` 允许且图注自动补「AI图：」前缀。历史交付账本 `poster`/`self`/`ai`/`ai_local` 专题图沿用。
 
+### AI 图片形式与画幅：默认由 AI 按内容自主判断（不固定图片格式）
+
+纯模型 AI 路线（`topic --provider ai` 与 `render --provider ai-local`）默认不再把提示词硬套进「顶部标题 + 一排卡片 + 底部胶囊 + 固定横版」的模板：
+
+- **格式策略 `--format-policy auto|ai|template`（默认 `auto`）**：
+  - `auto`：未显式锁风格（即 `--style` 不传或传 `auto`）时用 **`ai`（AI 自主形式）**；显式传了 `--style cankao:steps` 等固定风格或 `--style-file` 时沿用 `template`（尊重显式锁定语义）。
+  - `ai`：提示词只给主题内容（专题名、核心板块、分支/概念词、用途与不剧透约束）和可选配色/质感软参考，**由 AI 自行判断最适合的图片形式**（流程图、时序图、左右对比、分层剖面、关系网络、时间轴、场景示意图、概念隐喻插画等，可混合）、构图重心、视觉风格和画幅比例（横版 16:9 / 4:3、方图 1:1、竖版 3:4 / 9:16 均可），并在 `topic-spec.json` 记录 `format_policy`。
+  - `template`：强制沿用旧版固定风格模板提示词。
+- **Agent 按内容给创意方向 `--format-brief`**：接受 JSON 字符串或 JSON 文件路径。字段均可选：`form`（图片形式）、`composition`（构图）、`style`（视觉风格）、`palette`（配色）、`aspect`（画幅比例如 `"3:4"`）、`size`（`[w, h]`）、`labels`（建议短标签数组）、`extra`（补充要求）。给出 `form`/`composition` 后 prompt 会按该创意方向出图（不再要求 AI 另选形式）。
+- **画幅与像素尺寸联动**：`topic` 与 `render` 的 `--width`/`--height` 默认改为不锁定（缺省 1200×900）；传 `--aspect 16:9`（或 `--format-brief` 里的 `aspect`/`size`）且未显式给 `--width`/`--height` 时，自动换算为 16 倍数像素尺寸（如 `3:4`→`960×1280`、`1:1`→`1024×1024`、`16:9`→`1280×720`），本机 ComfyUI 出图尺寸与公网 `topic-prompt.md` 建议尺寸同步生效。自由模式下公网出图工具可把 prompt 里的比例作为参考，按 AI 判断的横/竖/方画幅选择 `size`。
+- **不受影响的路线**：`poster` 排字合成仍走 HTML/CSS 精确排版与动态皮肤/版式（文字 0 错字）；显式 `--style paper` 仍用旧纸张风 prompt。
+
 ### 用户明确「不用本地 AI 生成图片」时（`--no-local-ai`：全程硬禁用 `ai_local`）
 
 用户明确要求不用本地 AI 出图时，**不要靠"记得别用"，而是全程加 `--no-local-ai`**——它在生成侧与卡检侧同时封死本机离线模型（`image_origin=ai_local`）：撞到任何本机模型路径直接报错（stderr JSON `local_ai_forbidden`，退出 1），绝不静默降级、也不改走公网。

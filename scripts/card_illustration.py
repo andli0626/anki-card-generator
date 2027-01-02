@@ -16,6 +16,9 @@
    #   都不可用 → draw.io 优先（留 .drawio 源文件）、失败降级 Pillow，写回 image_origin=self；
    # 显式 --provider poster 强制排字合成；--provider drawio/pillow 强制非 AI；--provider ai 走纯模型 AI 路线
    #   （本机优先，不可用退回公网三步；显式 --ai-backend online 才走公网 AI 三步，image_origin=ai，每专题 1 张）；
+   # AI 图片形式默认不套固定模板：--style auto（默认）时由 AI 按内容自主决定图片形式/构图/风格与画幅，
+   #   命中风格包仅作可选配色软参考；可用 --format-brief '{"form":...,"composition":...,"aspect":"3:4"}' 或 --aspect 给方向；
+   #   想锁定固定海报版式：显式 --style cankao:steps / --style-file，或加 --format-policy template
    # 手工定板块：--outline outline.json
 
 2. 按需单卡图（0 积分，禁止 AI）：
@@ -121,6 +124,151 @@ TEXT_CONSTRAINTS = [
     "每张卡片只配一个具体母题图标（如：文件 / 节点 / 盾牌 / 里程碑），不要让多个卡片共用同一种图标。",
     "中文必须清晰准确，无乱码错字、无多余文字、无水印、无人物肖像、无品牌标志。",
 ]
+
+# AI 出图格式策略：ai=由 AI 根据内容自主决定图片形式/构图/风格与画幅（默认于 style=auto 的 AI 路线）；
+# template=沿用风格包固定模板；auto=有显式锁定（--style/--style-file/paper）用模板，否则交给 AI。
+FORMAT_POLICIES = ("auto", "ai", "template")
+ASPECT_SIZE_PRESETS = {
+    "16:9": (1280, 720),
+    "4:3": (1200, 900),
+    "3:2": (1200, 800),
+    "1:1": (1024, 1024),
+    "3:4": (960, 1280),
+    "2:3": (832, 1216),
+    "9:16": (720, 1280),
+    "21:9": (1456, 624),
+}
+FREE_TEXT_RULES = (
+    "【文字规则】优先用图形、图标、色块、连线与空间关系表达，少写字：中文必须清晰准确、无乱码错字；"
+    "标签用精简中文短词（每处 ≤8 字，全图文字标签控制在 8 处以内），主标题可写主题短名；"
+    "不要英文长句、不要密集小字注释、不要水印/签名/边框文字。"
+)
+FREE_FORBID_RULES = (
+    "【画面禁忌】无品牌 logo、无真实人物肖像、无伪造书页/文献截图；元素不要堆砌拥挤，四周留安全边距不裁切，"
+    "手机端缩小后仍能一眼看清主干关系。"
+)
+
+
+def load_format_brief(raw):
+    """读取 --format-brief（JSON 字符串或 JSON 文件路径），返回规范化 dict。"""
+    if raw is None or raw == "" or isinstance(raw, dict):
+        return dict(raw or {})
+    s = str(raw).strip()
+    if not s:
+        return {}
+    p = Path(s).expanduser()
+    if not s.startswith("{") and p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise SystemExit("--format-brief 文件解析失败（%s）：%s" % (p, e))
+    else:
+        try:
+            data = json.loads(s)
+        except ValueError as e:
+            raise SystemExit("--format-brief 不是合法 JSON（也不是已存在的 JSON 文件）：%s" % e)
+    if not isinstance(data, dict):
+        raise SystemExit("--format-brief 必须是 JSON 对象")
+    out = {}
+    for k in ("form", "composition", "style", "palette", "aspect", "extra"):
+        v = data.get(k)
+        if v is not None and str(v).strip():
+            out[k] = str(v).strip()
+    if isinstance(data.get("labels"), list):
+        out["labels"] = [str(x).strip() for x in data["labels"] if str(x or "").strip()][:10]
+    if isinstance(data.get("size"), (list, tuple)) and len(data["size"]) == 2:
+        try:
+            out["size"] = [max(64, int(data["size"][0])), max(64, int(data["size"][1]))]
+        except (TypeError, ValueError):
+            pass
+    if out.get("aspect"):
+        out["aspect"] = normalize_aspect(out["aspect"])
+    return out
+
+
+def normalize_aspect(aspect):
+    """把 16:9 / 16x9 / 16×9 规范成 w:h 字符串。"""
+    s = str(aspect or "").strip().lower().replace("×", ":").replace("x", ":").replace("：", ":")
+    s = s.replace(" ", "")
+    m = re.fullmatch(r"(\d{1,2}):(\d{1,2})", s)
+    if not m or int(m.group(1)) <= 0 or int(m.group(2)) <= 0:
+        raise SystemExit("无效画幅比例：%r（应为 16:9、4:3、1:1、3:4、9:16 等）" % aspect)
+    rw, rh = int(m.group(1)), int(m.group(2))
+    g = math.gcd(rw, rh) or 1
+    return "%d:%d" % (rw // g, rh // g)
+
+
+def size_for_aspect(aspect, default=(1200, 900)):
+    """按画幅比例给出对齐 16 倍数、限制在 512–1536 的输出像素尺寸（兼容 ComfyUI）。"""
+    ratio = normalize_aspect(aspect)
+    if ratio in ASPECT_SIZE_PRESETS:
+        return ASPECT_SIZE_PRESETS[ratio]
+    rw, rh = (int(x) for x in ratio.split(":"))
+    scale = 1280.0 / max(rw, rh)
+
+    def align16(v):
+        return max(512, min(1536, int(round(v / 16.0)) * 16))
+
+    return align16(rw * scale), align16(rh * scale)
+
+
+def resolve_args_size(args, format_brief=None, default=(1200, 900)):
+    """综合显式 --width/--height、--aspect 与 format_brief.size/aspect 解析最终像素宽高。"""
+    bw, bh = getattr(args, "width", None), getattr(args, "height", None)
+    if bw is not None or bh is not None:
+        return int(bw or default[0]), int(bh or default[1])
+    brief = format_brief or {}
+    if brief.get("size"):
+        return int(brief["size"][0]), int(brief["size"][1])
+    aspect = getattr(args, "aspect", None) or brief.get("aspect")
+    if aspect:
+        return size_for_aspect(aspect, default)
+    return int(default[0]), int(default[1])
+
+
+def resolve_format_policy(style_obj=None, explicit_policy=None):
+    """决定本次 AI 出图用 ai（内容驱动自由形式）还是 template（固定模板）。"""
+    ep = str(explicit_policy or "auto").strip().lower()
+    if ep in ("ai", "template"):
+        return ep
+    locked = str((style_obj or {}).get("format_policy") or "").strip().lower()
+    if locked in ("ai", "template"):
+        return locked
+    if (style_obj or {}).get("prompt_mode") == "builtin-paper":
+        return "template"
+    return "ai"
+
+
+def _soft_style_hint(st):
+    """从风格对象提取可选的配色/质感/母题软参考（不含任何版式结构约束）。"""
+    if not st or st.get("id") == "none":
+        return ""
+    parts = []
+    for key, label in (("palette", "配色"), ("background", "底色质感"), ("motifs", "母题元素"), ("tone", "气质")):
+        v = st.get(key)
+        if isinstance(v, list):
+            v = "、".join(str(x) for x in v if x)
+        if v and str(v).strip():
+            parts.append("%s：%s" % (label, str(v).strip()))
+    if not parts:
+        return ""
+    return ("【软风格参考（可选，不约束形式与构图）】以下是参考风格包的色彩与质感线索，你可以采纳、融合或按内容气质自行调整；"
+            "不要照搬它的版式骨架：" + "；".join(parts) + "。")
+
+
+def _brief_direction_lines(brief):
+    brief = brief or {}
+    lines = []
+    mapping = (("form", "【指定图片形式】"), ("composition", "【指定构图】"),
+               ("style", "【指定视觉风格】"), ("palette", "【指定配色】"))
+    for k, prefix in mapping:
+        if brief.get(k):
+            lines.append(prefix + brief[k])
+    if brief.get("labels"):
+        lines.append("【建议图上短标签】" + "、".join("「%s」" % x for x in brief["labels"]))
+    if brief.get("extra"):
+        lines.append("【补充要求】" + brief["extra"])
+    return lines
 
 
 def list_styles():
@@ -234,6 +382,7 @@ def load_style_file(path):
     data["_dir"] = str(p.parent)
     data["_style_file"] = str(p)
     data.setdefault("constraints", list(TEXT_CONSTRAINTS))
+    data.setdefault("format_policy", "template")
     if data.get("variants") and data.get("variant"):
         data = apply_style_variant(data, data["variant"])
     if not data.get("topic_template"):
@@ -875,7 +1024,8 @@ def resolve_style(style=None, profile=None, out_dir=None, style_file=None,
         if path:
             sel["style_file"] = path
         return st, sel
-    st = load_style(sid)
+    st = dict(load_style(sid))
+    st.setdefault("format_policy", "template")
     variant = st.get("variant") or ""
     sel = {
         "mode": "explicit", "style": sid if ":" in sid else (st.get("id") or sid),
@@ -1015,9 +1165,69 @@ def build_styled_card_prompt(view, branches, width, height, st):
                       % (len(labels), "、".join("「%s」" % s for s in labels)), "【显示位置】" + side])
 
 
-def build_card_prompt(view, branches, width, height, style=None):
-    """单卡主题图提示词：默认按内容动态匹配风格；--style paper 用旧纸张风 build_prompt。"""
+def _freeform_ratio_lines(width, height, format_brief=None):
+    brief = format_brief or {}
+    if brief.get("aspect") or brief.get("size"):
+        return ("【画幅比例】%s（建议尺寸 %d×%d）。请在这一画幅内根据所选图片形式自主安排构图与留白。"
+                % (_ratio_label(width, height), width, height))
+    return ("【画幅比例】由你根据所选图片形式与信息密度自行决定（横版 16:9 / 4:3、方图 1:1、竖版 3:4 / 9:16 均可；"
+            "基准参考 %d×%d，比例 %s，若内容更适合竖版长图或方图可灵活调整），以手机端清晰可读、主干一眼看懂为准。"
+            % (width, height, _ratio_label(width, height)))
+
+
+def build_freeform_card_prompt(view, branches, width, height, st=None, format_brief=None):
+    """单卡主题图自由形式提示词：只给主题内容与硬约束，图片形式/构图/画幅由 AI 按内容决定。"""
+    brief = format_brief or {}
+    title = trim(view["title"], 24) or "知识主题"
+    labels = []
+    for b in branches or []:
+        val = b.get("value") if isinstance(b, dict) else b
+        c = trim(str(val or "").strip(), 12)
+        if c and c not in labels:
+            labels.append(c)
+    if view["type"] == "cloze":
+        side = "这张填空题的配图显示在答案面（Extra），可适度用视觉线索强化答案「%s」的记忆，但主体仍是主题本身。" % (
+            view.get("answer") or title)
+    else:
+        side = ("这张卡配图显示在正面：只表现主题概念与外部关系，绝对不要写出题目答案、结论、数值或判据要点，避免剧透。")
+    lines = [
+        "请为一张 Anki 学习卡生成「主题说明配图」。它是帮助学习者理解当前主题的知识示意图，不是装饰插画，也不是书页/截图翻拍。",
+        "",
+        "【主题】%s" % title,
+        "【题型与分类】%s%s" % (view.get("type_label") or view.get("type") or "知识卡",
+                            (" · " + view["category"]) if view.get("category") else ""),
+    ]
+    if view.get("concept") and view["concept"] != title:
+        lines.append("【核心概念】%s" % trim(view["concept"], 20))
+    lines.append("【卡面主题陈述】%s" % trim(view.get("question") or title, 80))
+    if labels:
+        lines.append("【可参考的主题线索词（只作理解内容用，不必逐个写成图上标签）】%s"
+                     % "、".join("「%s」" % x for x in labels[:5]))
+    lines.append("")
+    if brief.get("form") or brief.get("composition"):
+        lines.append("【按给定创意方向出图】请遵循下面的指定形式与构图要求完成设计，并自行补齐细节：")
+        lines.extend(_brief_direction_lines(brief))
+    else:
+        lines.append("【图片形式由你判断】不要默认套用「顶部标题 + 一排圆角卡片 + 底部胶囊标签」的固定海报模板。"
+                     "请根据这个主题的本质选择最贴切的视觉形式——例如因果/流程示意、左右对比、结构剖面、关系网络、"
+                     "时间演变、场景图解、概念隐喻插画或轻量信息图等——由你决定用哪种形式最能解释清楚这个知识点。")
+        lines.append("【构图与风格由你判断】视觉重心、布局结构、图形语言、配色与质感（扁平、手绘、纸感、杂志插画、立体轴测等）"
+                     "均由你按内容气质自主设计，只需保证层次清晰、重点突出。")
+    if _soft_style_hint(st):
+        lines.append(_soft_style_hint(st))
+    lines.append(_freeform_ratio_lines(width, height, brief))
+    lines.append(FREE_TEXT_RULES)
+    lines.append("【显示位置与防剧透】" + side)
+    lines.append(FREE_FORBID_RULES)
+    return "\n".join(lines)
+
+
+def build_card_prompt(view, branches, width, height, style=None, format_policy="auto", format_brief=None):
+    """单卡主题图提示词：AI 路线默认由 AI 按内容自主决定形式；显式 --style/--style-file 或 template 用固定模板。"""
     st = _resolve_style_for_prompt(style, style_profile_from_view(view, branches))
+    fp_mode = resolve_format_policy(st, format_policy)
+    if fp_mode == "ai":
+        return build_freeform_card_prompt(view, branches, width, height, st=st, format_brief=format_brief)
     if st.get("prompt_mode") == "builtin-paper" or not st.get("card_template"):
         return build_prompt(view, branches, width, height)
     return build_styled_card_prompt(view, branches, width, height, st)
@@ -1802,9 +2012,63 @@ def topic_fingerprint(profile):
                         .encode("utf-8")).hexdigest()[:8]
 
 
-def build_topic_prompt(profile, width, height, style=None):
-    """专题总结图提示词：默认按内容动态匹配风格；style="paper" 保留旧纸张风文案。"""
+def build_freeform_topic_prompt(profile, width, height, st=None, format_brief=None):
+    """专题总结图自由形式提示词：提供完整主题面素材，由 AI 按内容自主决定图片形式、构图、风格与画幅。"""
+    brief = format_brief or {}
+    title = profile["topic"]
+    sections = [trim(str(x).strip(), 18) for x in (profile.get("sections") or []) if str(x or "").strip()]
+    if not sections:
+        sections = [trim(str(x).strip(), 18) for x in (profile.get("branches") or []) if str(x or "").strip()] or [title]
+    branches = []
+    for x in (profile.get("branches") or []) + (profile.get("concepts") or []):
+        c = trim(str(x or "").strip(), 18)
+        if c and c not in sections and c not in branches:
+            branches.append(c)
+    cats = [trim(str(x).strip(), 18) for x in (profile.get("categories") or []) if str(x or "").strip()]
+    labels = [trim(str(x).strip(), 20) for x in (profile.get("card_labels") or []) if str(x or "").strip()]
+    lines = [
+        "请为整套 Anki 学习笔记生成一张「专题总结图」。它是整个专题的全局总览，让学习者第一眼理解这个专题讲什么、"
+        "各核心板块之间是什么关系；不是单卡配图，也不是书页/截图翻拍或纯装饰海报。",
+        "",
+        "【专题名】「%s」" % title,
+        "【笔记规模】共 %d 张笔记（%s）" % (profile.get("total", 0), profile.get("type_mix", "知识卡")),
+        "【核心板块/主干】%s" % "、".join("「%s」" % x for x in sections[:6]),
+    ]
+    if branches:
+        lines.append("【分支与关键概念】%s" % "、".join("「%s」" % x for x in branches[:8]))
+    if cats and cats != sections[:len(cats)]:
+        lines.append("【主题分类】%s" % "、".join(cats[:6]))
+    if labels:
+        lines.append("【各卡主题短句（帮助理解内容范围，切勿逐句照抄到图上）】%s"
+                     % "；".join(trim(x, 16) for x in labels[:8]))
+    lines.append("")
+    if brief.get("form") or brief.get("composition"):
+        lines.append("【按给定创意方向出图】请遵循下面的指定形式与构图要求完成设计，并自行补齐视觉细节：")
+        lines.extend(_brief_direction_lines(brief))
+    else:
+        lines.append("【图片形式由你判断】不要默认套用「顶部大标题 + 一排圆角卡片 + 底部胶囊标签」的固定海报格式，"
+                     "也不要把内容机械塞进相同数量的卡片槽位。请先理解上述专题的知识结构，自主选择最契合的图片形式——"
+                     "例如分层架构剖面、端到端流程图、时序图、多板块对比图、中心辐射/网络关系图、演进时间轴、矩阵象限图、"
+                     "领域场景示意图、概念隐喻主视觉结合轻量导图等（可以混合，不必拘泥于某一种）。")
+        lines.append("【构图与风格由你判断】画面重心、布局走向（横向/纵向/环形/纵深）、视觉层级、图形符号、"
+                     "配色与质感（现代信息图、杂志插画、纸感手绘、深色科技、清新扁平或轴测剖面等）由你按内容气质自主设计；"
+                     "板块篇幅不必平均，重点板块可以放大突出，次要的适当收敛。")
+    if _soft_style_hint(st):
+        lines.append(_soft_style_hint(st))
+    lines.append(_freeform_ratio_lines(width, height, brief))
+    lines.append(FREE_TEXT_RULES)
+    lines.append("【内容边界】只表达专题主题与板块关系，绝不写任何一道题的具体答案、结论或判据要点；各板块标签用词尽量与上面给出的板块/概念一致。")
+    lines.append(FREE_FORBID_RULES)
+    lines.append("【用途】挂在专题里一条笔记上作整套笔记的总览图，会被反复看到，要一眼看懂这个专题是什么、骨架怎么搭。")
+    return "\n".join(lines)
+
+
+def build_topic_prompt(profile, width, height, style=None, format_policy="auto", format_brief=None):
+    """专题总结图提示词：AI 路线默认由 AI 按内容自主决定形式；style="paper"/显式锁定/template 保留固定文案。"""
     st = _resolve_style_for_prompt(style, profile)
+    fp_mode = resolve_format_policy(st, format_policy)
+    if fp_mode == "ai":
+        return build_freeform_topic_prompt(profile, width, height, st=st, format_brief=format_brief)
     if st.get("topic_template"):
         return build_styled_topic_prompt(profile, width, height, st)
     title = profile["topic"]
@@ -2044,6 +2308,11 @@ def _cmd_topic(args, poster_disabled=False):
     if no_local_ai and provider == "ai" and ai_backend != "online":
         _local_ai_forbidden("topic --provider ai（--ai-backend %s）" % ai_backend)
     style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
+    format_brief = load_format_brief(getattr(args, "format_brief", None))
+    if getattr(args, "aspect", None):
+        format_brief["aspect"] = normalize_aspect(args.aspect)
+    explicit_size = args.width is not None or args.height is not None
+    args.width, args.height = resolve_args_size(args, format_brief, default=(1200, 900))
     local_info = None
     # 排字合成（poster）：本机 Chrome/Chromium 可用即可（秒出、文字 100% 正确、0 积分）；
     # ANKI_TOPIC_POSTER_DISABLE=1 可临时关闭（测试/强制走旧的纯模型或 draw.io 路线）
@@ -2182,9 +2451,16 @@ def _cmd_topic(args, poster_disabled=False):
         "replaces_image": existing if (existing and (not existing_is_topic or upgrade_legacy_self)) else "",
         "width": args.width, "height": args.height,
     }
+    topic_format_policy = "template"
     if provider == "ai":
-        item["prompt"] = build_topic_prompt(profile, args.width, args.height, style=style_obj)
+        topic_format_policy = resolve_format_policy(style_obj, getattr(args, "format_policy", None))
+        item["prompt"] = build_topic_prompt(
+            profile, args.width, args.height, style=style_obj,
+            format_policy=topic_format_policy, format_brief=format_brief)
         item["style_selection"] = style_sel
+        item["format_policy"] = topic_format_policy
+        if format_brief:
+            item["format_brief"] = format_brief
     if route_poster:
         instructions = ("排字合成（非 AI）：topic 已用 HTML/CSS 排字渲染并写回"
                         "（image_origin=poster、image_scope=topic，0 积分，文字 100% 正确）；"
@@ -2193,11 +2469,12 @@ def _cmd_topic(args, poster_disabled=False):
         instructions = ("本机离线模型直出：topic 已调用本机 ComfyUI（Qwen-Image-2.1 Turbo）生成并写回"
                         "（image_origin=ai_local、image_scope=topic，0 公网积分）；如需重画加 --force 或换 --seed。")
     elif provider == "ai":
-        instructions = ("本专题公网 AI 配额 1 张，且只允许用于专题总结图：按 items[0].prompt（风格 %s，"
-                        "参考示例见 references/illustration-styles/%s/examples/）用公网文生图工具生成图片，"
+        instructions = ("本专题公网 AI 配额 1 张，且只允许用于专题总结图：按 items[0].prompt（格式策略 %s，"
+                        "配色/风格参考 %s，示例目录 references/illustration-styles/%s/examples/ 可选参考）"
+                        "用公网文生图工具生成图片，画幅尺寸 size 按 prompt 中确定或 AI 判断的画幅比例选择，"
                         "保存到 items[0].out；再运行 attach --spec 本文件写回 image/image_caption/"
                         "image_origin=ai/image_scope=topic。普通卡公网 AI 绘图禁用（本机模型可用 render --provider ai-local）。"
-                        % (style_id, style_id.split(":")[0]))
+                        % (topic_format_policy, style_id, style_id.split(":")[0]))
     else:
         instructions = ("非 AI 本地绘图：topic 已直接渲染并写回（image_origin=self、image_scope=topic）；"
                         "如需重画加 --force。")
@@ -2212,6 +2489,9 @@ def _cmd_topic(args, poster_disabled=False):
         "instructions": instructions, "items": [item],
     }
     if provider == "ai":
+        spec["format_policy"] = topic_format_policy
+        if format_brief:
+            spec["format_brief"] = format_brief
         spec["style"] = style_id
         spec["style_variant"] = (style_sel or {}).get("variant") or ""
         spec["style_source"] = (style_sel or {}).get("source") or ""
@@ -2434,7 +2714,14 @@ def _cmd_topic(args, poster_disabled=False):
               (style_sel or {}).get("reason") or "显式指定"),
           "- 内置示例：%s" % ("、".join("references/illustration-styles/%s/%s" % (style_id.split(":")[0], r)
                                        for r in example_rels[:3]) + (" 等 %d 张" % len(example_rels)) if example_rels else "无"),
-          "- 尺寸：%d×%d（PNG/JPG）" % (args.width, args.height),
+          "- 格式策略：%s" % ("AI 按内容自主决定图片形式/构图/风格/画幅" if topic_format_policy == "ai"
+                              else "固定模板版式（显式锁定）"),
+          "- 尺寸参考：%d×%d（PNG/JPG；%s）" % (
+              args.width, args.height,
+              "未显式锁定画幅，公网出图可按 prompt 决定的横/竖/方比例选 size"
+              if (topic_format_policy == "ai" and not format_brief.get("aspect")
+                  and not format_brief.get("size") and not explicit_size)
+              else "按该像素或同比例尺寸出图"),
           "- 状态：%s" % status, ""]
     if status == "keep":
         md += ["（该笔记已有专题总结图，保留：`%s`；需要重画请 topic 加 --force）" % existing, ""]
@@ -2657,6 +2944,10 @@ def cmd_render(args):
     if provider == "ai-local" and _no_local_ai(args):
         _local_ai_forbidden("render --provider ai-local")
     style = str(getattr(args, "style", None) or DEFAULT_STYLE).strip() or DEFAULT_STYLE
+    format_brief = load_format_brief(getattr(args, "format_brief", None))
+    if getattr(args, "aspect", None):
+        format_brief["aspect"] = normalize_aspect(args.aspect)
+    args.width, args.height = resolve_args_size(args, format_brief, default=(1200, 900))
     if provider == "ai-local":
         probe_info = local_ai.probe()
         if not probe_info.get("available"):
@@ -2707,7 +2998,10 @@ def cmd_render(args):
                 style, style_profile_from_view(view, safe_branches),
                 out_dir=out_dir, style_file=getattr(args, "style_file", None),
                 filename_hint=base, root_style=root_style)
-            prompt = build_card_prompt(view, safe_branches, args.width, args.height, style=card_style_obj)
+            card_fp_mode = resolve_format_policy(card_style_obj, getattr(args, "format_policy", None))
+            prompt = build_card_prompt(
+                view, safe_branches, args.width, args.height, style=card_style_obj,
+                format_policy=card_fp_mode, format_brief=format_brief)
             res = local_ai.generate(prompt, abs_out, args.width, args.height,
                                     seed=getattr(args, "seed", None),
                                     timeout=getattr(args, "timeout", None), log=_local_log)
@@ -2726,6 +3020,8 @@ def cmd_render(args):
             meta = {"provider": "local-ai", "source": "", "fallback": None,
                     "generator": res.get("generator") or local_ai.GENERATOR,
                     "style": card_style_sel.get("style") or card_style_obj.get("id"),
+                    "format_policy": card_fp_mode,
+                    "format_brief": format_brief or None,
                     "style_selection": card_style_sel,
                     "seed": res.get("seed"),
                     "elapsed_s": res.get("elapsed_s"), "model": res.get("model"), "prompt": prompt}
@@ -2773,6 +3069,8 @@ def cmd_render(args):
         if provider == "ai-local":
             sel = meta.get("style_selection") or {}
             row.update({"generator": meta.get("generator"), "style": meta.get("style"),
+                        "format_policy": meta.get("format_policy") or "ai",
+                        "format_brief": meta.get("format_brief"),
                         "style_variant": sel.get("variant") or "",
                         "style_source": sel.get("source") or "",
                         "style_reason": sel.get("reason") or "",
@@ -3065,8 +3363,20 @@ def main(argv=None):
     tp.add_argument("--outline", default=None,
                     help="可选：总览图板块 JSON {title?, sections:[{label, items}]}，覆盖自动聚合的板块")
     tp.add_argument("--force", action="store_true", help="载体卡已有专题总结图时也重新生成")
-    tp.add_argument("--width", type=int, default=1200)
-    tp.add_argument("--height", type=int, default=900)
+    def add_ai_format_args(p):
+        p.add_argument("--format-policy", choices=FORMAT_POLICIES, default="auto",
+                       help="AI 出图形式策略：auto（默认）在 style=auto/未指定风格时由 AI 按内容自主决定图片形式/构图/风格，"
+                            "显式 --style/--style-file 时沿用锁定模板；ai=强制由 AI 自主决定形式与构图（风格包仅作可选配色参考）；"
+                            "template=强制使用固定模板版式")
+        p.add_argument("--format-brief", default=None,
+                       help="可选：AI/用户根据内容给出的创意方向 JSON（字符串或文件路径），支持 form/composition/style/palette/"
+                            "aspect/size/labels/extra 字段；给出后按该创意方向出图")
+        p.add_argument("--aspect", default=None,
+                       help="可选画幅比例（如 16:9、4:3、1:1、3:4、9:16）：未显式传 --width/--height 时自动换算像素宽高")
+        p.add_argument("--width", type=int, default=None, help="输出像素宽（不传则由 --aspect/format-brief 推算，否则默认 1200）")
+        p.add_argument("--height", type=int, default=None, help="输出像素高（不传则由 --aspect/format-brief 推算，否则默认 900）")
+
+    add_ai_format_args(tp)
     tp.set_defaults(func=cmd_topic)
 
     sp = sub.add_parser("spec", help="【已停用】单卡 AI 文生图任务清单；AI 只允许 topic --provider ai 的专题总结图")
@@ -3092,8 +3402,7 @@ def main(argv=None):
     rp.add_argument("--timeout", type=int, default=None, help="ai-local 单张生成超时秒数（默认 900，超时退出码 2）")
     rp.add_argument("--force", action="store_true", help="已有配图也重画")
     rp.add_argument("--theme", choices=sorted(THEMES), default="paper")
-    rp.add_argument("--width", type=int, default=1200)
-    rp.add_argument("--height", type=int, default=900)
+    add_ai_format_args(rp)
     rp.set_defaults(func=cmd_render)
 
     dg = sub.add_parser("diagram", help="用 archify 按紧凑 JSON spec 给单卡渲染结构图并写回（默认非 AI）")

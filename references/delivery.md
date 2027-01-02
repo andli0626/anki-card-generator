@@ -3,7 +3,7 @@
 > 排查格式/字段口径（Front/Back、填空 Text/Extra、GUID 基准）查 [Anki 格式](anki-format.md)。
 
 <!-- STYLE-SYNC:START -->
-> 样式同步：v1.33.1 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `806fb699`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
+> 样式同步：v1.35.0 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `756b9eb2`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
 <!-- STYLE-SYNC:END -->
 
 从技能根目录运行，`OUT` 指向一个专题根目录。新流程面向问答两字段和填空 Text/Extra 模型，保留现有模型 ID、牌组 ID、问答字段名以及 GUID 计算方式。旧版五字段代码精讲仍在独立轨道维护。仓库 VERSION 保持原值，以下是工作区升级内容。

@@ -5,7 +5,7 @@ agent_created: true
 ---
 
 <!-- STYLE-SYNC:START -->
-> 样式同步：v1.33.1 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `806fb699`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
+> 样式同步：v1.35.0 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `756b9eb2`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
 <!-- STYLE-SYNC:END -->
 
 # Anki 制卡
@@ -56,8 +56,8 @@ python3 scripts/delivery.py plan --in "$SOURCE" --out "$OUT" --deck "$DECK"
 ### 配图硬门禁（做对应配图前读对应参考的指定小节，不必整读）
 
 - **专题总结图（新专题必做，`prepare` 前完成）**：1 条已有笔记带 `image_scope=topic`、`image_origin=poster`（默认）/`ai_local`/`self`/`ai` 与「专题图：」开头图注（`self` 还须「（自绘）」），不新建总览卡；缺图报 `topic_illustration_required`。命令：`python3 scripts/card_illustration.py topic --atoms "$OUT"/plan/atoms/part-*.json`。
-  - 默认 `auto`：有 Chrome 走 `poster`（0 积分），仅策略与 CLI 均 auto 时运行失败才降级本机 `ai_local` → draw.io → Pillow；显式 `--provider poster` 失败硬报错。卡检不实时探测服务：非 `poster`/`ai_local` 专题图须匹配标准命令 `manifest.json` 降级记录（或 `topic_provider` 显式设 `drawio`/`pillow`），否则报 `topic_illustration_local_required`；仅用户明确要非 AI 绘制才加 `--allow-local-ai-fallback`。用户禁用本地AI→全程加 `--no-local-ai`（细则读专题配图）。
-  - 剧透词报 `illustration_spoiler_risk` 不绕过；公网 AI 每专题≤1 张且**仅限专题图**，单卡公网 AI 禁（`ai_image_non_topic`）。风格包/`--provider ai`/`--outline` 等读 [专题配图](references/topic-illustrations.md)。历史专题图自动沿用，旧多 AI 图续写加 `--allow-legacy-ai`。
+  - 默认 `auto`：有 Chrome 走 `poster`（0 积分），仅策略与 CLI 均 auto 时失败才降级 `ai_local`→draw.io→Pillow；显式 `--provider poster` 失败硬报错。非 `poster`/`ai_local` 专题图须有标准命令 `manifest.json` 降级记录（或 `topic_provider` 设 `drawio`/`pillow`），否则报 `topic_illustration_local_required`；仅用户明确要非 AI 绘制才加 `--allow-local-ai-fallback`；禁用本地 AI 全程加 `--no-local-ai`（细则读专题配图）。
+  - 剧透词报 `illustration_spoiler_risk` 不绕过；公网 AI 每专题≤1 张且**仅限专题图**，单卡公网 AI 禁（`ai_image_non_topic`）。风格包/`--provider ai`/`--outline` 等读 [专题配图](references/topic-illustrations.md)。AI 图默认由内容定版式/画幅。历史专题图自动沿用，旧多 AI 图续写加 `--allow-legacy-ai`。
 - **其余配图按需**（详见 [专题配图](references/topic-illustrations.md) 第三节）：原文图写 atom `image`/`image_caption`/`image_origin`；结构/流程图 `card_illustration.py diagram --point-id <id>`；纸感图 `render --provider drawio`；本机模型可用可 `render --provider ai-local`。一图≤3 卡不剧透；仅用户要求每卡有图才加 `--require-all-images`。
 - **前端页面图（代码涉前端必含，不能拿结构图代替；细节读 [代码解读](references/code-interpretation.md) D2.2）**：`page_replica.py plan` 出 `plan/pages.json` 并补 `sources`/`sample_texts` → 能运行 `page_shots.py` 实拍（`page_live`、图注「页面实拍：」），跑不起来 `page_replica.py render` 静态模拟（`page_mock`、图注「页面复刻（静态）：」，禁冒充「实拍/真机」）→ 开 `_contact-sheet.jpg` 核对。缺清单报 `page_plan_missing`、有候选但 `selected` 空报 `page_plan_empty_despite_frontend`；确无前端写空 `pages=[]` 加 `reason`。
   - 页面解剖 `page_analysis.py scan` 产 `plan/page-analysis.json`（[页面解剖](references/page-analysis.md)），页面卡 atom 带 `page`/`page_aspect`/`page_analysis_ref`；默认告警，`--require-page-analysis` 升硬门禁。

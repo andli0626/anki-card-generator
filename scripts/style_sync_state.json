@@ -4,14 +4,14 @@
   "assetName": "paper-sheet · 全端阅读优化 v2",
   "assetVersion": "2.2.0",
   "manifestMd5": "38731824546db2e4fd06dac7e7e81b4e",
-  "tweakUpdatedAt": "2026-12-30 16:49:49",
+  "tweakUpdatedAt": "2027-01-02 13:03:54",
   "tweakParamCount": 40,
   "tweakParamsSha1": "46c87158b9175b1ea9e06d399d35da249bfc6691",
-  "effectiveMd5": "806fb699c7469cee4a74da64fc712506",
-  "effectiveSha1_8": "90e2a16d",
-  "effectiveChars": 36147,
-  "effectiveBytes": 37694,
-  "effectiveLines": 701,
-  "skillVersion": "1.33.1",
-  "syncedAt": "2026-12-30 17:26:11"
+  "effectiveMd5": "756b9eb2f3ccdadeaeedbe6830da415d",
+  "effectiveSha1_8": "b5b7c2fd",
+  "effectiveChars": 76664,
+  "effectiveBytes": 78247,
+  "effectiveLines": 844,
+  "skillVersion": "1.35.0",
+  "syncedAt": "2027-01-02 14:35:14"
 }

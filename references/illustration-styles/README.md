@@ -45,8 +45,8 @@
 
 ## 怎么选
 
-- 默认动态匹配：`topic --provider ai` / `render --provider ai-local` 不传 `--style` 即可，输出里查看 `style_selection.style` / `source`（`variant` / `builtin` / `designed`）与 `reason`。
-- 想固定某套版式：`--style cankao:pitfalls`（或 `steps` / `swimlane` / `layers` / `relations` / `topology` / `checklist` / `dark`）；想用原通用参考图：`--style cankao`；旧纸张风：`--style paper`。
+- 默认动态匹配：`topic --provider ai` / `render --provider ai-local` 不传 `--style` 即可，输出里查看 `style_selection.style` / `source`（`variant` / `builtin` / `designed`）与 `reason`。**注意：此时命中风格仅作为可选配色/质感软参考，图片形式、构图与画幅默认由 AI 按内容自主判断（`format_policy=ai`），不再照搬固定卡片海报版式。**
+- 想固定某套版式：`--style cankao:pitfalls`（或 `steps` / `swimlane` / `layers` / `relations` / `topology` / `checklist` / `dark`）；想用原通用参考图：`--style cankao`；旧纸张风：`--style paper`。显式指定 `--style` / `--style-file` 默认 `format_policy=template` 锁定模板；若只想借配色而版式仍交给 AI，加 `--format-policy ai`。若已有明确内容判断，也可用 `--format-brief '{"form":"...","composition":"...","aspect":"3:4"}'` 或 `--aspect` 指定方向/画幅。
 - 想用自己设计的风格文件：`--style-file path/to/style.json`（不写回公共风格库）。
 - 专题总结图（默认排字合成，**同样走风格库**）：`python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json [--style auto|gov|tech|humanities|safety|minimal|cankao|paper] [--theme light|dark] [--bg css|ai] [--outline outline.json]`
 - 专题总结图（显式纯模型 AI）：`python3 scripts/card_illustration.py topic --atoms OUT/plan/atoms/part-*.json --provider ai [--ai-backend auto|local|online] [--style auto|cankao|paper|cankao:steps] [--style-file <json>] [--seed N]`

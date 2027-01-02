@@ -1,7 +1,7 @@
 # anki-card-generator
 
 <!-- STYLE-SYNC:START -->
-> 样式同步：v1.33.1 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `806fb699`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
+> 样式同步：v1.35.0 · `paper-sheet-v2` v2.2.0＋40 项微调 · md5 `756b9eb2`（PAPER_SHA） · sync_from_ankihub.py 自动维护勿手改，详见 style_sync_state.json
 <!-- STYLE-SYNC:END -->
 
 > 把文档、文件夹、网页文章、**代码工程**或**微信读书书籍**拆成知识点，产出「笔记文档 + Anki 卡片」的完整技能。
@@ -383,7 +383,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 - **`references/`**：卡片笔记法、格式矩阵、**按需主题配图（topic-illustrations.md）**、**代码工程解读方法论（code-interpretation.md）**、**前端页面静态解剖（page-analysis.md）**、**代码截图规范（code-shots.md）**、**代码解读提示词库（code-prompts.md）**、**代码解读质量清单（code-reading-checklist.md）**、**语法卡规范（code-syntax-cards.md）**、**技能工程解读方法论（skill-interpretation.md）**、**代码架构/UML/逻辑图选型与字段（code-diagrams.md）**、微信读书工作流与踩坑、**书籍解读方法论（weread-interpretation.md）**。
 - **`tests/`**：`tests/weread/`（合成书页回归：gutter 拆分、页码成对判定、图区检测、LR 拼接、自绘图渲染、封面认书与书籍整体介绍校验）；`tests/code_diagram/specs/`（六类代码图合成 spec，可直接改写复用）；`tests/code-figure/specs/`（`code_figure.py` 四方言样例：drawio 设计图 / drawio IR / archify 泳道 / graphviz flow，测试 `tests/code-figure/test_code_figure.py`）。
 
-## 近期版本（v1.26.0 → v1.34.1）
+## 近期版本（v1.26.0 → v1.35.0）
 
 | 版本 | 主题 | 要点 |
 | --- | --- | --- |
@@ -401,6 +401,7 @@ python3 scripts/anki_import.py --import $OUT/<牌组>.apkg --deck "<牌组名>" 
 | [v1.33.3](docs/技能升级说明-2026-12-31-v1.33.3-发版门禁诊断与发布.md) | 发版门禁诊断与正式发布 | 继承 v1.33.2 跨平台尺寸修复；CI/release 单测门禁在失败时输出 `::error` 注解便于定位间歇性失败；样式与 `PAPER_SHA` 保持 v1.33.1 状态（`90e2a16d`） |
 | [v1.34.0](docs/技能升级说明-2026-12-31-v1.34.0-专题图视觉优化与动态皮肤.md) | 专题图视觉优化与内容驱动动态皮肤 | `topic_poster.py` 渲染层 7 项视觉修复（卡片封顶 0.44H/主色条/徽章光环收敛/装饰避让/箭头加粗/胶囊统一/grid 色条）；新增 7 套视觉家族 `POSTER_SKIN_FAMILIES`，cankao 系 auto 命中与动态设计按内容指纹确定性换肤（同专题稳定、跨专题分散）；命名风格包与显式 `--style` 语义不变。该 tag 门禁失败未产生 Release（README 版本表未同步） |
 | [v1.34.1](docs/技能升级说明-2026-12-31-v1.34.1-README版本表一致性发版修复.md) | README 版本表一致性发版修复 | 完整继承 v1.34.0 全部内容；补根 `README.md` 近期版本表 v1.34.0/v1.34.1 条目与表头范围，修复 `test_docs_consistency` 版本表一致性门禁 |
+| [v1.35.0](docs/技能升级说明-2027-01-02-v1.35.0-AI配图内容驱动自由形式.md) | AI 配图内容驱动自由形式与样式同步 | AI 出图（`topic --provider ai` / `render --provider ai-local`）在 `--style auto` 下默认改为 `format_policy=ai`：不再硬编码「标题+卡片排+胶囊」骨架，由 AI 按内容自主决定图片形式、构图、风格与横/竖/方画幅；新增 `--format-policy auto\|ai\|template`、`--format-brief`、`--aspect`（联动尺寸），显式 `--style` 默认仍锁模板；同步 AnkiHub 默认 paper 样式（md5 `756b9eb2`，`PAPER_SHA` `b5b7c2fd`） |
 
 ## 依赖
 

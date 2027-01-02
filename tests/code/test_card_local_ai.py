@@ -120,7 +120,8 @@ class LocalAiCommandTests(unittest.TestCase):
         self.assertNotIn("自绘", res["caption"])
         self.assertEqual(captured["seed"], 77)
         self.assertEqual(captured["timeout"], 600)
-        self.assertIn("扁平化知识信息图海报", captured["prompt"])
+        self.assertIn("【图片形式由你判断】", captured["prompt"])
+        self.assertNotIn("扁平化知识信息图海报，横版", captured["prompt"])
         self.assertIn("分类", captured["prompt"])
 
         row = json.loads(self.atoms.read_text(encoding="utf-8"))["atoms"][0]
@@ -285,7 +286,8 @@ class LocalAiCommandTests(unittest.TestCase):
         self.assertEqual(res["scope"], "topic")
         self.assertTrue(res["style"].startswith("custom-") or ":" in res["style"])
         self.assertIn(res["style_selection"]["source"], ("designed", "variant", "builtin"))
-        self.assertIn("扁平化知识信息图海报", captured["prompt"])
+        self.assertIn("【图片形式由你判断】", captured["prompt"])
+        self.assertNotIn("扁平化知识信息图海报，横版", captured["prompt"])
         self.assertTrue(res["ai_used"])
         self.assertFalse(res["ai_credit_used"])
         row = json.loads(self.atoms.read_text(encoding="utf-8"))["atoms"][0]
@@ -390,10 +392,26 @@ class LocalAiCommandTests(unittest.TestCase):
                 self._run(*argv)
             prompts.append(captured["prompt"])
         self.assertNotEqual(prompts[0], prompts[1])
-        self.assertIn("扁平化知识信息图海报", prompts[0])
+        # 默认 auto 交给 AI 按内容自主决定图片形式与构图，不再硬套固定海报骨架
+        self.assertIn("【图片形式由你判断】", prompts[0])
+        self.assertNotIn("扁平化知识信息图海报", prompts[0])
         # 旧纸张风 prompt 走旧文案（build_topic_prompt 的非模板分支），不再带 参考风格模板
         self.assertIn("【专题名（主标题）】", prompts[1])
         self.assertNotIn("扁平化知识信息图海报", prompts[1])
+
+    def test_topic_format_policy_template_keeps_fixed_skeleton(self):
+        captured = {}
+
+        def fake_gen(prompt, out_path, width=1200, height=900, seed=None, timeout=None, log=None):
+            captured["prompt"] = prompt
+            return _fake_generate(prompt, out_path, seed=seed)
+
+        argv = ["topic", "--atoms", str(self.atoms), "--provider", "ai", "--ai-backend", "local",
+                "--format-policy", "template", "--force"]
+        with mock.patch.object(ci.local_ai, "probe", return_value=AVAIL), \
+                mock.patch.object(ci.local_ai, "generate", side_effect=fake_gen):
+            self._run(*argv)
+        self.assertIn("扁平化知识信息图海报", captured["prompt"])
 
     def test_render_ai_local_writes_single_card_ai_local(self):
         cards_dir = self.tmp / "cards_case"
